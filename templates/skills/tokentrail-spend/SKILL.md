@@ -58,6 +58,9 @@ accept `--help`.
 - `tokentrail report --feature <key>` — one feature's history
 - `tokentrail sessions --limit 20` — biggest individual sessions, with each one's subagent and Workflow spend
 - `tokentrail agents --days 30` — main thread vs subagents vs Workflow runs, cost by agent type, and the costliest runs
+- `tokentrail context --days 30` — spend by token kind (cache reads, output, cache writes) and by context size, cache
+  rebuilds by cause, and the sessions where context cost the most. Use it for "why is this session so expensive?"
+  Cache reads grow with context on every call. A rebuild re-pays the whole context at the cache-write rate.
 - `tokentrail pricing` — the rates costs are estimated with, and where each came from
 - `tokentrail commits --feature <key>` — commits authored during a feature's sessions
 - `tokentrail prs --feature <key>` — PRs linked to a feature

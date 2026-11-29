@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { estimateCostUsd, type UsageIteration } from '../lib/cost.js';
+import { estimateCostParts, estimateCostUsd, type CostInputs, type CostParts, type UsageIteration } from '../lib/cost.js';
 import type { RateBook } from '../lib/rate-book.js';
 import { loadRateBook } from './model-rates.js';
 
@@ -27,9 +27,19 @@ type PricedRow = {
   estimated_cost_usd: number;
 };
 
-export function costOfRow(row: Omit<PricedRow, 'id' | 'estimated_cost_usd'>, book: RateBook): number {
-  return estimateCostUsd(
-    {
+export type CostedRow = Omit<PricedRow, 'id' | 'estimated_cost_usd'>;
+
+export function costOfRow(row: CostedRow, book: RateBook): number {
+  return estimateCostUsd(costInputsOfRow(row), book);
+}
+
+/** costOfRow split into what each kind of token cost. */
+export function costPartsOfRow(row: CostedRow, book: RateBook): CostParts {
+  return estimateCostParts(costInputsOfRow(row), book);
+}
+
+function costInputsOfRow(row: CostedRow): CostInputs {
+  return {
       model: row.model,
       timestamp: row.timestamp,
       inputTokens: row.input_tokens,
@@ -42,9 +52,7 @@ export function costOfRow(row: Omit<PricedRow, 'id' | 'estimated_cost_usd'>, boo
       webSearchRequests: row.web_search_requests,
       refusalCategory: row.refusal_category,
       iterations: row.iterations_json ? (JSON.parse(row.iterations_json) as UsageIteration[]) : null,
-    },
-    book
-  );
+  };
 }
 
 const SELECT_PRICED = `SELECT id, timestamp, model, input_tokens, output_tokens, cache_write_tokens,

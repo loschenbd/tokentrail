@@ -33,6 +33,7 @@ describe('settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:7b' },
       },
       hiddenProjects: [],
+      pricing: { autoRefresh: false },
     };
     writeSettings(next);
     const s = readSettings();

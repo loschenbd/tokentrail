@@ -1,6 +1,6 @@
 // GitHub Copilot per-million-token USD rates — GitHub's RESALE rates, which
-// differ from the model vendors' direct API rates (e.g. Copilot Claude Opus
-// 4.8 = $5/$25 vs Anthropic-direct $15/$75). These are a FALLBACK only: the
+// can differ from the model vendors' direct API rates (config/pricing.ts has
+// Anthropic's). These are a FALLBACK only: the
 // Copilot CLI records a pre-computed cost per turn in
 // assistant_usage_events.total_nano_aiu, and copilotCostUsd() uses that first.
 // This card is consulted only for rows where total_nano_aiu is null/0.
@@ -12,7 +12,13 @@
 // Reference:
 //   https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
 
-import type { ModelPricing } from './pricing.js';
+// One cache-write rate: Copilot doesn't split writes by TTL.
+export type CopilotPricing = {
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+};
 
 // Context-window-tiered models (≤200K/≤272K vs above) are represented at their
 // LOW tier — agent turns are usually under the threshold. The happy path
@@ -20,7 +26,7 @@ import type { ModelPricing } from './pricing.js';
 // only affects null-cost fallback rows. Non-Anthropic models have no published
 // cache-write rate → cacheWrite: 0.
 
-const RATES: ReadonlyArray<readonly [RegExp, ModelPricing]> = [
+const RATES: ReadonlyArray<readonly [RegExp, CopilotPricing]> = [
   // --- Anthropic (GitHub resale rates) ---
   [/opus/i, { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 }],
   [/haiku/i, { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 }],
@@ -49,11 +55,11 @@ const RATES: ReadonlyArray<readonly [RegExp, ModelPricing]> = [
 // Fall back to Sonnet rates — a mid-priced, common default. A warning fires
 // (once per unknown model) so a genuinely new model surfaces for a rate-card
 // update instead of being silently mispriced.
-const FALLBACK: ModelPricing = { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 };
+const FALLBACK: CopilotPricing = { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 };
 
 const warned = new Set<string>();
 
-export function copilotPricingFor(model: string): ModelPricing {
+export function copilotPricingFor(model: string): CopilotPricing {
   for (const [pattern, price] of RATES) {
     if (pattern.test(model)) return price;
   }

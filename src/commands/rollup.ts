@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../db/db.js';
+import { ROLLUP_BUILT_KEY } from '../db/reprice.js';
 import { aggregateFeatureBuckets } from '../lib/feature-aggregate.js';
 import { computeAndPersistAnomalies } from '../services/anomalies-db.js';
 import { recomputeClusters } from '../services/clustering.js';
@@ -34,6 +35,9 @@ export async function runRollup(opts: { cluster?: boolean } = {}): Promise<Rollu
   // Aggregate usage_events → (date, feature) buckets. Shared with the
   // source-scoped overview so attribution can never diverge between the two.
   // All sources here; the overview passes a source filter.
+  // Stamped before the read: a reprice that commits while this runs is newer
+  // than the stamp, so the dashboard rebuilds again rather than missing it.
+  const readAt = new Date().toISOString();
   const buckets = aggregateFeatureBuckets(db);
 
   const upsert = db.prepare(`
@@ -120,6 +124,10 @@ export async function runRollup(opts: { cluster?: boolean } = {}): Promise<Rollu
     }
   });
   tx();
+  // Lets the dashboard tell when a reprice happened after this run.
+  db.prepare(
+    `INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(ROLLUP_BUILT_KEY, readAt);
 
   // Verification: rollup total should equal event-level total.
   const a = (db.prepare(`SELECT SUM(estimated_cost_usd) AS s FROM usage_events`).get() as { s: number | null }).s ?? 0;

@@ -37,6 +37,15 @@ function seedRollup(db: DatabaseType.Database, featureKey: string, repo: string 
 }
 
 describe('dashboard /api/settings', () => {
+  test('saving the settings form keeps settings it does not edit', async () => {
+    writeSettings({ ...readSettings(), pricing: { autoRefresh: false } });
+    const app = buildServer({ defaultDays: 30, authToken: null });
+    const r = await app.inject({ method: 'POST', url: '/api/settings', payload: { hiddenProjects: ['x'] } });
+    assert.equal(r.statusCode, 200);
+    assert.equal(readSettings().pricing.autoRefresh, false);
+    assert.deepEqual(readSettings().hiddenProjects, ['x']);
+  });
+
   test('GET /api/settings returns defaults with no key', async () => {
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'GET', url: '/api/settings' });
@@ -55,6 +64,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
+      pricing: { autoRefresh: true },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'GET', url: '/api/settings' });
@@ -97,6 +107,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
+      pricing: { autoRefresh: true },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     // Verify key is present before clearing.
@@ -129,6 +140,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
+      pricing: { autoRefresh: true },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'GET', url: '/api/settings' });
@@ -159,6 +171,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
+      pricing: { autoRefresh: true },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({
@@ -224,6 +237,7 @@ describe('dashboard /api/settings', () => {
           ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
         },
         hiddenProjects: [],
+        pricing: { autoRefresh: true },
       });
       const app = buildServer({ defaultDays: 30, authToken: null });
       const r = await app.inject({

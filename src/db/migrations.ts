@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { SCHEMA_STATEMENTS } from './schema.js';
 import { healLocalRepoIdentities } from './repo-heal.js';
+import { repriceUsageEvents } from './reprice.js';
 
 export function runMigrations(db: Database.Database): void {
   db.pragma('journal_mode = WAL');
@@ -71,8 +72,33 @@ export function runMigrations(db: Database.Database): void {
     // ~10s of CPU on EVERY process startup at 35k events.
     db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_events_project_dir
       ON usage_events (project_dir)`);
+    // The 1-hour-TTL share of cache_write_tokens, which bills at a higher
+    // rate. Rows ingested before this column existed hold 0 until ingest
+    // re-reads their transcript (INGEST_SCAN_VERSION 3).
+    addColumnIfMissing(db, 'usage_events', 'cache_write_1h_tokens', 'INTEGER NOT NULL DEFAULT 0');
+    // Billing modifiers read from the transcript's usage block, so stored
+    // events can be repriced exactly: usage.speed ('fast' bills at the
+    // fast-mode rate), usage.inference_geo ('us' bills 1.1x),
+    // server_tool_use.web_search_requests ($10 per 1,000), the refusal
+    // category when stop_reason was 'refusal' ('none' for a null one), and
+    // usage.iterations when it records more than one billed attempt.
+    addColumnIfMissing(db, 'usage_events', 'speed', 'TEXT');
+    addColumnIfMissing(db, 'usage_events', 'inference_geo', 'TEXT');
+    addColumnIfMissing(db, 'usage_events', 'web_search_requests', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing(db, 'usage_events', 'refusal_category', 'TEXT');
+    addColumnIfMissing(db, 'usage_events', 'iterations_json', 'TEXT');
   });
   tx();
+  // Reprice stored events when the rate book (config/pricing.ts plus the
+  // model_rates table) changes. A fingerprint lookup on every other startup.
+  try {
+    const repriced = repriceUsageEvents(db);
+    if (repriced > 0) {
+      console.log(`Repriced ${repriced} events at the current rate card.`);
+    }
+  } catch (err) {
+    console.error(`Repricing skipped: ${err instanceof Error ? err.message : String(err)}`);
+  }
   try {
     const healResult = db.transaction(() => healLocalRepoIdentities(db))();
     if (healResult.healed.length > 0) {

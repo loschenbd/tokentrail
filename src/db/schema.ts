@@ -211,6 +211,35 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     commit_set_hash   TEXT NOT NULL
   )`,
 
+  // Small key/value store for one-off migration state, e.g. which
+  // rate-book fingerprint stored costs were computed with.
+  `CREATE TABLE IF NOT EXISTS app_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
+
+  // Claude rates learned after release: from Anthropic's pricing page
+  // (`tokentrail pricing refresh`, source 'anthropic-docs') or set by hand
+  // ('manual'). Merged over config/pricing.ts by src/lib/rate-book.ts.
+  // effective_from '' means "since the model existed"; prompt_over 0 is the
+  // base tier.
+  `CREATE TABLE IF NOT EXISTS model_rates (
+    model           TEXT NOT NULL,
+    prompt_over     INTEGER NOT NULL DEFAULT 0,
+    effective_from  TEXT NOT NULL DEFAULT '',
+    source          TEXT NOT NULL,
+    label           TEXT NOT NULL,
+    input           REAL NOT NULL,
+    output          REAL NOT NULL,
+    cache_write_5m  REAL NOT NULL,
+    cache_write_1h  REAL NOT NULL,
+    cache_read      REAL NOT NULL,
+    fast_input      REAL,
+    fast_output     REAL,
+    recorded_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (model, prompt_over, effective_from, source)
+  )`,
+
   // Per-file ingest watermarks. Ingest skips JSONL files whose (size,
   // mtime) match the last successful scan; scan_version lets a parser
   // change force a full re-read (bump INGEST_SCAN_VERSION in ingest.ts).

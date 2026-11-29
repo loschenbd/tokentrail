@@ -1,4 +1,6 @@
 import { ANOMALY, ANOMALY_KIND_PRIORITY, type AnomalyKind } from '../../config/anomaly.js';
+import { median, percentile, percentileExcluding } from '../lib/stats.js';
+import type { AgentRun } from './agent-costs.js';
 
 export type DailyTotal = { date: string; total: number };
 export type FeatureWeekly = { featureKey: string; priorWeek: number; thisWeek: number };
@@ -15,6 +17,7 @@ export type AnomalyInput = {
   featureWeekly: FeatureWeekly[];      // one row per active feature
   sessions: SessionRow[];              // 30-day window
   labeledWorkUnitBranches: Set<string>;
+  agentRuns?: AgentRun[];              // 30-day window
 };
 
 export type DetectedAnomaly = {
@@ -33,7 +36,52 @@ export function detectAnomalies(input: AnomalyInput): DetectedAnomaly[] {
   out.push(...detectSpikeDays(input.dailyTotals));
   out.push(...detectBurningFeatures(input.featureWeekly));
   out.push(...detectHotSessions(input.sessions, input.labeledWorkUnitBranches));
+  out.push(...detectRunawayAgents(input.agentRuns ?? []));
   return out;
+}
+
+// Each run is compared with the p90 of the OTHER runs of its kind: with a
+// dozen Workflow runs, a big one included in its own baseline pulls the
+// p90 up far enough to hide itself. One anomaly per session and day at
+// most (the anomalies table keys on them): the costliest flagged run,
+// noting how many others were flagged with it.
+function detectRunawayAgents(runs: AgentRun[]): DetectedAnomaly[] {
+  const { multiplier: minMult, floorUsd, minRuns } = ANOMALY.runawayAgent;
+  const flagged = new Map<string, { run: AgentRun; baseline: number; mult: number; others: number }>();
+  for (const kind of ['subagent', 'workflow'] as const) {
+    const ofKind = runs.filter((r) => r.kind === kind).sort((a, b) => a.cost - b.cost);
+    if (ofKind.length < minRuns) continue;
+    const costs = ofKind.map((r) => r.cost);
+    for (const [i, run] of ofKind.entries()) {
+      if (run.cost < floorUsd) continue;
+      const baseline = percentileExcluding(costs, i, 0.9);
+      if (baseline <= 0) continue;
+      const mult = run.cost / baseline;
+      if (mult < minMult) continue;
+      const key = `${run.sessionId}|${run.date}`;
+      const prev = flagged.get(key);
+      if (!prev) flagged.set(key, { run, baseline, mult, others: 0 });
+      else if (run.cost > prev.run.cost) flagged.set(key, { run, baseline, mult, others: prev.others + 1 });
+      else prev.others++;
+    }
+  }
+  return [...flagged.values()].map(({ run, baseline, mult, others }) => {
+    const what =
+      run.kind === 'workflow'
+        ? `Workflow ${run.id} (${run.agents} agent${run.agents === 1 ? '' : 's'})`
+        : `${run.agentType ?? 'Subagent'} "${run.description ?? run.id.slice(0, 8)}"`;
+    const more = others > 0 ? ` +${others} more` : '';
+    return {
+      kind: 'runaway_agent' as const,
+      date: run.date,
+      feature_key: null,
+      session_id: run.sessionId,
+      amount: run.cost,
+      baseline,
+      multiplier: mult,
+      reason: `${what} · $${Math.round(run.cost)}, ${mult.toFixed(1)}× a typical big run${more}.`,
+    };
+  });
 }
 
 function detectSpikeDays(daily: DailyTotal[]): DetectedAnomaly[] {
@@ -119,33 +167,6 @@ function detectHotSessions(
     });
   }
   return out;
-}
-
-function median(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  if (sorted.length % 2 === 0) {
-    const lo = sorted[mid - 1] ?? 0;
-    const hi = sorted[mid] ?? 0;
-    return (lo + hi) / 2;
-  }
-  return sorted[mid] ?? 0;
-}
-
-// Linear-interpolated percentile (matches NumPy's default). p is in [0, 1].
-function percentile(values: number[], p: number): number {
-  if (values.length === 0) return 0;
-  if (values.length === 1) return values[0] ?? 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const rank = p * (sorted.length - 1);
-  const lo = Math.floor(rank);
-  const hi = Math.ceil(rank);
-  if (lo === hi) return sorted[lo] ?? 0;
-  const frac = rank - lo;
-  const loVal = sorted[lo] ?? 0;
-  const hiVal = sorted[hi] ?? 0;
-  return loVal + (hiVal - loVal) * frac;
 }
 
 function isoTodayUtc(): string {

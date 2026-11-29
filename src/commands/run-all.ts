@@ -63,9 +63,15 @@ export async function runAll(opts: RunAllOptions = {}): Promise<void> {
     console.warn(`Pricing refresh failed (non-fatal): ${(err as Error).message}`);
   }
 
-  console.log('\n→ infer-mainline');
-  const { runInferMainline } = await import('./infer-mainline.js');
-  await runInferMainline();
+  try {
+    // Refines attribution only; a failure here must not cost the rollup
+    // and sync that follow.
+    console.log('\n→ infer-mainline');
+    const { runInferMainline } = await import('./infer-mainline.js');
+    await runInferMainline();
+  } catch (err) {
+    console.warn(`Infer-mainline stage failed (non-fatal): ${(err as Error).message}`);
+  }
 
   console.log('\n→ rollup');
   await runRollup();

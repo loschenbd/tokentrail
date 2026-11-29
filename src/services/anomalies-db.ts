@@ -1,4 +1,5 @@
 import type DatabaseType from 'better-sqlite3';
+import { agentRuns } from './agent-costs.js';
 import { detectAnomalies, type AnomalyInput } from './anomalies.js';
 
 // Pull the inputs detectAnomalies needs from feature_rollups + sessions, run
@@ -118,5 +119,6 @@ function buildAnomalyInput(db: DatabaseType.Database): AnomalyInput {
       hasOverride: s.hasOverride === 1,
     })),
     labeledWorkUnitBranches,
+    agentRuns: agentRuns(db, new Date(Date.now() - 30 * 86_400_000).toISOString()),
   };
 }

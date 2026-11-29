@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import type { UsageIteration } from '../lib/cost.js';
 import { createReadStream } from 'node:fs';
 import { homedir } from 'node:os';
@@ -23,8 +23,25 @@ export type AssistantUsage = {
   webSearchRequests: number;
   refusalCategory: string | null;
   iterations: UsageIteration[] | null;
+  // Set for a subagent's events (null on the main thread): its id, its
+  // type as Claude Code records it ("general-purpose", "Explore",
+  // "workflow-subagent", a plugin agent), and the Workflow run it belongs to.
+  agentId: string | null;
+  agentType: string | null;
+  workflowId: string | null;
   // Encoded project directory string from the path under ~/.claude/projects/<this>.
   projectDirEncoded: string;
+};
+
+// One subagent run, from its transcript and the agent-<id>.meta.json beside it.
+export type AgentRunMeta = {
+  agentId: string;
+  sessionId: string;
+  workflowId: string | null;
+  agentType: string | null;
+  // What it was launched to do: the Agent tool's description, else the
+  // start of its brief.
+  description: string | null;
 };
 
 export type SessionMeta = {
@@ -37,6 +54,8 @@ export type SessionMeta = {
 
 export type SessionScan = {
   meta: SessionMeta;
+  // Set when the file is a subagent's transcript.
+  agent: AgentRunMeta | null;
   // Absolute byte offset just past the last line this scan parsed. Feed it
   // back as `start` next time to read only what was appended since.
   consumedBytes: number;
@@ -63,7 +82,11 @@ export async function scanSessionFile(
   start: number,
   onUsage: (usage: AssistantUsage) => void
 ): Promise<SessionScan> {
-  const { projectDirEncoded, sessionId, isSubagent } = sessionFileIdentity(file);
+  const identity = sessionFileIdentity(file);
+  const { projectDirEncoded, sessionId, isSubagent } = identity;
+  const runMeta = isSubagent ? readAgentMeta(file) : null;
+  let agentType = runMeta?.agentType ?? null;
+  let brief: string | null = null;
   let title: string | null = null;
   let firstSeenAt: string | null = null;
   let lastSeenAt: string | null = null;
@@ -78,6 +101,13 @@ export async function scanSessionFile(
       return;
     }
     const usage = extractAssistantUsage(row, sessionId, projectDirEncoded);
+    if (usage && isSubagent) {
+      // The line's own fields first; the path and meta file otherwise.
+      usage.agentId = usage.agentId ?? identity.agentId;
+      agentType = usage.agentType ?? agentType;
+      usage.agentType = agentType;
+      usage.workflowId = identity.workflowId;
+    }
     if (usage) onUsage(usage);
     if (!isRecord(row)) return;
     const ts = asString(row.timestamp);
@@ -86,9 +116,10 @@ export async function scanSessionFile(
       if (!lastSeenAt || ts > lastSeenAt) lastSeenAt = ts;
     }
     // A subagent's first prompt is its task brief, not the session's title.
-    if (!title && !isSubagent && row.type === 'user') {
+    if (!title && !brief && row.type === 'user') {
       const t = extractFirstUserText(row.message);
-      if (t) title = truncate(t, 200);
+      if (t && isSubagent) brief = truncate(t, 120);
+      else if (t) title = truncate(t, 200);
     }
   };
 
@@ -119,10 +150,38 @@ export async function scanSessionFile(
     }
   }
 
+  const agent: AgentRunMeta | null =
+    isSubagent && identity.agentId
+      ? {
+          agentId: identity.agentId,
+          sessionId,
+          workflowId: identity.workflowId,
+          agentType,
+          description: runMeta?.description ?? brief,
+        }
+      : null;
   return {
     meta: { sessionId, title, projectDirEncoded, firstSeenAt, lastSeenAt },
+    agent,
     consumedBytes,
   };
+}
+
+// agent-<id>.meta.json, written by Claude Code beside a subagent transcript:
+// {"agentType":"Explore","description":"Find the rollup code",...}. Absent
+// for older runs; unreadable or malformed means "no metadata".
+function readAgentMeta(file: string): { agentType: string | null; description: string | null } | null {
+  try {
+    const meta = JSON.parse(readFileSync(file.replace(/\.jsonl$/, '.meta.json'), 'utf8')) as unknown;
+    if (!isRecord(meta)) return null;
+    const description = asString(meta.description);
+    return {
+      agentType: asString(meta.agentType),
+      description: description ? truncate(description, 120) : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function extractFirstUserText(msg: unknown): string | null {
@@ -229,14 +288,29 @@ export function sessionFileIdentity(file: string): {
   projectDirEncoded: string;
   sessionId: string;
   isSubagent: boolean;
+  agentId: string | null;
+  workflowId: string | null;
 } {
   // <project>/<session>/subagents/[workflows/<wf_id>/]agent-<id>.jsonl
   const parts = file.split(/[\\/]/);
   const at = parts.lastIndexOf('subagents');
   if (at >= 2 && at < parts.length - 1) {
-    return { projectDirEncoded: parts[at - 2]!, sessionId: parts[at - 1]!, isSubagent: true };
+    const name = basename(file, '.jsonl');
+    return {
+      projectDirEncoded: parts[at - 2]!,
+      sessionId: parts[at - 1]!,
+      isSubagent: true,
+      agentId: name.startsWith('agent-') ? name.slice('agent-'.length) : name,
+      workflowId: parts[at + 1] === 'workflows' && at + 3 < parts.length ? parts[at + 2]! : null,
+    };
   }
-  return { projectDirEncoded: basename(dirname(file)), sessionId: basename(file, '.jsonl'), isSubagent: false };
+  return {
+    projectDirEncoded: basename(dirname(file)),
+    sessionId: basename(file, '.jsonl'),
+    isSubagent: false,
+    agentId: null,
+    workflowId: null,
+  };
 }
 
 function extractAssistantUsage(
@@ -278,6 +352,9 @@ function extractAssistantUsage(
         ? (isRecord(msg.stop_details) ? asString(msg.stop_details.category) : null) ?? 'none'
         : null,
     iterations: billedIterations(usage.iterations, model),
+    agentId: row.isSidechain === true ? asString(row.agentId) : null,
+    agentType: row.isSidechain === true ? asString(row.attributionAgent) : null,
+    workflowId: null,
   };
 }
 

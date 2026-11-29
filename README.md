@@ -171,6 +171,7 @@ tokentrail enrich      # Pull PR metadata for branches we've seen.
 tokentrail rollup      # Aggregate events into daily feature rollups.
 tokentrail report      # Follow token usage across recent work.
 tokentrail sessions    # List sessions by cost to scan for attribution.
+tokentrail agents      # What subagents and Workflow runs cost beside the main thread.
 tokentrail pricing     # Show the Claude rates costs are estimated with (refresh, set, unset).
 tokentrail commits     # Capture or show git commits authored per session.
 tokentrail prs         # Capture or show GitHub PRs linked to each session.
@@ -255,7 +256,13 @@ transcript, at Anthropic's published API rates:
   (1.1x), web searches ($10 per 1,000), Haiku 5.5's long-context rates,
   refusals that Anthropic doesn't bill, and refusal fallbacks (each attempt
   at the rate of the model that ran it).
-- **Subagents** spawned by a session count toward that session.
+- **Subagents** spawned by a session count toward that session, and each
+  call records which subagent (and which Workflow run) made it.
+  `tokentrail agents` splits spend between main threads, subagents and
+  Workflows, by agent type, with the median and p99 cost per run and the
+  costliest runs by what they were asked to do. A run that costs several
+  times your typical big run of its kind is flagged as a `runaway_agent`
+  anomaly in the dashboard and menu bar.
 
 Rates change, so they're dated. Tokentrail ships a rate card
 (`config/pricing.ts`) and the dashboard daemon compares it with

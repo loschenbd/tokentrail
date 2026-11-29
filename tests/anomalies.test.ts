@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectAnomalies, type AnomalyInput } from '../src/services/anomalies.js';
+import type { AgentRun } from '../src/services/agent-costs.js';
 
 describe('spike_day', () => {
   test('flags day ≥ 2× trailing 7-day median when ≥ $20', () => {
@@ -190,5 +191,61 @@ describe('reason text format', () => {
     const reason = out.find((a) => a.kind === 'spike_day')!.reason;
     assert.match(reason, /\$100/);
     assert.match(reason, /3\.3×/);
+  });
+});
+
+describe('runaway_agent', () => {
+  const run = (over: Partial<AgentRun>): AgentRun => ({
+    kind: 'subagent',
+    id: 'a1',
+    sessionId: 's1',
+    date: '2026-11-20',
+    cost: 1,
+    agents: 1,
+    agentType: 'general-purpose',
+    description: 'Read the docs',
+    projectDir: null,
+    ...over,
+  });
+  const detect = (agentRuns: AgentRun[]) =>
+    detectAnomalies({ dailyTotals: [], featureWeekly: [], sessions: [], labeledWorkUnitBranches: new Set(), agentRuns }).filter(
+      (a) => a.kind === 'runaway_agent'
+    );
+  // Ten $2 subagent runs: p90 baseline $2.
+  const typical = Array.from({ length: 10 }, (_, i) => run({ id: `t${i}`, sessionId: `s${i}`, cost: 2 }));
+
+  test('flags a run far above the typical big run of its kind', () => {
+    const out = detect([...typical, run({ id: 'big', sessionId: 'sx', cost: 40, description: 'Review the diff' })]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0]!.session_id, 'sx');
+    assert.equal(out[0]!.amount, 40);
+    assert.match(out[0]!.reason, /general-purpose "Review the diff" · \$40/);
+  });
+
+  test('ignores runs under the floor, and kinds without enough runs for a baseline', () => {
+    assert.equal(detect([...typical, run({ id: 'small', cost: 9 })]).length, 0);
+    // Only three Workflow runs: no Workflow baseline, so the $500 one isn't judged.
+    const workflows = [5, 5, 500].map((cost, i) => run({ kind: 'workflow', id: `wf_${i}`, sessionId: `w${i}`, cost, agents: 4 }));
+    assert.equal(detect([...typical, ...workflows]).length, 0);
+  });
+
+  test('judges Workflow runs against Workflow runs, not subagents', () => {
+    const workflows = Array.from({ length: 6 }, (_, i) =>
+      run({ kind: 'workflow', id: `wf_${i}`, sessionId: `w${i}`, cost: 30, agents: 8 })
+    );
+    // $60 is 30x a typical subagent but only 2x a typical Workflow run.
+    assert.equal(detect([...typical, ...workflows, run({ kind: 'workflow', id: 'wf_x', sessionId: 'wx', cost: 60 })]).length, 0);
+    const out = detect([...typical, ...workflows, run({ kind: 'workflow', id: 'wf_y', sessionId: 'wy', cost: 200, agents: 40 })]);
+    assert.match(out[0]!.reason, /^Workflow wf_y \(40 agents\) · \$200/);
+  });
+
+  test('reports one anomaly per session and day, naming the costliest run', () => {
+    const out = detect([
+      ...typical,
+      run({ id: 'b1', sessionId: 'sx', cost: 30, description: 'First' }),
+      run({ id: 'b2', sessionId: 'sx', cost: 50, description: 'Second' }),
+    ]);
+    assert.equal(out.length, 1);
+    assert.match(out[0]!.reason, /"Second" · \$50.*\+1 more/);
   });
 });

@@ -87,6 +87,11 @@ export function runMigrations(db: Database.Database): void {
     addColumnIfMissing(db, 'usage_events', 'web_search_requests', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing(db, 'usage_events', 'refusal_category', 'TEXT');
     addColumnIfMissing(db, 'usage_events', 'iterations_json', 'TEXT');
+    // Which subagent made the call (null on the main thread), its type, and
+    // the Workflow run it was part of. See the agents table.
+    addColumnIfMissing(db, 'usage_events', 'agent_id', 'TEXT');
+    addColumnIfMissing(db, 'usage_events', 'agent_type', 'TEXT');
+    addColumnIfMissing(db, 'usage_events', 'workflow_id', 'TEXT');
   });
   tx();
   // Reprice stored events when the rate book (config/pricing.ts plus the

@@ -56,7 +56,9 @@ accept `--help`.
 
 - `tokentrail report --days 7` — last week's rollups
 - `tokentrail report --feature <key>` — one feature's history
-- `tokentrail sessions --limit 20` — biggest individual sessions
+- `tokentrail sessions --limit 20` — biggest individual sessions, with each one's subagent and Workflow spend
+- `tokentrail agents --days 30` — main thread vs subagents vs Workflow runs, cost by agent type, and the costliest runs
+- `tokentrail pricing` — the rates costs are estimated with, and where each came from
 - `tokentrail commits --feature <key>` — commits authored during a feature's sessions
 - `tokentrail prs --feature <key>` — PRs linked to a feature
 - `tokentrail anomaly list` — currently-active anomalies (see kinds below)
@@ -64,7 +66,7 @@ accept `--help`.
 
 ## Anomaly kinds
 
-Three kinds get flagged; treat them differently when answering:
+Four kinds get flagged; treat them differently when answering:
 
 - `spike_day` — a day's total cost was N× the prior week's typical day.
   Real outliers; surface without filtering.
@@ -75,6 +77,10 @@ Three kinds get flagged; treat them differently when answering:
   be noisy at high overall spend levels; if the user has dozens, the
   threshold likely doesn't match their scale and bulk-dismissing them
   is reasonable. Don't lead with these when summarizing.
+- `runaway_agent` — one subagent or Workflow run cost several times the
+  user's typical big run of that kind. Worth surfacing: it usually means
+  an agent looped or was given too broad a brief. Name the run (the
+  reason quotes its task) and the session it belonged to.
 
 ## Ad-hoc SQL
 
@@ -82,7 +88,9 @@ For questions the CLI doesn't answer, query the SQLite DB directly. The
 default path is `<tokentrail-repo>/data/tracker.db`, overridable via
 `TRACKER_DB_PATH`. Key tables:
 
-- `usage_events` — raw per-event token usage (one row per assistant turn)
+- `usage_events` — raw per-event token usage (one row per assistant turn); `agent_id`
+  (and `workflow_id`) are set on calls a subagent made, under the parent's `session_id`
+- `agents` — one row per subagent run: `agent_type`, `workflow_id`, and the `description` it was launched with
 - `work_units` — one row per `(repo, branch)`, with `feature_key` + enriched name
 - `feature_rollups` — daily aggregates per `(date, feature_key)`; the dashboard reads this
 - `sessions` — session metadata and per-session feature overrides

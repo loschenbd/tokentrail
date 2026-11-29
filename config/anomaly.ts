@@ -18,9 +18,17 @@ export const ANOMALY = {
     floorUsd: 25,
     windowDays: 30,
   },
+  // A subagent or Workflow run far costlier than the user's typical big run
+  // of the same kind (subagents and Workflows each get their own baseline,
+  // since a Workflow is many agents).
+  runawayAgent: {
+    multiplier: 3.0,    // run ≥ 3× trailing 30-day p90 run cost
+    floorUsd: 10,
+    minRuns: 5,         // fewer runs than this make no baseline
+  },
 } as const;
 
-export type AnomalyKind = 'spike_day' | 'burning_feature' | 'hot_session';
+export type AnomalyKind = 'spike_day' | 'burning_feature' | 'hot_session' | 'runaway_agent';
 
 // Used for tie-breaking when multiple anomalies match a rollup row and we
 // need to pick one reason string for Notion's `Anomaly reason` column.
@@ -28,4 +36,5 @@ export const ANOMALY_KIND_PRIORITY: Record<AnomalyKind, number> = {
   spike_day: 3,
   burning_feature: 2,
   hot_session: 1,
+  runaway_agent: 0,
 };

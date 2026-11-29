@@ -61,6 +61,9 @@ accept `--help`.
 - `tokentrail context --days 30` — spend by token kind (cache reads, output, cache writes) and by context size, cache
   rebuilds by cause, and the sessions where context cost the most. Use it for "why is this session so expensive?"
   Cache reads grow with context on every call. A rebuild re-pays the whole context at the cache-write rate.
+- `tokentrail limits` — Claude subscription windows (5-hour, weekly), where the weekly one is heading at this week's
+  and the last day's pace, dollars of API-priced use per point of the limit, and each project's share. Use it for
+  "will I run out this week?" and "what's eating my limit?". The forecasts are straight-line estimates.
 - `tokentrail pricing` — the rates costs are estimated with, and where each came from
 - `tokentrail commits --feature <key>` — commits authored during a feature's sessions
 - `tokentrail prs --feature <key>` — PRs linked to a feature

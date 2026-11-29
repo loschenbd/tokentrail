@@ -216,6 +216,15 @@ program
   );
 
 program
+  .command('limits')
+  .description('Show your Claude subscription windows, where the weekly one is heading, and which projects used it.')
+  .option('--top <n>', 'How many projects to list (default 6)', '6')
+  .action(async (opts: { top?: string }) => {
+    const { runLimits } = await import('./commands/limits.js');
+    runLimits({ top: Number.parseInt(opts.top ?? '6', 10) });
+  });
+
+program
   .command('context')
   .description('Show what carrying context costs: cache reads, rebuilds, and cost by context size.')
   .option('--days <n>', 'Window in days (default 30)', '30')

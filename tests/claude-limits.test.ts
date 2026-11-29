@@ -6,6 +6,7 @@ import {
   parseUsage,
   planLabel,
   type ClaudeCredentials,
+  type ClaudeLimits,
 } from '../src/services/claude-limits.js';
 
 // Trimmed from a real /api/oauth/usage response (2026-10-22).
@@ -90,6 +91,7 @@ describe('ClaudeLimitsMonitor', () => {
   function harness(opts: {
     creds?: ClaudeCredentials | null;
     responses?: Array<{ status: number; body?: unknown; retryAfter?: string }>;
+    onReading?: (l: ClaudeLimits) => void;
   } = {}) {
     let now = T0;
     let creds: ClaudeCredentials | null = opts.creds === undefined ? CREDS : opts.creds;
@@ -108,6 +110,7 @@ describe('ClaudeLimitsMonitor', () => {
       fetchImpl,
       now: () => now,
       log: () => {},
+      onReading: opts.onReading,
     });
     return {
       monitor, calls,
@@ -129,6 +132,21 @@ describe('ClaudeLimitsMonitor', () => {
     assert.equal(s?.stale, false);
     assert.equal(s?.note, null);
     assert.equal(s?.fetchedAt, new Date(T0).toISOString());
+  });
+
+  test('hands each fresh reading to onReading, never a failed one, and survives it throwing', async () => {
+    const seen: ClaudeLimits[] = [];
+    const h = harness({ responses: [{ status: 200, body: USAGE }, { status: 429 }], onReading: (l) => seen.push(l) });
+    await h.monitor.tick();
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!.weekly?.pct, 19);
+    h.advance(4 * 60_000);
+    await h.monitor.tick();
+    assert.equal(seen.length, 1);
+
+    const throwing = harness({ onReading: () => { throw new Error('database locked'); } });
+    const s = await throwing.monitor.snapshot();
+    assert.equal(s?.stale, false);
   });
 
   test('refreshes only on tick, once the interval has passed', async () => {

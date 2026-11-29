@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { getDb } from '../db/db.js';
+import { recordLimitReadings } from './limit-readings.js';
 
 // Claude subscription usage limits (the 5-hour and weekly windows), read the
 // way Moshi and CodexBar do: Claude Code's own OAuth login from the macOS
@@ -172,6 +174,8 @@ export type LimitsDeps = {
   fetchImpl: typeof fetch;
   now: () => number;
   log: (msg: string) => void;
+  // Called with each fresh reading (not stale ones). Must not throw.
+  onReading?: (limits: ClaudeLimits) => void;
 };
 
 // Refreshes run on the daemon's own timer, never from a request. A request
@@ -240,6 +244,7 @@ export class ClaudeLimitsMonitor {
       this.current = { plan: creds.plan, ...usage, fetchedAt: new Date(now).toISOString(), stale: false, note: null };
       this.nextAttemptAt = now + OK_INTERVAL_MS;
       this.lastLogged = null;
+      try { this.deps.onReading?.(this.current); } catch { /* the readings only feed the forecast */ }
       return;
     }
     if (res.status === 401 || res.status === 403) {
@@ -279,6 +284,7 @@ export function claudeLimitsMonitor(): ClaudeLimitsMonitor {
     fetchImpl: fetch,
     now: Date.now,
     log: (msg) => console.warn(msg),
+    onReading: (l) => recordLimitReadings(getDb(), l),
   });
   return monitor;
 }

@@ -43,6 +43,40 @@ struct ClaudeLimits: Decodable {
     let fetchedAt: String?
     let stale: Bool
     let note: String?
+    // Where the weekly window is heading (src/services/limit-forecast.ts).
+    // Nil before 0.22.0 and early in a window.
+    let forecast: WeeklyForecast?
+}
+
+struct WeeklyForecast: Decodable {
+    let resetsAt: String
+    let pct: Double
+    let week: PaceProjection?    // the pace since the window opened
+    let recent: PaceProjection?  // the pace over about the last day
+}
+
+struct PaceProjection: Decodable {
+    let pctPerDay: Double
+    let projectedPct: Double
+    let runsOutAt: String?
+}
+
+enum ForecastLine {
+    // One line under the rings. A run-out at either pace is the warning; the
+    // last day's pace first, since it notices a busy stretch sooner.
+    static func text(_ f: WeeklyForecast?) -> (text: String, warn: Bool)? {
+        guard let f, f.pct < 100 else { return nil }
+        if let at = f.recent?.runsOutAt, let t = Fmt.weekdayTime(at) {
+            return ("Weekly: runs out \(t) at the last day's pace", true)
+        }
+        if let at = f.week?.runsOutAt, let t = Fmt.weekdayTime(at) {
+            return ("Weekly: runs out \(t) at this week's pace", true)
+        }
+        if let w = f.week {
+            return ("Weekly: on pace for about \(Int(w.projectedPct.rounded()))% at reset", false)
+        }
+        return nil
+    }
 }
 
 struct LimitWindow: Decodable {
@@ -1041,6 +1075,12 @@ struct PanelView: View {
                         limitRing(w, detail: Fmt.weekdayTime(w.resetsAt) ?? "new window")
                     }
                 }
+            }
+            if !l.stale, let line = ForecastLine.text(l.forecast) {
+                Text(line.text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(line.warn ? Color(hex: "#b88a3a") : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if l.stale, let note = l.note {
                 let asOf = l.fetchedAt.flatMap(Fmt.isoDate).map { "As of \(agoText($0)). " } ?? ""

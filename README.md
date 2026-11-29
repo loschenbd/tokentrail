@@ -173,6 +173,7 @@ tokentrail report      # Follow token usage across recent work.
 tokentrail sessions    # List sessions by cost to scan for attribution.
 tokentrail agents      # What subagents and Workflow runs cost beside the main thread.
 tokentrail context     # What carrying context costs: cache reads, rebuilds, cost by size.
+tokentrail limits      # Claude subscription windows, the weekly forecast, use by project.
 tokentrail pricing     # Show the Claude rates costs are estimated with (refresh, set, unset).
 tokentrail commits     # Capture or show git commits authored per session.
 tokentrail prs         # Capture or show GitHub PRs linked to each session.
@@ -646,6 +647,17 @@ burn days. Click it for:
   to `/worth-a-look` when there are active anomalies.
 - Today's top projects (features nested underneath), each clickable
   through to its dashboard page.
+- On a Claude subscription, your 5-hour and weekly limits, read from
+  Claude Code's own login. A line under the weekly ring says where the week
+  is heading. If either pace would use up the limit before the reset, the
+  line turns amber and says when. The two paces are the average since the
+  window opened and the last day's.
+
+`tokentrail limits` prints the same windows and forecast from the
+daemon's stored readings. It also shows what a point of the weekly limit
+bought in API-priced Claude Code use, and each project's share of the
+week. Both are estimates: the limit also counts claude.ai use, and
+Anthropic doesn't publish how it weighs tokens.
 
 It reads this user's dashboard daemon (port 4920 for the first macOS account).
 If the daemon isn't running the

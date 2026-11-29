@@ -224,6 +224,17 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_agents_session ON agents (session_id)`,
 
+  // Claude subscription usage readings, one row per window when its
+  // percentage or reset changes (or hourly), written by the daemon's limits
+  // monitor. The weekly forecast reads the pace from them.
+  `CREATE TABLE IF NOT EXISTS limit_readings (
+    window      TEXT NOT NULL,
+    fetched_at  TEXT NOT NULL,
+    pct         REAL NOT NULL,
+    resets_at   TEXT,
+    PRIMARY KEY (window, fetched_at)
+  )`,
+
   // Small key/value store for one-off migration state, e.g. which
   // rate-book fingerprint stored costs were computed with.
   `CREATE TABLE IF NOT EXISTS app_meta (

@@ -1,16 +1,99 @@
-import { pricingFor } from '../../config/pricing.js';
+import {
+  FREE_REFUSAL_CATEGORIES,
+  US_INFERENCE_MULTIPLIER,
+  WEB_SEARCH_USD_PER_REQUEST,
+} from '../../config/pricing.js';
+import { bundledRateBook, type RateBook } from './rate-book.js';
 import { copilotPricingFor } from '../../config/pricing-copilot.js';
 
-export type CostInputs = {
-  model: string;
+type TokenCounts = {
   inputTokens: number;
   outputTokens: number;
+  // All cache writes, both TTLs (Anthropic's cache_creation_input_tokens).
   cacheWriteTokens: number;
+  // The part of cacheWriteTokens written to the 1-hour cache. Omitted or 0
+  // prices every write at the 5-minute rate.
+  cacheWrite1hTokens?: number;
   cacheReadTokens: number;
 };
 
-export function estimateCostUsd(inputs: CostInputs): number {
-  return priceTokens(inputs, pricingFor(inputs.model));
+// One entry of usage.iterations: a billed attempt within one response.
+// `model` is set on fallback and advisor attempts; null means the
+// response's own model.
+export type UsageIteration = TokenCounts & { type: string; model?: string | null };
+
+export type CostInputs = TokenCounts & {
+  model: string;
+  // When the request ran (ISO). Picks the dated rate in effect then;
+  // omitted means today's rates.
+  timestamp?: string | null;
+  // usage.speed: "fast" bills at the model's fast-mode card.
+  speed?: string | null;
+  // usage.inference_geo: "us" bills 1.1x.
+  inferenceGeo?: string | null;
+  // usage.server_tool_use.web_search_requests.
+  webSearchRequests?: number;
+  // Set only when stop_reason was "refusal": stop_details.category, or
+  // "none" when the category was null.
+  refusalCategory?: string | null;
+  // Set only when usage.iterations records more than the one attempt the
+  // top-level counts describe (a refusal fallback, an advisor call, server
+  // compaction). The top-level counts cover only the serving attempt, so
+  // the iterations are what is billed.
+  iterations?: UsageIteration[] | null;
+};
+
+export function estimateCostUsd(inputs: CostInputs, book: RateBook = bundledRateBook()): number {
+  let tokens: number;
+  if (inputs.iterations && inputs.iterations.length > 0) {
+    tokens = 0;
+    for (const it of inputs.iterations) {
+      tokens += priceAttempt(book, it.model || inputs.model, it, inputs);
+    }
+  } else if (
+    inputs.refusalCategory != null &&
+    FREE_REFUSAL_CATEGORIES.has(inputs.refusalCategory) &&
+    inputs.outputTokens === 0
+  ) {
+    // Declined before producing output, in a category Anthropic doesn't bill.
+    tokens = 0;
+  } else {
+    tokens = priceAttempt(book, inputs.model, inputs, inputs);
+  }
+  const search = (inputs.webSearchRequests ?? 0) * WEB_SEARCH_USD_PER_REQUEST;
+  return round6(tokens + search);
+}
+
+function priceAttempt(
+  book: RateBook,
+  model: string,
+  t: TokenCounts,
+  mods: Pick<CostInputs, 'speed' | 'inferenceGeo' | 'timestamp'>
+): number {
+  // Anthropic's input_tokens excludes both cache buckets, so the prompt a
+  // request sent is the sum of all three.
+  const promptTokens = t.inputTokens + t.cacheWriteTokens + t.cacheReadTokens;
+  const base = book.resolve(model, mods.timestamp ?? null, promptTokens).card;
+  // Fast mode swaps the input/output rates; cache writes and reads keep the
+  // model's multipliers of whichever input rate applies.
+  const fast = mods.speed === 'fast' && base.fastInput != null && base.fastOutput != null;
+  const input = fast ? base.fastInput! : base.input;
+  const output = fast ? base.fastOutput! : base.output;
+  const scale = base.input > 0 ? input / base.input : 0;
+  const geo = mods.inferenceGeo === 'us' ? US_INFERENCE_MULTIPLIER : 1;
+
+  const write1h = Math.min(t.cacheWrite1hTokens ?? 0, t.cacheWriteTokens);
+  const write5m = t.cacheWriteTokens - write1h;
+  const per = 1_000_000;
+  return (
+    ((t.inputTokens * input +
+      t.outputTokens * output +
+      write5m * base.cacheWrite5m * scale +
+      write1h * base.cacheWrite1h * scale +
+      t.cacheReadTokens * base.cacheRead * scale) /
+      per) *
+    geo
+  );
 }
 
 // GitHub Copilot's nano-AI-Unit → USD constant. The CLI records a pre-computed
@@ -24,7 +107,7 @@ const NANO_AIU_TO_USD = 1e-11;
 // (total_nano_aiu); fall back to GitHub's resale per-token rate card only when
 // it is null/0 (e.g. base-model or legacy rows). These are estimates (rule 3).
 export function copilotCostUsd(
-  inputs: CostInputs & { totalNanoAiu?: number | null }
+  inputs: TokenCounts & { model: string; totalNanoAiu?: number | null }
 ): number {
   if (inputs.totalNanoAiu != null && inputs.totalNanoAiu > 0) {
     return round6(inputs.totalNanoAiu * NANO_AIU_TO_USD);
@@ -39,20 +122,14 @@ export function copilotCostUsd(
     0,
     inputs.inputTokens - inputs.cacheReadTokens - inputs.cacheWriteTokens
   );
-  return priceTokens({ ...inputs, inputTokens: billableInput }, copilotPricingFor(inputs.model));
-}
-
-function priceTokens(
-  inputs: CostInputs,
-  price: { input: number; output: number; cacheWrite: number; cacheRead: number }
-): number {
+  const price = copilotPricingFor(inputs.model);
   const per = 1_000_000;
-  const cost =
-    (inputs.inputTokens * price.input) / per +
-    (inputs.outputTokens * price.output) / per +
-    (inputs.cacheWriteTokens * price.cacheWrite) / per +
-    (inputs.cacheReadTokens * price.cacheRead) / per;
-  return round6(cost);
+  return round6(
+    (billableInput * price.input) / per +
+      (inputs.outputTokens * price.output) / per +
+      (inputs.cacheWriteTokens * price.cacheWrite) / per +
+      (inputs.cacheReadTokens * price.cacheRead) / per
+  );
 }
 
 function round6(n: number): number {

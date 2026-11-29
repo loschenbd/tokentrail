@@ -71,12 +71,12 @@ Tokentrail's structural moat; the data exists, it's under-shown.
 - Effort: **LOW** (breakdowns) → **MEDIUM** (recommendations, team roll-up). Impact: high, differentiating.
 
 ### 🥉 Bet 3 — Trust: estimate accuracy hygiene now, reconciliation next
-- **Now (quick wins):** dated/versioned price registry with an "as-of" date + a staleness
-  warning when older than N days (`pricing.ts` has no freshness metadata; `pricing-copilot.ts`
-  has a date but no mechanism); make the silent Claude fallback **warn once** like the
-  Copilot card does (`pricing.ts:44`); keep cache-read/write/input/output separate in cost
-  math (already are for Claude — verify Copilot cache handling). Add `cost.ts` unit tests
-  (pure money math, currently untested).
+- **Now (quick wins): done 2026-11-29 (branch `fix/pricing-rate-card`).** Dated rate book
+  (`config/pricing.ts` + `model_rates`, `src/lib/rate-book.ts`) refreshed daily from
+  Anthropic's pricing page, `tokentrail pricing` show/refresh/set/unset, unrecognised
+  models reported on ingest, cost-engine unit tests. Fixed on the way: Opus billed at the
+  Opus 4.1 rate (ledger ~3x high), Fable falling back to Sonnet, one cache-write TTL,
+  subagent transcripts never ingested. Copilot cache handling unchanged.
 - **Next (bigger):** **reconciliation** — import Anthropic API/Console usage export,
   Cursor `metered_usd` (already pulled!), and Copilot credits; compute per-period
   estimate-vs-billed variance % and surface a reconciliation factor. Converts "estimated"

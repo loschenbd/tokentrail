@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import type { UsageIteration } from '../lib/cost.js';
 import { createReadStream } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -13,6 +14,15 @@ export type AssistantUsage = {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  // The 1-hour-TTL part of cacheWriteTokens (usage.cache_creation
+  // .ephemeral_1h_input_tokens), which bills at 2x input against 1.25x.
+  cacheWrite1hTokens: number;
+  // Billing modifiers from the usage block (see estimateCostUsd).
+  speed: string | null;
+  inferenceGeo: string | null;
+  webSearchRequests: number;
+  refusalCategory: string | null;
+  iterations: UsageIteration[] | null;
   // Encoded project directory string from the path under ~/.claude/projects/<this>.
   projectDirEncoded: string;
 };
@@ -53,8 +63,7 @@ export async function scanSessionFile(
   start: number,
   onUsage: (usage: AssistantUsage) => void
 ): Promise<SessionScan> {
-  const projectDirEncoded = basename(dirname(file));
-  const sessionId = basename(file, '.jsonl');
+  const { projectDirEncoded, sessionId, isSubagent } = sessionFileIdentity(file);
   let title: string | null = null;
   let firstSeenAt: string | null = null;
   let lastSeenAt: string | null = null;
@@ -76,7 +85,8 @@ export async function scanSessionFile(
       if (!firstSeenAt || ts < firstSeenAt) firstSeenAt = ts;
       if (!lastSeenAt || ts > lastSeenAt) lastSeenAt = ts;
     }
-    if (!title && row.type === 'user') {
+    // A subagent's first prompt is its task brief, not the session's title.
+    if (!title && !isSubagent && row.type === 'user') {
       const t = extractFirstUserText(row.message);
       if (t) title = truncate(t, 200);
     }
@@ -182,18 +192,51 @@ export function claudeProjectsDir(): string {
   return join(homedir(), '.claude', 'projects');
 }
 
+// Transcripts live at <root>/<project>/<session>.jsonl, and each subagent a
+// session spawns writes its own under <root>/<project>/<session>/subagents/:
+// agent-<id>.jsonl directly, or workflows/<wf_id>/agent-<id>.jsonl for
+// workflow agents. Subagent lines carry the parent's sessionId, so their
+// usage attributes to the parent session.
+const SUBAGENT_MAX_DEPTH = 4;
 export function listSessionFiles(root = claudeProjectsDir()): string[] {
   if (!existsSync(root)) return [];
   const out: string[] = [];
   for (const projectName of safeReaddir(root)) {
     const projectPath = join(root, projectName);
     if (!safeIsDir(projectPath)) continue;
-    for (const file of safeReaddir(projectPath)) {
-      if (!file.endsWith('.jsonl')) continue;
-      out.push(join(projectPath, file));
+    for (const entry of safeReaddir(projectPath)) {
+      const entryPath = join(projectPath, entry);
+      if (entry.endsWith('.jsonl')) {
+        out.push(entryPath);
+        continue;
+      }
+      const subagentDir = join(entryPath, 'subagents');
+      if (safeIsDir(subagentDir)) collectJsonl(subagentDir, SUBAGENT_MAX_DEPTH, out);
     }
   }
   return out;
+}
+
+function collectJsonl(dir: string, depth: number, out: string[]): void {
+  for (const entry of safeReaddir(dir)) {
+    const p = join(dir, entry);
+    if (entry.endsWith('.jsonl')) out.push(p);
+    else if (depth > 1 && safeIsDir(p)) collectJsonl(p, depth - 1, out);
+  }
+}
+
+export function sessionFileIdentity(file: string): {
+  projectDirEncoded: string;
+  sessionId: string;
+  isSubagent: boolean;
+} {
+  // <project>/<session>/subagents/[workflows/<wf_id>/]agent-<id>.jsonl
+  const parts = file.split(/[\\/]/);
+  const at = parts.lastIndexOf('subagents');
+  if (at >= 2 && at < parts.length - 1) {
+    return { projectDirEncoded: parts[at - 2]!, sessionId: parts[at - 1]!, isSubagent: true };
+  }
+  return { projectDirEncoded: basename(dirname(file)), sessionId: basename(file, '.jsonl'), isSubagent: false };
 }
 
 function extractAssistantUsage(
@@ -224,7 +267,48 @@ function extractAssistantUsage(
     outputTokens: asNumber(usage.output_tokens) ?? 0,
     cacheReadTokens: asNumber(usage.cache_read_input_tokens) ?? 0,
     cacheWriteTokens: asNumber(usage.cache_creation_input_tokens) ?? 0,
+    cacheWrite1hTokens: cacheWrite1h(usage),
+    speed: asString(usage.speed),
+    inferenceGeo: asString(usage.inference_geo),
+    webSearchRequests: isRecord(usage.server_tool_use)
+      ? asNumber(usage.server_tool_use.web_search_requests) ?? 0
+      : 0,
+    refusalCategory:
+      msg.stop_reason === 'refusal'
+        ? (isRecord(msg.stop_details) ? asString(msg.stop_details.category) : null) ?? 'none'
+        : null,
+    iterations: billedIterations(usage.iterations, model),
   };
+}
+
+function cacheWrite1h(usage: Record<string, unknown>): number {
+  return isRecord(usage.cache_creation)
+    ? asNumber(usage.cache_creation.ephemeral_1h_input_tokens) ?? 0
+    : 0;
+}
+
+// usage.iterations is the per-attempt billing record. The top-level counts
+// cover only the attempt that produced the reply, so iterations matter
+// when there was more than that one plain attempt: a refusal fallback, an
+// advisor call, server compaction, or a server-tool loop. Returns null for
+// the usual single plain attempt, which the top-level counts already cover.
+function billedIterations(raw: unknown, model: string): UsageIteration[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const its = raw.filter(isRecord);
+  const plain =
+    its.length === 1 &&
+    its[0]!.type === 'message' &&
+    (asString(its[0]!.model) ?? model) === model;
+  if (plain) return null;
+  return its.map((it) => ({
+    type: asString(it.type) ?? 'message',
+    model: asString(it.model),
+    inputTokens: asNumber(it.input_tokens) ?? 0,
+    outputTokens: asNumber(it.output_tokens) ?? 0,
+    cacheWriteTokens: asNumber(it.cache_creation_input_tokens) ?? 0,
+    cacheWrite1hTokens: cacheWrite1h(it),
+    cacheReadTokens: asNumber(it.cache_read_input_tokens) ?? 0,
+  }));
 }
 
 function safeReaddir(p: string): string[] {

@@ -90,7 +90,9 @@ menu bar showed "dashboard not running". `init` rewrites that setting.
 
 ## How the trail is mapped
 
-1. **Ingest.** Walk `~/.claude/projects/` and load assistant usage events.
+1. **Ingest.** Walk `~/.claude/projects/`, subagent transcripts included, and
+   load assistant usage events, priced at the rate in effect when each ran
+   (see [How costs are estimated](#how-costs-are-estimated)).
 2. **Attribute.** Resolve each `(repo, branch)` pair to a stable feature key.
 3. **Enrich.** Pull PR metadata from GitHub when available.
 4. **Roll up.** Group usage into daily per-feature totals.
@@ -169,6 +171,7 @@ tokentrail enrich      # Pull PR metadata for branches we've seen.
 tokentrail rollup      # Aggregate events into daily feature rollups.
 tokentrail report      # Follow token usage across recent work.
 tokentrail sessions    # List sessions by cost to scan for attribution.
+tokentrail pricing     # Show the Claude rates costs are estimated with (refresh, set, unset).
 tokentrail commits     # Capture or show git commits authored per session.
 tokentrail prs         # Capture or show GitHub PRs linked to each session.
 tokentrail label       # Set, clear, or list per-session feature overrides.
@@ -238,6 +241,50 @@ tokentrail sync --force --rebuild-bodies
 
 This lists, deletes, and re-appends every page's body content. Slow,
 but only needed occasionally.
+
+## How costs are estimated
+
+Each Claude Code response is priced from the `usage` block in its
+transcript, at Anthropic's published API rates:
+
+- **Input, output, cache reads and cache writes**, with 5-minute and 1-hour
+  cache writes priced separately (1.25x and 2x input). Cache-read rates are
+  per model: 0.05x input on Opus 5.5 and Sonnet 5.5, 0.025x on Fable 5.1
+  and 5.2, 0.1x elsewhere.
+- **Modifiers** recorded in the transcript: fast mode, US-only inference
+  (1.1x), web searches ($10 per 1,000), Haiku 5.5's long-context rates,
+  refusals that Anthropic doesn't bill, and refusal fallbacks (each attempt
+  at the rate of the model that ran it).
+- **Subagents** spawned by a session count toward that session.
+
+Rates change, so they're dated. Tokentrail ships a rate card
+(`config/pricing.ts`) and the dashboard daemon compares it with
+[Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing)
+once a day:
+
+- A **new model** is added for all of its events. Until then it's priced as
+  the newest model in its family, and `tokentrail ingest` says so.
+- A **price change** applies from the day it's found. Earlier events keep
+  the rate they ran at.
+
+Whenever the rates change, stored events are repriced and rollups rebuilt.
+
+```
+tokentrail pricing                       # Rates in effect today and their source.
+tokentrail pricing refresh [--force]     # Check the pricing page now.
+tokentrail pricing set claude-opus-6 --input 6 --output 30 --from 2027-02-01
+tokentrail pricing unset claude-opus-6   # Drop hand-set rates.
+```
+
+A rate set by hand wins over the bundled and fetched ones from its `--from`
+date (default today; `always` for every event). To stop the daily check, set
+`"pricing": { "autoRefresh": false }` in `settings.json` (in
+`~/Library/Application Support/Tokentrail/` on macOS). The check is one
+anonymous GET of the public docs page.
+
+Claude Code deletes transcripts after 30 days by default, so events
+ingested before 1-hour cache writes were tracked keep the 5-minute rate,
+which slightly undercounts them.
 
 ## Claude Code integrations
 
@@ -638,7 +685,8 @@ dashboard →" link at the top of the body.
 
 ## Limits and caveats
 
-- All dollar values are **estimated**, computed from the configured rate card.
+- All dollar values are **estimated**, computed from the rate card (see
+  [How costs are estimated](#how-costs-are-estimated)).
   On Pro or Max subscriptions, the API-equivalent estimate is not your billed
   total.
 - Branch attribution is only as accurate as your Git history at session time.

@@ -21,6 +21,12 @@ export type Settings = {
   // menubar. Display-only: ingest, rollups, and detail-page deep links
   // are untouched, so removing an entry restores the project everywhere.
   hiddenProjects: string[];
+  pricing: {
+    // Let the dashboard daemon check Anthropic's pricing page once a day
+    // and record new models and price changes (`tokentrail pricing
+    // refresh`). Off means rates change only with a release or `pricing set`.
+    autoRefresh: boolean;
+  };
 };
 
 const DEFAULTS: Settings = {
@@ -30,6 +36,7 @@ const DEFAULTS: Settings = {
     ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
   },
   hiddenProjects: [],
+  pricing: { autoRefresh: true },
 };
 
 let testDir: string | null = null;
@@ -100,6 +107,11 @@ function mergeWithDefaults(parsed: unknown): Settings {
       if (typeof o['baseUrl'] === 'string') merged.llm.ollama.baseUrl = o['baseUrl'];
       if (typeof o['model'] === 'string') merged.llm.ollama.model = o['model'];
     }
+  }
+  const pricing = (parsed as { pricing?: unknown }).pricing;
+  if (pricing && typeof pricing === 'object') {
+    const auto = (pricing as Record<string, unknown>)['autoRefresh'];
+    if (typeof auto === 'boolean') merged.pricing.autoRefresh = auto;
   }
   const hidden = (parsed as { hiddenProjects?: unknown }).hiddenProjects;
   if (Array.isArray(hidden)) {

@@ -215,6 +215,51 @@ program
     }
   );
 
+const pricing = program
+  .command('pricing')
+  .description('Show the Claude rates costs are estimated with.')
+  .action(async () => {
+    const { runPricingShow } = await import('./commands/pricing.js');
+    runPricingShow();
+  });
+
+pricing
+  .command('refresh')
+  .description("Check Anthropic's pricing page for new models and price changes.")
+  .option('--force', 'Check even if rates were checked in the last day.')
+  .option('--if-enabled', 'Do nothing when settings.json turns daily checks off (used by the daemon).')
+  .action(async (opts: { force?: boolean; ifEnabled?: boolean }) => {
+    const { runPricingRefresh } = await import('./commands/pricing.js');
+    await runPricingRefresh(opts);
+  });
+
+pricing
+  .command('set <model>')
+  .description('Set a rate by hand (USD per million tokens). It overrides bundled and fetched rates until unset.')
+  .requiredOption('--input <usd>', 'Base input rate.')
+  .requiredOption('--output <usd>', 'Output rate.')
+  .option('--cache-read <usd>', 'Cache read rate (default: the model\'s current multiple of input, else 0.1x).')
+  .option('--cache-write-5m <usd>', '5-minute cache write rate (default: current multiple, else 1.25x input).')
+  .option('--cache-write-1h <usd>', '1-hour cache write rate (default: current multiple, else 2x input).')
+  .option('--fast-input <usd>', 'Fast-mode input rate (default: the model\'s current one).')
+  .option('--fast-output <usd>', 'Fast-mode output rate.')
+  .option('--from <date>', 'First day it applies, YYYY-MM-DD, or "always" (default: today, or always for a model not yet priced).')
+  .option('--prompt-over <tokens>', 'Long-context tier: applies to prompts over this many tokens.')
+  .option('--label <name>', 'Display name, e.g. "Claude Opus 6".')
+  .action(async (model: string, opts) => {
+    const { runPricingSet } = await import('./commands/pricing.js');
+    runPricingSet(model, opts);
+  });
+
+pricing
+  .command('unset <model>')
+  .description('Remove rates set by hand for a model.')
+  .option('--from <date>', 'Only the one that starts on this date (YYYY-MM-DD or "always").')
+  .action(async (model: string, opts: { from?: string }) => {
+    const { runPricingUnset } = await import('./commands/pricing.js');
+    runPricingUnset(model, opts);
+  });
+
 program
   .command('sessions')
   .description('List sessions by cost so you can attribute them.')

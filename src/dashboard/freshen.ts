@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { runIngest } from '../commands/ingest.js';
 import { runRollup } from '../commands/rollup.js';
 import { getDb } from '../db/db.js';
+import { COSTS_CHANGED_KEY, ROLLUP_BUILT_KEY } from '../db/reprice.js';
 
 // The full-history rollup allocates native SQLite scratch (a GROUP BY +
 // GROUP_CONCAT over every event) that better-sqlite3 frees but the OS
@@ -156,7 +157,12 @@ function enrichIfStale(): void {
   enrichInFlight = true;
   spawnBackfill(entry, ['commits', '--backfill'], () => {
     spawnBackfill(entry, ['prs', '--backfill'], () => {
-      enrichInFlight = false;
+      // Self-throttled to once a day, and a no-op when settings.json turns
+      // it off. A new model or price change reprices stored events, which
+      // marks the rollups stale for the next freshen.
+      spawnBackfill(entry, ['pricing', 'refresh', '--if-enabled'], () => {
+        enrichInFlight = false;
+      });
     });
   });
 }
@@ -178,6 +184,9 @@ function spawnBackfill(entry: string, args: string[], onDone: () => void): void 
   }
 }
 
+// Stale when events arrived after the newest rollup, or when repricing
+// moved stored costs after the last rollup run (no new events then, so
+// the first check can't see it).
 function isRollupBehindEvents(): boolean {
   const db = getDb();
   const row = db
@@ -188,7 +197,10 @@ function isRollupBehindEvents(): boolean {
            (SELECT MAX(updated_at) FROM feature_rollups),
            '1970-01-01'
          )
-       ) AS stale`
+       )
+       OR COALESCE((SELECT value FROM app_meta WHERE key = '${COSTS_CHANGED_KEY}'), '')
+          > COALESCE((SELECT value FROM app_meta WHERE key = '${ROLLUP_BUILT_KEY}'), '')
+       AS stale`
     )
     .get() as { stale: number };
   return row.stale === 1;

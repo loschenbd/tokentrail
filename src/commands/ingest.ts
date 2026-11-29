@@ -8,6 +8,8 @@ import type { AssistantUsage } from '../services/jsonl-reader.js';
 import { decodeProjectDir, repoContextFor } from '../services/git.js';
 import { knownSlugForDir } from '../db/repo-heal.js';
 import { estimateCostUsd } from '../lib/cost.js';
+import { markCostsChanged, rowRepricer } from '../db/reprice.js';
+import { loadRateBook } from '../db/model-rates.js';
 import { refreshWorkUnits } from '../services/work-units.js';
 import {
   applyHookSnapshots,
@@ -21,6 +23,9 @@ export type IngestSummary = {
   filesSkipped: number;
   workUnitsInserted: number;
   workUnitsUpdated: number;
+  // Models among the new events that the rate card has no exact entry for,
+  // so they were priced as their family's newest model (or as Sonnet).
+  unrecognisedModels: Array<{ model: string; events: number; pricedAs: string }>;
 };
 
 // Bump to force a full re-read of files whose (size, mtime) watermark is
@@ -32,7 +37,13 @@ export type IngestSummary = {
 // a grown file is re-read from that offset instead of byte 0. v1 stored
 // the raw stat size, which could sit past an unparsed mid-write line
 // fragment — unsafe to resume from, hence the bump.
-const INGEST_SCAN_VERSION = 2;
+//
+// v3: events record cache_write_1h_tokens and the billing modifiers (speed,
+// inference_geo, web searches, refusal category, iterations), and keep the
+// largest output_tokens seen for a message. Re-reading every transcript
+// once backfills them on rows ingested earlier and reprices those rows. Subagent transcripts are listed from v3 too;
+// they're new paths, so they're read in full anyway.
+const INGEST_SCAN_VERSION = 3;
 
 export async function runIngest(): Promise<IngestSummary> {
   const allFiles = listSessionFiles();
@@ -47,6 +58,7 @@ export async function runIngest(): Promise<IngestSummary> {
       filesSkipped: 0,
       workUnitsInserted: 0,
       workUnitsUpdated: 0,
+      unrecognisedModels: [],
     };
   }
 
@@ -89,13 +101,52 @@ export async function runIngest(): Promise<IngestSummary> {
     INSERT OR IGNORE INTO usage_events (
       id, session_id, timestamp, repo, branch, commit_sha,
       model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-      estimated_cost_usd, source, project_dir
+      cache_write_1h_tokens, speed, inference_geo, web_search_requests,
+      refusal_category, iterations_json, estimated_cost_usd, source, project_dir
     ) VALUES (
       @id, @session_id, @timestamp, @repo, @branch, @commit_sha,
       @model, @input_tokens, @output_tokens, @cache_read_tokens, @cache_write_tokens,
-      @estimated_cost_usd, 'jsonl', @project_dir
+      @cache_write_1h_tokens, @speed, @inference_geo, @web_search_requests,
+      @refusal_category, @iterations_json, @estimated_cost_usd, 'jsonl', @project_dir
     )
   `);
+
+  // One API response is written as several transcript lines that share
+  // message.id. Older Claude Code versions stamped every line with the
+  // usage known when the stream started, so output_tokens could be tiny on
+  // the first line and complete only on the last; keep the largest. The
+  // same pass fills the pricing columns on rows ingested before they
+  // existed. Each value only grows or goes from NULL to set, so repeated
+  // scans converge. The cost is recomputed from the stored row in the same
+  // transaction, never from one line: a crash after the batch commits would
+  // otherwise leave a filled row at its old cost, and the next scan, finding
+  // nothing to fill, would never revisit it.
+  const backfillPricing = db.prepare(`
+    UPDATE usage_events SET
+      output_tokens         = MAX(output_tokens, @output_tokens),
+      cache_write_1h_tokens = MAX(cache_write_1h_tokens, @cache_write_1h_tokens),
+      web_search_requests   = MAX(web_search_requests, @web_search_requests),
+      speed                 = COALESCE(speed, @speed),
+      inference_geo         = COALESCE(inference_geo, @inference_geo),
+      refusal_category      = COALESCE(refusal_category, @refusal_category),
+      -- The attempts list from the line with the most output, like output_tokens.
+      iterations_json       = CASE WHEN @iterations_json IS NOT NULL AND @output_tokens > output_tokens
+                                   THEN @iterations_json ELSE COALESCE(iterations_json, @iterations_json) END
+    WHERE id = @id AND source = 'jsonl' AND (
+      output_tokens < @output_tokens
+      OR cache_write_1h_tokens < @cache_write_1h_tokens
+      OR web_search_requests < @web_search_requests
+      OR (speed IS NULL AND @speed IS NOT NULL)
+      OR (inference_geo IS NULL AND @inference_geo IS NOT NULL)
+      OR (refusal_category IS NULL AND @refusal_category IS NOT NULL)
+      OR (iterations_json IS NULL AND @iterations_json IS NOT NULL)
+    )
+  `);
+  let backfilled = 0;
+  let repriced = 0;
+  const book = loadRateBook(db);
+  const repriceRow = rowRepricer(db, book);
+  const unrecognised = new Map<string, { events: number; pricedAs: string }>();
 
   // Backfill project_dir on existing rows. We overwrite previous values too
   // because the fs-aware decoder gives better paths than older naive
@@ -126,11 +177,32 @@ export async function runIngest(): Promise<IngestSummary> {
   const sessions = new Set<string>();
 
   const tx = db.transaction((rows: Array<Record<string, unknown>>) => {
+    let batchRepriced = 0;
     for (const row of rows) {
       const result = insert.run(row);
       if (result.changes > 0) {
         newEvents++;
+        const priced = book.resolve(row.model as string, null);
+        if (priced.match === 'family' || priced.match === 'unknown') {
+          const u = unrecognised.get(row.model as string) ?? { events: 0, pricedAs: priced.pricedAs };
+          u.events++;
+          unrecognised.set(row.model as string, u);
+        }
       } else {
+        const filled = backfillPricing.run({
+          id: row.id,
+          output_tokens: row.output_tokens,
+          cache_write_1h_tokens: row.cache_write_1h_tokens,
+          web_search_requests: row.web_search_requests,
+          speed: row.speed,
+          inference_geo: row.inference_geo,
+          refusal_category: row.refusal_category,
+          iterations_json: row.iterations_json,
+        });
+        if (filled.changes > 0) {
+          backfilled++;
+          if (repriceRow(row.id as string)) batchRepriced++;
+        }
         if (row.project_dir) {
           const r = backfillProjectDir.run({
             id: row.id,
@@ -149,6 +221,10 @@ export async function runIngest(): Promise<IngestSummary> {
         }
       }
       sessions.add(row.session_id as string);
+    }
+    if (batchRepriced > 0) {
+      repriced += batchRepriced;
+      markCostsChanged(db);
     }
   });
 
@@ -175,13 +251,23 @@ export async function runIngest(): Promise<IngestSummary> {
       repoCache.set(event.projectDirEncoded, ctx);
     }
 
-    const cost = estimateCostUsd({
-      model: event.model,
-      inputTokens: event.inputTokens,
-      outputTokens: event.outputTokens,
-      cacheWriteTokens: event.cacheWriteTokens,
-      cacheReadTokens: event.cacheReadTokens,
-    });
+    const cost = estimateCostUsd(
+      {
+        model: event.model,
+        timestamp: event.timestamp,
+        inputTokens: event.inputTokens,
+        outputTokens: event.outputTokens,
+        cacheWriteTokens: event.cacheWriteTokens,
+        cacheWrite1hTokens: event.cacheWrite1hTokens,
+        cacheReadTokens: event.cacheReadTokens,
+        speed: event.speed,
+        inferenceGeo: event.inferenceGeo,
+        webSearchRequests: event.webSearchRequests,
+        refusalCategory: event.refusalCategory,
+        iterations: event.iterations,
+      },
+      book
+    );
 
     batch.push({
       id: event.eventId,
@@ -195,6 +281,12 @@ export async function runIngest(): Promise<IngestSummary> {
       output_tokens: event.outputTokens,
       cache_read_tokens: event.cacheReadTokens,
       cache_write_tokens: event.cacheWriteTokens,
+      cache_write_1h_tokens: event.cacheWrite1hTokens,
+      speed: event.speed,
+      inference_geo: event.inferenceGeo,
+      web_search_requests: event.webSearchRequests,
+      refusal_category: event.refusalCategory,
+      iterations_json: event.iterations ? JSON.stringify(event.iterations) : null,
       estimated_cost_usd: cost,
       project_dir: projectDir ?? null,
     });
@@ -302,6 +394,22 @@ export async function runIngest(): Promise<IngestSummary> {
       (filesSkipped > 0 ? ` (${filesSkipped} unchanged skipped)` : '') +
       `.`
   );
+  if (backfilled > 0) {
+    console.log(
+      `Pricing backfill: filled usage details on ${backfilled} event` +
+        `${backfilled === 1 ? '' : 's'}, repriced ${repriced}.`
+    );
+  }
+  const unrecognisedModels = [...unrecognised.entries()]
+    .map(([model, u]) => ({ model, ...u }))
+    .sort((a, b) => b.events - a.events);
+  for (const u of unrecognisedModels) {
+    console.log(
+      `Rate card: ${u.events} event${u.events === 1 ? '' : 's'} from ${u.model}, which has no rate ` +
+        `of its own, priced as ${u.pricedAs}. Run \`tokentrail pricing refresh\`, or set one with ` +
+        `\`tokentrail pricing set\`.`
+    );
+  }
   if (hookResult.sessionsCovered > 0) {
     console.log(
       `Hook backfill: refined ${hookResult.updated} event${hookResult.updated === 1 ? '' : 's'} ` +
@@ -329,5 +437,6 @@ export async function runIngest(): Promise<IngestSummary> {
     filesSkipped,
     workUnitsInserted: inserted,
     workUnitsUpdated: updated,
+    unrecognisedModels,
   };
 }

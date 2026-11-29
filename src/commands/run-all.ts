@@ -47,6 +47,22 @@ export async function runAll(opts: RunAllOptions = {}): Promise<void> {
     console.warn(`Copilot stage failed (non-fatal): ${(err as Error).message}`);
   }
 
+  try {
+    // Once a day at most, and skipped when settings.json turns it off.
+    // Runs before rollup so a repricing lands in this run's totals.
+    const { readSettings } = await import('../lib/settings.js');
+    if (readSettings().pricing.autoRefresh) {
+      console.log('\n→ pricing refresh');
+      const { refreshRatesFromAnthropic } = await import('../services/anthropic-pricing.js');
+      const { getDb } = await import('../db/db.js');
+      // Never throws; a failed check keeps the current rates.
+      const r = await refreshRatesFromAnthropic(getDb());
+      console.log(`Rates ${r.status}: ${r.message}.`);
+    }
+  } catch (err) {
+    console.warn(`Pricing refresh failed (non-fatal): ${(err as Error).message}`);
+  }
+
   console.log('\n→ infer-mainline');
   const { runInferMainline } = await import('./infer-mainline.js');
   await runInferMainline();

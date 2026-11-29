@@ -306,7 +306,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       return { error: 'empty settings update' };
     }
 
-    writeSettings({ llm, hiddenProjects });
+    // Spread current so settings this form doesn't edit (pricing) survive a save.
+    writeSettings({ ...current, llm, hiddenProjects });
     return { ok: true };
   });
 

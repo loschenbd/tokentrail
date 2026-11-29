@@ -21,6 +21,10 @@ type Row = {
   commit_count: number;
   first_commit_subject: string | null;
   pr_count: number;
+  subagent_cost: number;
+  subagent_runs: number;
+  workflow_cost: number;
+  workflow_runs: number;
 };
 
 export async function runSessions(opts: SessionsOptions): Promise<void> {
@@ -58,6 +62,11 @@ export async function runSessions(opts: SessionsOptions): Promise<void> {
          w.feature_key,
          SUM(e.estimated_cost_usd) AS cost,
          COUNT(*) AS events,
+         COALESCE(SUM(CASE WHEN e.agent_id IS NOT NULL AND e.workflow_id IS NULL
+                           THEN e.estimated_cost_usd END), 0) AS subagent_cost,
+         COUNT(DISTINCT CASE WHEN e.workflow_id IS NULL THEN e.agent_id END) AS subagent_runs,
+         COALESCE(SUM(CASE WHEN e.workflow_id IS NOT NULL THEN e.estimated_cost_usd END), 0) AS workflow_cost,
+         COUNT(DISTINCT e.workflow_id) AS workflow_runs,
          MIN(e.timestamp) AS first_seen_at,
          (SELECT COUNT(*) FROM session_commits c WHERE c.session_id = s.session_id) AS commit_count,
          (SELECT c.subject FROM session_commits c WHERE c.session_id = s.session_id
@@ -95,6 +104,17 @@ export async function runSessions(opts: SessionsOptions): Promise<void> {
     if (r.commit_count > 0 && r.first_commit_subject) {
       const more = r.commit_count > 1 ? ` (+${r.commit_count - 1} more)` : '';
       console.log(`           commits: ${r.first_commit_subject}${more}`);
+    }
+    const agentParts: string[] = [];
+    if (r.subagent_runs > 0) {
+      agentParts.push(`${r.subagent_runs} subagent${r.subagent_runs === 1 ? '' : 's'} $${r.subagent_cost.toFixed(2)}`);
+    }
+    if (r.workflow_runs > 0) {
+      agentParts.push(`${r.workflow_runs} workflow${r.workflow_runs === 1 ? '' : 's'} $${r.workflow_cost.toFixed(2)}`);
+    }
+    if (agentParts.length > 0) {
+      const mainCost = (r.cost ?? 0) - r.subagent_cost - r.workflow_cost;
+      console.log(`           agents: ${agentParts.join(' · ')} (main thread $${mainCost.toFixed(2)})`);
     }
     if (r.pr_count > 0) {
       console.log(

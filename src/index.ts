@@ -215,6 +215,19 @@ program
     }
   );
 
+program
+  .command('agents')
+  .description('Show what subagents and Workflow runs cost beside the main thread.')
+  .option('--days <n>', 'Window in days (default 30)', '30')
+  .option('--top <n>', 'How many of the costliest runs to list (default 5)', '5')
+  .action(async (opts: { days?: string; top?: string }) => {
+    const { runAgents } = await import('./commands/agents.js');
+    runAgents({
+      days: Number.parseInt(opts.days ?? '30', 10),
+      top: Number.parseInt(opts.top ?? '5', 10),
+    });
+  });
+
 const pricing = program
   .command('pricing')
   .description('Show the Claude rates costs are estimated with.')

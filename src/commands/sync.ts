@@ -6,6 +6,7 @@ import {
   type RollupPagePayload,
 } from '../services/notion.js';
 import { buildDigestBody, type DigestContext } from '../services/notion-digest.js';
+import type { AnomalyKind } from '../../config/anomaly.js';
 import { chooseTopAnomaly, type DetectedAnomaly } from '../services/anomalies.js';
 import { dashboardBaseUrl } from '../lib/daemon-identity.js';
 
@@ -138,7 +139,7 @@ export async function runSync(opts: SyncOptions = {}): Promise<SyncSummary> {
       feature_key: r.feature_key,
       date: r.date,
     }) as Array<{
-      kind: 'spike_day' | 'burning_feature' | 'hot_session';
+      kind: AnomalyKind;
       date: string;
       feature_key: string | null;
       session_id: string | null;

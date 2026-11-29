@@ -43,7 +43,11 @@ export type IngestSummary = {
 // largest output_tokens seen for a message. Re-reading every transcript
 // once backfills them on rows ingested earlier and reprices those rows. Subagent transcripts are listed from v3 too;
 // they're new paths, so they're read in full anyway.
-const INGEST_SCAN_VERSION = 3;
+//
+// v4: subagent events record agent_id, agent_type and workflow_id, and each
+// subagent run gets a row in agents (with its description from the
+// .meta.json beside the transcript).
+const INGEST_SCAN_VERSION = 4;
 
 export async function runIngest(): Promise<IngestSummary> {
   const allFiles = listSessionFiles();
@@ -102,12 +106,14 @@ export async function runIngest(): Promise<IngestSummary> {
       id, session_id, timestamp, repo, branch, commit_sha,
       model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
       cache_write_1h_tokens, speed, inference_geo, web_search_requests,
-      refusal_category, iterations_json, estimated_cost_usd, source, project_dir
+      refusal_category, iterations_json, estimated_cost_usd, source, project_dir,
+      agent_id, agent_type, workflow_id
     ) VALUES (
       @id, @session_id, @timestamp, @repo, @branch, @commit_sha,
       @model, @input_tokens, @output_tokens, @cache_read_tokens, @cache_write_tokens,
       @cache_write_1h_tokens, @speed, @inference_geo, @web_search_requests,
-      @refusal_category, @iterations_json, @estimated_cost_usd, 'jsonl', @project_dir
+      @refusal_category, @iterations_json, @estimated_cost_usd, 'jsonl', @project_dir,
+      @agent_id, @agent_type, @workflow_id
     )
   `);
 
@@ -131,7 +137,10 @@ export async function runIngest(): Promise<IngestSummary> {
       refusal_category      = COALESCE(refusal_category, @refusal_category),
       -- The attempts list from the line with the most output, like output_tokens.
       iterations_json       = CASE WHEN @iterations_json IS NOT NULL AND @output_tokens > output_tokens
-                                   THEN @iterations_json ELSE COALESCE(iterations_json, @iterations_json) END
+                                   THEN @iterations_json ELSE COALESCE(iterations_json, @iterations_json) END,
+      agent_id              = COALESCE(agent_id, @agent_id),
+      agent_type            = COALESCE(agent_type, @agent_type),
+      workflow_id           = COALESCE(workflow_id, @workflow_id)
     WHERE id = @id AND source = 'jsonl' AND (
       output_tokens < @output_tokens
       OR cache_write_1h_tokens < @cache_write_1h_tokens
@@ -140,6 +149,9 @@ export async function runIngest(): Promise<IngestSummary> {
       OR (inference_geo IS NULL AND @inference_geo IS NOT NULL)
       OR (refusal_category IS NULL AND @refusal_category IS NOT NULL)
       OR (iterations_json IS NULL AND @iterations_json IS NOT NULL)
+      OR (agent_id IS NULL AND @agent_id IS NOT NULL)
+      OR (agent_type IS NULL AND @agent_type IS NOT NULL)
+      OR (workflow_id IS NULL AND @workflow_id IS NOT NULL)
     )
   `);
   let backfilled = 0;
@@ -198,6 +210,9 @@ export async function runIngest(): Promise<IngestSummary> {
           inference_geo: row.inference_geo,
           refusal_category: row.refusal_category,
           iterations_json: row.iterations_json,
+          agent_id: row.agent_id,
+          agent_type: row.agent_type,
+          workflow_id: row.workflow_id,
         });
         if (filled.changes > 0) {
           backfilled++;
@@ -289,6 +304,9 @@ export async function runIngest(): Promise<IngestSummary> {
       iterations_json: event.iterations ? JSON.stringify(event.iterations) : null,
       estimated_cost_usd: cost,
       project_dir: projectDir ?? null,
+      agent_id: event.agentId,
+      agent_type: event.agentType,
+      workflow_id: event.workflowId,
     });
 
     if (batch.length >= BATCH_SIZE) {
@@ -316,11 +334,23 @@ export async function runIngest(): Promise<IngestSummary> {
       last_seen_at  = MAX(COALESCE(sessions.last_seen_at, excluded.last_seen_at),
                           COALESCE(excluded.last_seen_at, sessions.last_seen_at))
   `);
+  // A tail scan of a subagent file sees no brief and may see no type, so
+  // never replace a stored value with null.
+  const upsertAgent = db.prepare(`
+    INSERT INTO agents (agent_id, session_id, workflow_id, agent_type, description)
+    VALUES (@agent_id, @session_id, @workflow_id, @agent_type, @description)
+    ON CONFLICT(agent_id) DO UPDATE SET
+      workflow_id = COALESCE(excluded.workflow_id, agents.workflow_id),
+      agent_type  = COALESCE(excluded.agent_type, agents.agent_type),
+      description = COALESCE(excluded.description, agents.description)
+  `);
   let sessionsIndexed = 0;
   const sessionTx = db.transaction(
     (metas: Array<Record<string, unknown>>) => {
       for (const m of metas) {
-        upsertSession.run(m);
+        const { agent, ...session } = m as Record<string, unknown> & { agent?: Record<string, unknown> | null };
+        upsertSession.run(session);
+        if (agent) upsertAgent.run(agent);
         sessionsIndexed++;
       }
     }
@@ -342,6 +372,15 @@ export async function runIngest(): Promise<IngestSummary> {
         : null,
       first_seen_at: m.firstSeenAt,
       last_seen_at: m.lastSeenAt,
+      agent: scan.agent
+        ? {
+            agent_id: scan.agent.agentId,
+            session_id: scan.agent.sessionId,
+            workflow_id: scan.agent.workflowId,
+            agent_type: scan.agent.agentType,
+            description: scan.agent.description,
+          }
+        : null,
     });
     if (metaBatch.length >= 200) {
       sessionTx(metaBatch);

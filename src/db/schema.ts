@@ -211,6 +211,19 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     commit_set_hash   TEXT NOT NULL
   )`,
 
+  // One row per subagent run (a Claude Code transcript under
+  // <session>/subagents/), so reports can name a run by what it was asked
+  // to do. Its usage is in usage_events under the parent session_id, with
+  // agent_id set.
+  `CREATE TABLE IF NOT EXISTS agents (
+    agent_id      TEXT PRIMARY KEY,
+    session_id    TEXT NOT NULL,
+    workflow_id   TEXT,
+    agent_type    TEXT,
+    description   TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_agents_session ON agents (session_id)`,
+
   // Small key/value store for one-off migration state, e.g. which
   // rate-book fingerprint stored costs were computed with.
   `CREATE TABLE IF NOT EXISTS app_meta (

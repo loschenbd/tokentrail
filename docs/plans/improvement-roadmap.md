@@ -85,6 +85,13 @@ Tokentrail's structural moat; the data exists, it's under-shown.
 - Effort: quick wins **LOW**; reconciliation **MEDIUM-HARD**. Impact: trust, especially for API/metered users.
 
 ### Timely add — sub-agent / agent-run cost (median + p99)
+> **Status: shipped in v0.21.0 (2026-11-29).** Ingest v4 records `agent_id`, `agent_type`
+> and `workflow_id` per call (from the transcript line and its path) plus an `agents`
+> table with each run's description (`agent-<id>.meta.json`). `tokentrail agents` and
+> `tokentrail sessions` show the split; `runaway_agent` anomalies flag a run ≥3× the p90
+> of the *other* runs of its kind (leave-one-out, so a big run can't hide itself in a
+> small sample). Open question #2 answered: the id is in the filename and on every line.
+
 Capture an agent-run key + `isSidechain` at ingest (`jsonl-reader.ts:199`; Copilot already
 has `agent_id`/`parent_tool_call_id`), then percentile SQL over per-run cost. Surfaces
 "what did sub-agents cost" and a **p99 runaway-loop alert** — the request that breaks
@@ -107,6 +114,15 @@ From the code review — each is a small PR:
 6. Implement or delete `infer-mainline --dry-run` (stub at `infer-mainline.ts:11`, advertised at `index.ts:297`).
 7. Detached-HEAD handling in attribution (`attribution.ts:166` turns literal "HEAD" into a "Head" feature).
 8. Stable event-id (hash a tuple) instead of `${timestamp}-${Math.random()}` fallback (`jsonl-reader.ts:212`) to close a re-read double-count.
+
+## Next candidates (2026-11-29)
+- **Long-context cost lens.** Cost per call roughly doubles as a session's context grows
+  past a few hundred thousand tokens, and long sessions tend to hold most of the spend.
+  Show cost per call against context size per session, measured, before any "start fresh"
+  advice (a fresh session re-pays cache writes).
+- **Weekly-limit forecast for subscription users.** On Max the binding constraint is the
+  weekly limit, not dollars: record utilization over time, forecast the day it runs out,
+  and apportion it to projects by cost share (labelled as an estimate).
 
 ## Open questions (gate a couple of the bets)
 1. **Reconciliation data access:** do Anthropic/OpenAI/GitHub expose usage/billing at the

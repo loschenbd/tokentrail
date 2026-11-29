@@ -123,9 +123,14 @@ From the code review — each is a small PR:
   spend by token kind (`estimateCostParts`) and groups rebuilds by what preceded them, per
   thread (session plus agent). It still gives no "start fresh" advice: a fresh session
   re-pays its own cache writes.
-- **Weekly-limit forecast for subscription users.** On Max the binding constraint is the
-  weekly limit, not dollars: record utilization over time, forecast the day it runs out,
-  and apportion it to projects by cost share (labelled as an estimate).
+- **Weekly-limit forecast for subscription users.** *Shipped in v0.22.0.* The daemon's limits
+  monitor stores readings in `limit_readings`: a row when a window changes, else hourly,
+  kept for 60 days. `withWeeklyForecast` projects two straight-line paces, since the window
+  opened and over the last day, and adds the window's Claude Code spend per point.
+  `/api/today` carries the forecast, the menu bar shows one line under the weekly ring, and
+  `tokentrail limits` also splits the window by project. Not done: a notification before
+  the limit runs out (the app already notifies on budget), and any model of how Anthropic
+  weighs tokens against the limit.
 
 ## Open questions (gate a couple of the bets)
 1. **Reconciliation data access:** do Anthropic/OpenAI/GitHub expose usage/billing at the

@@ -2,6 +2,8 @@ import open from 'open';
 import { buildServer } from '../dashboard/server.js';
 import { readSetupStatus, type SetupStatus } from '../dashboard/data/setup-status.js';
 import { claudeLimitsMonitor } from '../services/claude-limits.js';
+import { withWeeklyForecast } from '../services/limit-forecast.js';
+import { getDb } from '../db/db.js';
 import { followInstalledVersion, isLaunchdDaemon } from './self-update.js';
 import {
   TOKEN_QUERY,
@@ -33,7 +35,10 @@ export async function runDashboard(opts: DashboardOptions): Promise<void> {
   limits.start();
   const app = buildServer({
     defaultDays: opts.days, authToken, port: opts.port,
-    limits: () => limits.snapshot(),
+    limits: async () => {
+      const l = await limits.snapshot();
+      return l ? withWeeklyForecast(getDb(), l, Date.now()) : null;
+    },
   });
   try {
     await app.listen({ port: opts.port, host: '127.0.0.1' });

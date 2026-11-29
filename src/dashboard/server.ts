@@ -17,6 +17,7 @@ import { buildWorthALook } from './data/worth-a-look.js';
 import { renderWorthALook } from './render/worth-a-look.js';
 import { buildToday, type TodayPayload } from './data/api.js';
 import type { ClaudeLimits } from '../services/claude-limits.js';
+import type { LimitsWithForecast } from '../services/limit-forecast.js';
 import { buildTodayVM } from './data/today.js';
 import { renderToday } from './render/today.js';
 import { renderTrailMap } from './render/trail-map.js';
@@ -58,7 +59,7 @@ export type ServerOptions = {
    * Claude subscription limits for /api/today. runDashboard wires the
    * Keychain-backed monitor; left unset (tests) the payload carries null.
    */
-  limits?: () => Promise<ClaudeLimits | null>;
+  limits?: () => Promise<LimitsWithForecast | ClaudeLimits | null>;
 };
 
 const EDIT_DENIED =

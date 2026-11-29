@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { estimateCostUsd } from '../../src/lib/cost.js';
+import { estimateCostParts, estimateCostUsd, type CostInputs } from '../../src/lib/cost.js';
 import { describeModelPricing } from '../../src/lib/rate-book.js';
 
 // Rates checked against platform.claude.com/docs/en/about-claude/pricing on
@@ -127,5 +127,53 @@ describe('describeModelPricing', () => {
     assert.equal(describeModelPricing('claude-zephyr-1').match, 'unknown');
     assert.equal(describeModelPricing('gemma4:26b').match, 'free');
     assert.equal(describeModelPricing('claude-opus-6').pricedAs, 'Claude Opus 5.5');
+  });
+});
+
+describe('estimateCostParts', () => {
+  const base = { inputTokens: 1200, outputTokens: 3400, cacheWriteTokens: 50_000, cacheWrite1hTokens: 20_000, cacheReadTokens: 180_000 };
+  const cases: Array<[string, CostInputs]> = [
+    ['plain', { ...base, model: 'claude-opus-5-5' }],
+    ['fast, US-only, web search', { ...base, model: 'claude-opus-5-5', speed: 'fast', inferenceGeo: 'us', webSearchRequests: 3 }],
+    ['long-context tier', { ...base, model: 'claude-haiku-5-5' }],
+    ['free refusal', { ...base, model: 'claude-opus-5-5', outputTokens: 0, refusalCategory: 'none' }],
+    [
+      'iterations on two models',
+      {
+        ...base,
+        model: 'claude-opus-5-5',
+        iterations: [
+          { type: 'message', model: 'claude-haiku-5-5', ...base },
+          { type: 'message', ...base, outputTokens: 10 },
+        ],
+      },
+    ],
+  ];
+  for (const [name, inputs] of cases) {
+    test(`parts add up to the estimate: ${name}`, () => {
+      const p = estimateCostParts(inputs);
+      const sum = p.input + p.output + p.cacheWrite5m + p.cacheWrite1h + p.cacheRead + p.webSearch;
+      assert.ok(Math.abs(sum - estimateCostUsd(inputs)) <= 5e-7, `${sum} vs ${estimateCostUsd(inputs)}`);
+    });
+  }
+
+  test('bills every attempt in usage.iterations, each on its own model', () => {
+    const parts = estimateCostParts(cases[4]![1]);
+    const haiku = estimateCostParts({ ...base, model: 'claude-haiku-5-5' });
+    const opus = estimateCostParts({ ...base, model: 'claude-opus-5-5', outputTokens: 10 });
+    assert.ok(Math.abs(parts.output - (haiku.output + opus.output)) < 1e-12);
+    assert.ok(Math.abs(parts.cacheRead - (haiku.cacheRead + opus.cacheRead)) < 1e-12);
+  });
+
+  test('prices each kind of token at its own rate', () => {
+    // Opus 5.5: $4 input, $20 output, $5 / $8 cache writes, $0.20 cache reads per 1M.
+    const p = estimateCostParts({ ...base, model: 'claude-opus-5-5', webSearchRequests: 2 });
+    const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-12, `${a} vs ${b}`);
+    close(p.input, 0.0048);
+    close(p.output, 0.068);
+    close(p.cacheWrite5m, 0.15);
+    close(p.cacheWrite1h, 0.16);
+    close(p.cacheRead, 0.036);
+    close(p.webSearch, 0.02);
   });
 });

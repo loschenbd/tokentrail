@@ -216,6 +216,19 @@ program
   );
 
 program
+  .command('context')
+  .description('Show what carrying context costs: cache reads, rebuilds, and cost by context size.')
+  .option('--days <n>', 'Window in days (default 30)', '30')
+  .option('--top <n>', 'How many sessions to list (default 5)', '5')
+  .action(async (opts: { days?: string; top?: string }) => {
+    const { runContext } = await import('./commands/context.js');
+    runContext({
+      days: Number.parseInt(opts.days ?? '30', 10),
+      top: Number.parseInt(opts.top ?? '5', 10),
+    });
+  });
+
+program
   .command('agents')
   .description('Show what subagents and Workflow runs cost beside the main thread.')
   .option('--days <n>', 'Window in days (default 30)', '30')

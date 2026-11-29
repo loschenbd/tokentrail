@@ -116,10 +116,13 @@ From the code review — each is a small PR:
 8. Stable event-id (hash a tuple) instead of `${timestamp}-${Math.random()}` fallback (`jsonl-reader.ts:212`) to close a re-read double-count.
 
 ## Next candidates (2026-11-29)
-- **Long-context cost lens.** Cost per call roughly doubles as a session's context grows
-  past a few hundred thousand tokens, and long sessions tend to hold most of the spend.
-  Show cost per call against context size per session, measured, before any "start fresh"
-  advice (a fresh session re-pays cache writes).
+- **Long-context cost lens.** *Shipped in v0.22.0 as `tokentrail context`.* Measured on a
+  real ledger, cost per call rose only modestly with context size. The real costs of a long
+  context were cache reads on every call, and rebuilds: calls that re-wrote most of a large
+  context after an idle gap, a compaction or trim, or an invalidation. The report splits
+  spend by token kind (`estimateCostParts`) and groups rebuilds by what preceded them, per
+  thread (session plus agent). It still gives no "start fresh" advice: a fresh session
+  re-pays its own cache writes.
 - **Weekly-limit forecast for subscription users.** On Max the binding constraint is the
   weekly limit, not dollars: record utilization over time, forecast the day it runs out,
   and apportion it to projects by cost share (labelled as an estimate).

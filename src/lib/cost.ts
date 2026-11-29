@@ -44,24 +44,51 @@ export type CostInputs = TokenCounts & {
 };
 
 export function estimateCostUsd(inputs: CostInputs, book: RateBook = bundledRateBook()): number {
-  let tokens: number;
+  let tokens = 0;
+  for (const [model, t] of billedAttempts(inputs)) tokens += priceAttempt(book, model, t, inputs);
+  const search = (inputs.webSearchRequests ?? 0) * WEB_SEARCH_USD_PER_REQUEST;
+  return round6(tokens + search);
+}
+
+/** What each kind of token cost, in USD. The parts sum to estimateCostUsd (unrounded). */
+export type CostParts = {
+  input: number;
+  output: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+  cacheRead: number;
+  webSearch: number;
+};
+
+export function estimateCostParts(inputs: CostInputs, book: RateBook = bundledRateBook()): CostParts {
+  const parts: CostParts = { input: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, webSearch: 0 };
+  const per = 1_000_000;
+  for (const [model, t] of billedAttempts(inputs)) {
+    const a = attemptParts(book, model, t, inputs);
+    parts.input += (a.input / per) * a.geo;
+    parts.output += (a.output / per) * a.geo;
+    parts.cacheWrite5m += (a.cacheWrite5m / per) * a.geo;
+    parts.cacheWrite1h += (a.cacheWrite1h / per) * a.geo;
+    parts.cacheRead += (a.cacheRead / per) * a.geo;
+  }
+  parts.webSearch = (inputs.webSearchRequests ?? 0) * WEB_SEARCH_USD_PER_REQUEST;
+  return parts;
+}
+
+// The attempts a response is billed for, each with the model that served it.
+function billedAttempts(inputs: CostInputs): Array<[string, TokenCounts]> {
   if (inputs.iterations && inputs.iterations.length > 0) {
-    tokens = 0;
-    for (const it of inputs.iterations) {
-      tokens += priceAttempt(book, it.model || inputs.model, it, inputs);
-    }
-  } else if (
+    return inputs.iterations.map((it) => [it.model || inputs.model, it]);
+  }
+  if (
     inputs.refusalCategory != null &&
     FREE_REFUSAL_CATEGORIES.has(inputs.refusalCategory) &&
     inputs.outputTokens === 0
   ) {
     // Declined before producing output, in a category Anthropic doesn't bill.
-    tokens = 0;
-  } else {
-    tokens = priceAttempt(book, inputs.model, inputs, inputs);
+    return [];
   }
-  const search = (inputs.webSearchRequests ?? 0) * WEB_SEARCH_USD_PER_REQUEST;
-  return round6(tokens + search);
+  return [[inputs.model, inputs]];
 }
 
 function priceAttempt(
@@ -70,6 +97,18 @@ function priceAttempt(
   t: TokenCounts,
   mods: Pick<CostInputs, 'speed' | 'inferenceGeo' | 'timestamp'>
 ): number {
+  const a = attemptParts(book, model, t, mods);
+  return ((a.input + a.output + a.cacheWrite5m + a.cacheWrite1h + a.cacheRead) / 1_000_000) * a.geo;
+}
+
+// Token count times rate for each kind of token (per-million rates, so
+// divide by 1e6), plus the regional multiplier.
+function attemptParts(
+  book: RateBook,
+  model: string,
+  t: TokenCounts,
+  mods: Pick<CostInputs, 'speed' | 'inferenceGeo' | 'timestamp'>
+): Omit<CostParts, 'webSearch'> & { geo: number } {
   // Anthropic's input_tokens excludes both cache buckets, so the prompt a
   // request sent is the sum of all three.
   const promptTokens = t.inputTokens + t.cacheWriteTokens + t.cacheReadTokens;
@@ -84,16 +123,14 @@ function priceAttempt(
 
   const write1h = Math.min(t.cacheWrite1hTokens ?? 0, t.cacheWriteTokens);
   const write5m = t.cacheWriteTokens - write1h;
-  const per = 1_000_000;
-  return (
-    ((t.inputTokens * input +
-      t.outputTokens * output +
-      write5m * base.cacheWrite5m * scale +
-      write1h * base.cacheWrite1h * scale +
-      t.cacheReadTokens * base.cacheRead * scale) /
-      per) *
-    geo
-  );
+  return {
+    input: t.inputTokens * input,
+    output: t.outputTokens * output,
+    cacheWrite5m: write5m * base.cacheWrite5m * scale,
+    cacheWrite1h: write1h * base.cacheWrite1h * scale,
+    cacheRead: t.cacheReadTokens * base.cacheRead * scale,
+    geo,
+  };
 }
 
 // GitHub Copilot's nano-AI-Unit → USD constant. The CLI records a pre-computed

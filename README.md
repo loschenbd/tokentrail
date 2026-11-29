@@ -172,6 +172,7 @@ tokentrail rollup      # Aggregate events into daily feature rollups.
 tokentrail report      # Follow token usage across recent work.
 tokentrail sessions    # List sessions by cost to scan for attribution.
 tokentrail agents      # What subagents and Workflow runs cost beside the main thread.
+tokentrail context     # What carrying context costs: cache reads, rebuilds, cost by size.
 tokentrail pricing     # Show the Claude rates costs are estimated with (refresh, set, unset).
 tokentrail commits     # Capture or show git commits authored per session.
 tokentrail prs         # Capture or show GitHub PRs linked to each session.
@@ -263,6 +264,18 @@ transcript, at Anthropic's published API rates:
   costliest runs by what they were asked to do. A run that costs several
   times your typical big run of its kind is flagged as a `runaway_agent`
   anomaly in the dashboard and menu bar.
+- **Context.** Every call re-sends the whole conversation. On a cache hit
+  that's billed as cache reads, and when the cache has expired or been
+  invalidated the whole context is written again at the cache-write rate.
+  `tokentrail context` shows:
+  - spend by kind of token
+  - spend by context size per call
+  - what context past 200k tokens cost in cache reads
+  - **cache rebuilds**: calls that re-wrote most of a 100k+ context. Each
+    is grouped by what came before it: an idle gap that outlived the 5-minute
+    or 1-hour cache, a compaction or trim, or neither (a model, setting or
+    instruction change).
+  - the sessions where context cost the most
 
 Rates change, so they're dated. Tokentrail ships a rate card
 (`config/pricing.ts`) and the dashboard daemon compares it with

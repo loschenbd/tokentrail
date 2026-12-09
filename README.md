@@ -663,6 +663,14 @@ burn days. Click it for:
   Chats, Cowork), and this month's usage-credit spend against its cap when
   credits are on or have been used.
 
+**Limit alerts.** The menu-bar app notifies you when a window would run
+out before it resets at your current pace: the week (at the last day's
+pace, else the week's), the 5-hour window, and per-model caps such as
+Fable. Two more alerts are off by default: *use it or lose it* (the week
+resets within a day with half or more left) and *reset* (a window you
+nearly used up has started over). Each fires at most once per window.
+Switch them in **Settings → Limit alerts**.
+
 `tokentrail limits` prints the same windows, shares, usage credits and
 forecast from the daemon's stored readings. It also shows what a point of
 the weekly limit bought in API-priced Claude Code use, and each project's

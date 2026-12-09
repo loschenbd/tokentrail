@@ -2,7 +2,8 @@ import type DatabaseType from 'better-sqlite3';
 import { getDb } from '../db/db.js';
 import { hiddenProjectPatterns, matchesHiddenPattern } from '../dashboard/lib/hidden-projects.js';
 import { latestExtras, latestReadings, readingsSince, SHARE_PREFIX, type LimitReading } from '../services/limit-readings.js';
-import type { UsageCredits } from '../services/claude-limits.js';
+import type { LimitWindow, UsageCredits } from '../services/claude-limits.js';
+import { limitAlerts } from '../services/limit-alerts.js';
 import { claudeCodeCostSince, weeklyForecast, type PaceProjection } from '../services/limit-forecast.js';
 
 const usd = (n: number): string =>
@@ -135,6 +136,30 @@ export function runLimits(opts: { top?: number } = {}): void {
   if (f.week) console.log(paceLine("This week's pace", f.week, f.resetsAt));
   else console.log('  The window opened under six hours ago, too soon for a pace.');
   if (f.recent) console.log(paceLine("Last day's pace", f.recent, f.resetsAt));
+
+  // Everything the alert rules would raise now, whatever settings.json turns
+  // on for notifications; the weekly run-out is already in the lines above.
+  const asWindow = (r: LimitReading, name: string): LimitWindow => ({ label: name, pct: r.pct, resetsAt: r.resetsAt, severity: null });
+  const session = windows.find((r) => r.window === 'session');
+  const alerts = limitAlerts({
+    limits: {
+      plan: extras?.plan ?? null,
+      session: session?.resetsAt && Date.parse(session.resetsAt) > now ? asWindow(session, '5-hour') : null,
+      weekly: asWindow(weekly!, 'Weekly'),
+      models: windows.filter((r) => r.window.startsWith('model:')).map((r) => asWindow(r, r.window.slice('model:'.length))),
+      credits: null,
+      breakdown: null,
+      fetchedAt: new Date(newest).toISOString(),
+      stale: false,
+      note: null,
+      forecast: f,
+    },
+    now,
+    settings: { runOut: true, useItOrLoseIt: true, reset: true },
+    sessionReadings: readingsSince(db, 'session', new Date(now - 6 * 3_600_000).toISOString()),
+    weeklyReadings: readingsSince(db, 'weekly', new Date(now - 8 * 86_400_000).toISOString()),
+  }).filter((a) => !(a.kind === 'run_out' && a.window === 'weekly'));
+  for (const a of alerts) console.log(`  ${a.title}. ${a.body}`);
 
   if (f.usdPerPct !== null) {
     console.log('');

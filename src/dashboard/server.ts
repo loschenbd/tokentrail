@@ -316,13 +316,32 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         .map((p) => p.trim());
     }
 
-    if (body?.llm === undefined && body?.hiddenProjects === undefined) {
+    let alerts = current.alerts;
+    if (body?.alerts !== undefined) {
+      const a = body.alerts as unknown;
+      if (!a || typeof a !== 'object') {
+        reply.code(400);
+        return { error: 'alerts must be an object' };
+      }
+      alerts = { ...current.alerts };
+      for (const k of ['runOut', 'useItOrLoseIt', 'reset'] as const) {
+        const v = (a as Record<string, unknown>)[k];
+        if (v === undefined) continue;
+        if (typeof v !== 'boolean') {
+          reply.code(400);
+          return { error: `alerts.${k} must be true or false` };
+        }
+        alerts[k] = v;
+      }
+    }
+
+    if (body?.llm === undefined && body?.hiddenProjects === undefined && body?.alerts === undefined) {
       reply.code(400);
       return { error: 'empty settings update' };
     }
 
     // Spread current so settings this form doesn't edit (pricing) survive a save.
-    writeSettings({ ...current, llm, hiddenProjects });
+    writeSettings({ ...current, llm, hiddenProjects, alerts });
     return { ok: true };
   });
 

@@ -3,6 +3,8 @@ import { buildServer } from '../dashboard/server.js';
 import { readSetupStatus, type SetupStatus } from '../dashboard/data/setup-status.js';
 import { claudeLimitsMonitor } from '../services/claude-limits.js';
 import { withWeeklyForecast } from '../services/limit-forecast.js';
+import { withLimitAlerts } from '../services/limit-alerts.js';
+import { readSettings } from '../lib/settings.js';
 import { getDb } from '../db/db.js';
 import { followInstalledVersion, isLaunchdDaemon } from './self-update.js';
 import {
@@ -37,7 +39,11 @@ export async function runDashboard(opts: DashboardOptions): Promise<void> {
     defaultDays: opts.days, authToken, port: opts.port,
     limits: async () => {
       const l = await limits.snapshot();
-      return l ? withWeeklyForecast(getDb(), l, Date.now()) : null;
+      if (!l) return null;
+      const now = Date.now();
+      let alertSettings;
+      try { alertSettings = readSettings().alerts; } catch { alertSettings = { runOut: true, useItOrLoseIt: false, reset: false }; }
+      return withLimitAlerts(getDb(), withWeeklyForecast(getDb(), l, now), now, alertSettings);
     },
   });
   try {

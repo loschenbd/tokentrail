@@ -1,5 +1,5 @@
 import type DatabaseType from 'better-sqlite3';
-import { readSettings } from '../../lib/settings.js';
+import { readSettings, type AlertSettings } from '../../lib/settings.js';
 import { getConfig, type SourceBudgets } from '../../lib/config.js';
 import { bucketProject } from '../lib/project-bucket.js';
 import { matchesHiddenPattern, normalizeProjectToken } from '../lib/hidden-projects.js';
@@ -15,6 +15,8 @@ export type SettingsViewModel = {
   // Every project in the ledger with its current visibility, so the page
   // can offer a picker instead of asking the user to type a pattern.
   projects: Array<{ key: string; name: string; hidden: boolean }>;
+  // Which Claude limit alerts the menu-bar app notifies about.
+  alerts: AlertSettings;
   // Budget values come from the Tokentrail config file (not settings.json).
   budget: {
     monthlyBudgetUsd: number | null;
@@ -65,6 +67,7 @@ export function buildSettingsVM(db?: DatabaseType.Database): SettingsViewModel {
     },
     hiddenProjects: s.hiddenProjects,
     projects,
+    alerts: s.alerts,
     budget: {
       monthlyBudgetUsd: cfg.monthlyBudgetUsd,
       budgetCycleStartDay: cfg.budgetCycleStartDay,

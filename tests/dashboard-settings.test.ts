@@ -37,6 +37,34 @@ function seedRollup(db: DatabaseType.Database, featureKey: string, repo: string 
 }
 
 describe('dashboard /api/settings', () => {
+  test('saves limit alerts, keeping the switches it was not sent', async () => {
+    const app = buildServer({ defaultDays: 30, authToken: null });
+    const r = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: { useItOrLoseIt: true } } });
+    assert.equal(r.statusCode, 200);
+    assert.deepEqual(readSettings().alerts, { runOut: true, useItOrLoseIt: true, reset: false });
+    const off = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: { runOut: false } } });
+    assert.equal(off.statusCode, 200);
+    assert.deepEqual(readSettings().alerts, { runOut: false, useItOrLoseIt: true, reset: false });
+  });
+
+  test('rejects alert switches that are not booleans', async () => {
+    const app = buildServer({ defaultDays: 30, authToken: null });
+    const r = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: { runOut: 'yes' } } });
+    assert.equal(r.statusCode, 400);
+    const r2 = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: 'all' } });
+    assert.equal(r2.statusCode, 400);
+    assert.deepEqual(readSettings().alerts, { runOut: true, useItOrLoseIt: false, reset: false });
+  });
+
+  test('the settings page shows the alert switches as saved', async () => {
+    writeSettings({ ...readSettings(), alerts: { runOut: false, useItOrLoseIt: true, reset: false } });
+    const app = buildServer({ defaultDays: 30, authToken: null });
+    const r = await app.inject({ method: 'GET', url: '/settings' });
+    assert.equal(r.statusCode, 200);
+    assert.match(r.body, /<input type="checkbox" name="runOut" >/);
+    assert.match(r.body, /<input type="checkbox" name="useItOrLoseIt" checked>/);
+  });
+
   test('saving the settings form keeps settings it does not edit', async () => {
     writeSettings({ ...readSettings(), pricing: { autoRefresh: false } });
     const app = buildServer({ defaultDays: 30, authToken: null });
@@ -64,7 +92,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'GET', url: '/api/settings' });
@@ -107,7 +135,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     // Verify key is present before clearing.
@@ -140,7 +168,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'GET', url: '/api/settings' });
@@ -171,7 +199,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({
@@ -237,7 +265,7 @@ describe('dashboard /api/settings', () => {
           ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
         },
         hiddenProjects: [],
-        pricing: { autoRefresh: true },
+        pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
       });
       const app = buildServer({ defaultDays: 30, authToken: null });
       const r = await app.inject({

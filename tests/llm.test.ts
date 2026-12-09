@@ -48,7 +48,7 @@ describe('getLLMClient()', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
     });
     const c = getLLMClient();
     assert.equal(c?.backend, 'openrouter');

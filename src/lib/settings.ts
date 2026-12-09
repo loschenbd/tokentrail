@@ -11,6 +11,10 @@ import { dirname, join } from 'node:path';
 
 export type LLMBackend = 'openrouter' | 'ollama' | 'none' | 'auto';
 
+// Which Claude limit alerts the daemon raises (services/limit-alerts). Only
+// run-out is on by default: the others are useful to some and noise to most.
+export type AlertSettings = { runOut: boolean; useItOrLoseIt: boolean; reset: boolean };
+
 export type Settings = {
   llm: {
     backend: LLMBackend;
@@ -27,6 +31,7 @@ export type Settings = {
     // refresh`). Off means rates change only with a release or `pricing set`.
     autoRefresh: boolean;
   };
+  alerts: AlertSettings;
 };
 
 const DEFAULTS: Settings = {
@@ -37,6 +42,7 @@ const DEFAULTS: Settings = {
   },
   hiddenProjects: [],
   pricing: { autoRefresh: true },
+  alerts: { runOut: true, useItOrLoseIt: false, reset: false },
 };
 
 let testDir: string | null = null;
@@ -112,6 +118,13 @@ function mergeWithDefaults(parsed: unknown): Settings {
   if (pricing && typeof pricing === 'object') {
     const auto = (pricing as Record<string, unknown>)['autoRefresh'];
     if (typeof auto === 'boolean') merged.pricing.autoRefresh = auto;
+  }
+  const alerts = (parsed as { alerts?: unknown }).alerts;
+  if (alerts && typeof alerts === 'object') {
+    const a = alerts as Record<string, unknown>;
+    for (const k of ['runOut', 'useItOrLoseIt', 'reset'] as const) {
+      if (typeof a[k] === 'boolean') merged.alerts[k] = a[k] as boolean;
+    }
   }
   const hidden = (parsed as { hiddenProjects?: unknown }).hiddenProjects;
   if (Array.isArray(hidden)) {

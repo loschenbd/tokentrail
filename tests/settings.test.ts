@@ -23,6 +23,7 @@ describe('settings', () => {
     assert.equal(s.llm.ollama.model, 'qwen2.5:3b');
     assert.equal(s.llm.ollama.baseUrl, 'http://localhost:11434/v1');
     assert.equal(s.llm.openrouter.apiKey, null);
+    assert.deepEqual(s.alerts, { runOut: true, useItOrLoseIt: false, reset: false });
   });
 
   test('writeSettings persists and round-trips', () => {
@@ -34,6 +35,7 @@ describe('settings', () => {
       },
       hiddenProjects: [],
       pricing: { autoRefresh: false },
+      alerts: { runOut: false, useItOrLoseIt: true, reset: true },
     };
     writeSettings(next);
     const s = readSettings();

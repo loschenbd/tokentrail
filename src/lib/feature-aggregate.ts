@@ -198,3 +198,134 @@ export function aggregateFeatureBuckets(
   }
   return buckets;
 }
+
+// Usage aggregated finer than a rollup: per (local date, source, model,
+// feature), optionally per session too. Same attribution as the rollup, so a
+// feature's total here matches feature_rollups for the same days.
+export type UsageDetailRow = {
+  date: string;
+  source: string;
+  model: string;
+  featureKey: string;
+  featureName: string;
+  sessionId: string | null;
+  repos: Set<string>;
+  branches: Set<string>;
+  projectDirs: Set<string>;
+  sessionIds: Set<string>;
+  events: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cost: number;
+};
+
+export function aggregateUsageDetail(
+  db: DatabaseType.Database,
+  opts: {
+    // Inclusive local-date bounds, YYYY-MM-DD.
+    fromDate?: string;
+    toDate?: string;
+    bySession?: boolean;
+    // Extra usage_events filter over alias `e` (e.g. hidden projects).
+    visibleSql?: string;
+  } = {}
+): UsageDetailRow[] {
+  const where: string[] = [opts.visibleSql ?? '1=1'];
+  const params: Record<string, string> = {};
+  if (opts.fromDate) {
+    where.push(`date(e.timestamp, 'localtime') >= @fromDate`);
+    params.fromDate = opts.fromDate;
+  }
+  if (opts.toDate) {
+    where.push(`date(e.timestamp, 'localtime') <= @toDate`);
+    params.toDate = opts.toDate;
+  }
+  const sessionCol = opts.bySession ? 'e.session_id' : 'NULL';
+  const rows = db
+    .prepare(
+      `SELECT
+         date(e.timestamp, 'localtime')          AS date,
+         e.source                                AS source,
+         e.model                                 AS model,
+         ${sessionCol}                           AS session_key,
+         COALESCE(e.repo, '')                    AS repo,
+         COALESCE(e.branch, '')                  AS branch,
+         COALESCE(e.project_dir, '')             AS project_dir,
+         COALESCE(e.inferred_feature_key, w.feature_key)   AS feature_key,
+         COALESCE(e.inferred_feature_name, w.feature_name) AS feature_name,
+         s.feature_override                       AS override_key,
+         s.feature_override_name                  AS override_name,
+         COUNT(*)                                 AS events,
+         SUM(e.input_tokens)                      AS input_tokens,
+         SUM(e.output_tokens)                     AS output_tokens,
+         SUM(e.cache_read_tokens)                 AS cache_read_tokens,
+         SUM(e.cache_write_tokens)                AS cache_write_tokens,
+         SUM(e.estimated_cost_usd)                AS cost,
+         GROUP_CONCAT(DISTINCT e.session_id)      AS session_ids
+       FROM usage_events e
+       LEFT JOIN work_units w
+         ON w.repo = e.repo AND w.branch = e.branch
+       LEFT JOIN sessions s
+         ON s.session_id = e.session_id
+       WHERE ${where.join(' AND ')}
+       GROUP BY date(e.timestamp, 'localtime'), e.source, e.model, ${sessionCol},
+                e.repo, e.branch, e.project_dir,
+                COALESCE(e.inferred_feature_key, w.feature_key),
+                COALESCE(e.inferred_feature_name, w.feature_name),
+                s.feature_override, s.feature_override_name`
+    )
+    .all(params) as Array<FeatureSignals & {
+    date: string;
+    source: string;
+    model: string;
+    session_key: string | null;
+    events: number;
+    input_tokens: number;
+    output_tokens: number;
+    cache_read_tokens: number;
+    cache_write_tokens: number;
+    cost: number;
+    session_ids: string | null;
+  }>;
+
+  const out = new Map<string, UsageDetailRow>();
+  for (const r of rows) {
+    const { key: featureKey, name: featureName } = resolveFeature(r);
+    const id = [r.date, r.source, r.model, featureKey, r.session_key ?? ''].join('\u0000');
+    let d = out.get(id);
+    if (!d) {
+      d = {
+        date: r.date,
+        source: r.source,
+        model: r.model,
+        featureKey,
+        featureName,
+        sessionId: r.session_key,
+        repos: new Set(),
+        branches: new Set(),
+        projectDirs: new Set(),
+        sessionIds: new Set(),
+        events: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        cost: 0,
+      };
+      out.set(id, d);
+    }
+    if (r.repo) d.repos.add(r.repo);
+    if (r.branch) d.branches.add(r.branch);
+    if (r.project_dir) d.projectDirs.add(r.project_dir);
+    for (const sid of (r.session_ids ?? '').split(',')) if (sid) d.sessionIds.add(sid);
+    d.events += r.events;
+    d.inputTokens += r.input_tokens ?? 0;
+    d.outputTokens += r.output_tokens ?? 0;
+    d.cacheReadTokens += r.cache_read_tokens ?? 0;
+    d.cacheWriteTokens += r.cache_write_tokens ?? 0;
+    d.cost += r.cost ?? 0;
+  }
+  return [...out.values()];
+}

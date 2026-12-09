@@ -537,6 +537,21 @@ program
   });
 
 program
+  .command('export')
+  .description('Export the ledger for other tools. --focus writes a FinOps FOCUS 1.5 CSV to stdout.')
+  .option('--focus', 'FOCUS cost-and-usage CSV: one row per day, source, model and feature.')
+  .option('--days <n>', 'Days to include, counting today (default 30)', '30')
+  .option('--no-comment', 'Leave out the leading "# ... estimated" line, for tools that reject comments.')
+  .action(async (opts: { focus?: boolean; days?: string; comment?: boolean }) => {
+    const { runExport } = await import('./commands/export.js');
+    await runExport({
+      focus: opts.focus,
+      days: Number.parseInt(opts.days ?? '30', 10),
+      comment: opts.comment !== false,
+    });
+  });
+
+program
   .command('dashboard')
   .description('Open the local Tokentrail dashboard in your browser.')
   .option('--port <n>', 'Port to bind (default: $TOKENTRAIL_PORT, else 4920 for the first macOS user and a per-user port for others)')

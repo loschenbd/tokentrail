@@ -1,5 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
 import { getDb } from '../db/db.js';
+import { envelope, openDbFor, printCsv, printJson, toCsv, type OutputFormat } from '../lib/output-format.js';
+import { matchSession, reportSessionMatchError } from './session-match.js';
 import {
   claudeSessionTrailers,
   COMMIT_ACTIVITY_AFTER_MS,
@@ -370,49 +372,61 @@ export function runCommitBackfill(
   return summary;
 }
 
-export async function showCommits(sessionPrefix: string): Promise<void> {
-  const db = getDb();
-  if (sessionPrefix.length < 4) {
-    console.error('Session prefix must be at least 4 characters.');
-    return;
-  }
-  const matches = db
+export type SessionCommit = {
+  sha: string;
+  subject: string;
+  authoredAt: string;
+  branch: string | null;
+  repo: string | null;
+  // 'trailer' (a Claude-Session trailer named the session) or 'activity'
+  // (made in the session's repo while it worked). Null on older rows.
+  linkSource: string | null;
+};
+
+export function buildSessionCommits(db: DatabaseType.Database, sessionId: string): SessionCommit[] {
+  return db
     .prepare(
-      `SELECT session_id, title FROM sessions WHERE session_id LIKE @p LIMIT 5`
-    )
-    .all({ p: `${sessionPrefix}%` }) as Array<{
-    session_id: string;
-    title: string | null;
-  }>;
-  if (matches.length === 0) {
-    console.error(`No session matches prefix "${sessionPrefix}".`);
-    return;
-  }
-  if (matches.length > 1) {
-    console.error(
-      `Prefix "${sessionPrefix}" matches ${matches.length} sessions:`
-    );
-    for (const m of matches) {
-      console.error(`  ${m.session_id.slice(0, 8)}  ${m.title ?? '(no title)'}`);
-    }
-    return;
-  }
-  const session = matches[0]!;
-  const commits = db
-    .prepare(
-      `SELECT commit_sha, subject, authored_at, branch, link_source
+      `SELECT commit_sha AS sha, subject, authored_at AS authoredAt, branch, repo,
+              link_source AS linkSource
        FROM session_commits WHERE session_id = ?
        ORDER BY authored_at`
     )
-    .all(session.session_id) as Array<{
-    commit_sha: string;
-    subject: string;
-    authored_at: string;
-    branch: string | null;
-    link_source: string | null;
-  }>;
+    .all(sessionId) as SessionCommit[];
+}
 
-  console.log(`Session ${session.session_id.slice(0, 8)} — ${session.title ?? '(no title)'}`);
+export async function showCommits(sessionPrefix: string, format: OutputFormat = 'text'): Promise<void> {
+  const db = openDbFor(format);
+  const match = matchSession(db, sessionPrefix);
+  if (!match.ok) {
+    reportSessionMatchError(match, format);
+    return;
+  }
+  const session = match.session;
+  const commits = buildSessionCommits(db, session.sessionId);
+
+  if (format === 'json') {
+    printJson(envelope('commits', { command: 'commits', session, commits }));
+    return;
+  }
+  if (format === 'csv') {
+    printCsv(
+      toCsv(
+        `# tokentrail commits · session ${session.sessionId} · commits authored during the session (no costs in this table; Tokentrail costs are estimated)`,
+        [
+          { header: 'sha', value: (c: SessionCommit) => c.sha },
+          { header: 'authored_at', value: (c) => c.authoredAt },
+          { header: 'repo', value: (c) => c.repo },
+          { header: 'branch', value: (c) => c.branch },
+          { header: 'subject', value: (c) => c.subject },
+          { header: 'link_source', value: (c) => c.linkSource },
+        ],
+        commits
+      )
+    );
+    return;
+  }
+
+  console.log(`Session ${session.sessionId.slice(0, 8)} — ${session.title ?? '(no title)'}`);
   console.log('─'.repeat(96));
   if (commits.length === 0) {
     console.log('No commits captured for this session.');
@@ -420,10 +434,10 @@ export async function showCommits(sessionPrefix: string): Promise<void> {
     return;
   }
   for (const c of commits) {
-    const when = c.authored_at.slice(0, 19).replace('T', ' ');
-    const sha = c.commit_sha.slice(0, 8);
+    const when = c.authoredAt.slice(0, 19).replace('T', ' ');
+    const sha = c.sha.slice(0, 8);
     const refs = c.branch ? ` (${c.branch})` : '';
-    const via = c.link_source === 'trailer' ? '  [trailer]' : '';
+    const via = c.linkSource === 'trailer' ? '  [trailer]' : '';
     console.log(`${when}  ${sha}  ${c.subject}${refs}${via}`);
   }
 }

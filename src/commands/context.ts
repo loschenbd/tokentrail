@@ -1,5 +1,21 @@
-import { getDb } from '../db/db.js';
-import { contextCostSummary, LONG_CONTEXT_TOKENS, REBUILD, REBUILD_CAUSES } from '../services/context-costs.js';
+import {
+  contextCostSummary,
+  LONG_CONTEXT_TOKENS,
+  REBUILD,
+  REBUILD_CAUSES,
+  type ContextCostSummary,
+} from '../services/context-costs.js';
+import type { CostParts } from '../lib/cost.js';
+import {
+  envelope,
+  openDbFor,
+  patternsFor,
+  printCsv,
+  printJson,
+  round4,
+  toCsv,
+  type OutputFormat,
+} from '../lib/output-format.js';
 
 const usd = (n: number): string =>
   `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -9,14 +25,113 @@ const pct = (part: number, total: number): string =>
 
 const k = (tokens: number): string => `${Math.round(tokens / 1000).toLocaleString('en-US')}k`;
 
+const PART_NAMES: Record<keyof CostParts, string> = {
+  cacheRead: 'cache_read',
+  output: 'output',
+  cacheWrite1h: 'cache_write_1h',
+  cacheWrite5m: 'cache_write_5m',
+  input: 'uncached_input',
+  webSearch: 'web_search',
+};
+
+// One row per cost group for the CSV: token kind, context band, rebuild cause.
+type ContextCsvRow = {
+  group: 'part' | 'band' | 'rebuild';
+  name: string;
+  cost: number;
+  calls: number | null;
+  perCall: number | null;
+  cacheReads: number | null;
+};
+
+function csvRows(s: ContextCostSummary): ContextCsvRow[] {
+  return [
+    ...(Object.keys(PART_NAMES) as Array<keyof CostParts>).map((k) => ({
+      group: 'part' as const, name: PART_NAMES[k], cost: s.parts[k], calls: null, perCall: null, cacheReads: null,
+    })),
+    ...s.bands.map((b) => ({
+      group: 'band' as const, name: b.label, cost: b.cost, calls: b.calls, perCall: b.costPerCall, cacheReads: b.cacheReadCost,
+    })),
+    ...s.rebuilds.map((r) => ({
+      group: 'rebuild' as const, name: r.cause, cost: r.writeCost, calls: r.calls, perCall: null, cacheReads: null,
+    })),
+  ];
+}
+
+const opt4 = (n: number | null): number | null => (n === null ? null : round4(n));
+
 /**
  * `tokentrail context`: what carrying context costs. Each call re-sends the
  * conversation, billed as cache reads on a hit and cache writes on a miss.
  */
-export function runContext(opts: { days?: number; top?: number }): void {
+export function runContext(opts: { days?: number; top?: number; format?: OutputFormat }): void {
+  const format = opts.format ?? 'text';
+  const db = openDbFor(format);
   const days = Math.max(1, opts.days ?? 30);
   const top = Math.max(1, opts.top ?? 5);
-  const s = contextCostSummary(getDb(), { days, top });
+  const hidden = patternsFor(format);
+  const s = contextCostSummary(db, { days, top, hidden });
+
+  if (format === 'json') {
+    const parts = Object.fromEntries(
+      (Object.keys(s.parts) as Array<keyof CostParts>).map((k) => [k, round4(s.parts[k])])
+    );
+    printJson(
+      envelope(
+        'context',
+        {
+          command: 'context',
+          days,
+          top,
+          calls: s.calls,
+          totalUsd: round4(s.total),
+          parts,
+          bands: s.bands.map((b) => ({
+            ...b,
+            cost: round4(b.cost),
+            costPerCall: round4(b.costPerCall),
+            avgPromptTokens: Math.round(b.avgPromptTokens),
+            cacheReadCost: round4(b.cacheReadCost),
+          })),
+          longContextTokens: LONG_CONTEXT_TOKENS,
+          longContextReadUsd: round4(s.longContextReadCost),
+          rebuilds: s.rebuilds.map((r) => ({
+            ...r,
+            label: REBUILD_CAUSES[r.cause],
+            cost: round4(r.cost),
+            writeCost: round4(r.writeCost),
+          })),
+          sessions: s.sessions.map((x) => ({
+            ...x,
+            cost: round4(x.cost),
+            avgPromptTokens: Math.round(x.avgPromptTokens),
+            cacheReadCost: round4(x.cacheReadCost),
+            rebuildWriteCost: round4(x.rebuildWriteCost),
+          })),
+        },
+        { hiddenPatterns: hidden.length }
+      )
+    );
+    return;
+  }
+  if (format === 'csv') {
+    printCsv(
+      toCsv(
+        `# tokentrail context · last ${days} days · Claude Code spend by token kind (part), context size (band) and cache rebuild cause (rebuild; cost = cache writes) · costs are estimated`,
+        [
+          { header: 'group', value: (r: ContextCsvRow) => r.group },
+          { header: 'name', value: (r) => r.name },
+          { header: 'cost_usd', value: (r) => round4(r.cost) },
+          { header: 'share_pct', value: (r) => (r.group !== 'rebuild' && s.total > 0 ? Math.round((r.cost / s.total) * 1000) / 10 : null) },
+          { header: 'calls', value: (r) => r.calls },
+          { header: 'cost_per_call_usd', value: (r) => opt4(r.perCall) },
+          { header: 'cache_read_usd', value: (r) => opt4(r.cacheReads) },
+        ],
+        csvRows(s)
+      )
+    );
+    return;
+  }
 
   console.log(`Claude Code spend by context size, last ${days} days (estimated).`);
   if (s.calls === 0) {

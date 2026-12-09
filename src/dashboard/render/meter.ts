@@ -1,4 +1,5 @@
 import type { MeterAudit, MeterWeek } from '../../services/meter-audit.js';
+import type { PlanFit } from '../../services/plan-fit.js';
 import { escapeHtml } from './shell.js';
 
 // /meter: the meter audit as a page. One row per weekly window; the bar is
@@ -41,10 +42,29 @@ function row(w: MeterWeek, best: number): string {
     </tr>`;
 }
 
-export function renderMeter(a: MeterAudit): string {
+/** The plan-fit card that opens the page: the verdict, the figures behind it, the caveats. */
+export function renderPlanFitCard(f: PlanFit): string {
+  const stats = [
+    f.plan ? `${escapeHtml(f.plan.name)} · ${usd(f.plan.usdPerMonth)} a month` : escapeHtml(f.planName ?? 'Plan not read yet'),
+    `Claude Code, last ${f.windowDays} days: ${usd(f.apiEquivalentUsd)} at API prices`
+      + (f.valueMultiple !== null ? ` (${f.valueMultiple.toFixed(1)}×)` : ''),
+    f.busiestPct !== null ? `Busiest week ${pct(f.busiestPct)}` : null,
+    f.weeks.length ? `${f.weeksOver90} of ${f.weeks.length} weeks over 90%` : null,
+  ].filter(Boolean);
+  return `
+  <div class="card plan-fit plan-fit-${f.verdict}">
+    <div class="label">Plan fit · estimated</div>
+    <p class="plan-fit-summary">${escapeHtml(f.summary)}</p>
+    <div class="plan-fit-stats">${stats.map((s) => `<span>${s}</span>`).join('')}</div>
+    <ul class="plan-fit-caveats meter-muted">${f.caveats.map((c) => `<li>${escapeHtml(c)}</li>`).join('')}</ul>
+  </div>`;
+}
+
+export function renderMeter(a: MeterAudit, fit: PlanFit | null = null): string {
+  const card = fit ? renderPlanFitCard(fit) : '';
   if (a.weeks.length === 0) {
     return `
-<div class="single-col">
+<div class="single-col">${card}
   <div class="card">
     <div class="label">Meter audit</div>
     <div class="hero">No weekly readings yet.</div>
@@ -64,7 +84,7 @@ export function renderMeter(a: MeterAudit): string {
     ? '<p class="meter-muted">* Points of the whole week: no product breakdown was reported, so claude.ai use counts too and $/point reads low.</p>'
     : '';
   return `
-<div class="single-col meter-page">
+<div class="single-col meter-page">${card}
   <div class="card">
     <div class="label">Meter audit · estimated, at API prices</div>
     <div class="hero">What a point of the weekly limit bought</div>

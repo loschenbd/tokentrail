@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { attribute } from '../src/lib/attribution.js';
 import type { TokentrailConfig } from '../src/lib/config.js';
+import { DEFAULT_PLANS } from '../config/plans.js';
 
 const EMPTY_CONFIG: TokentrailConfig = {
   extraMainlineBranches: [],
@@ -17,6 +18,8 @@ const EMPTY_CONFIG: TokentrailConfig = {
   monthlyBudgetUsd: null,
   budgetCycleStartDay: 1,
   sourceBudgets: { claude: null, copilot: null, cursor: null },
+  plans: DEFAULT_PLANS,
+  claudePlan: null,
 };
 
 describe('attribute()', () => {

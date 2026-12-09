@@ -589,6 +589,13 @@ dismissals, re-inference) need a per-user token kept in
 as a cookie when you open the dashboard from the menu-bar app or with
 `tokentrail dashboard`.
 
+**Web pages can't read it.** The dashboard answers only requests addressed
+to `127.0.0.1`, `localhost` or `[::1]`. Anything else gets a 421, which stops
+a web page from pointing its own domain at your loopback address (DNS
+rebinding) and reading your spend. If you put the dashboard behind a proxy
+under another name, list that name in `TOKENTRAIL_ALLOWED_HOSTS`
+(comma-separated).
+
 Upgrades reach every account. After `brew upgrade` (run from any account),
 each account's daemon restarts onto the new version within a minute and
 replaces that account's copy of the menu-bar app. An account that's logged

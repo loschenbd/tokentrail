@@ -30,6 +30,7 @@ import { buildSettingsVM } from './data/settings.js';
 import { renderSettings } from './render/settings.js';
 import { readSettings, writeSettings, type Settings } from '../lib/settings.js';
 import { hiddenProjectPatterns } from './lib/hidden-projects.js';
+import { allowedHostsFromEnv, hostAllowed, HOST_DENIED } from './lib/host-check.js';
 import { getLLMClient } from '../lib/llm.js';
 import { saveBudgetConfig, type BudgetPatch, type SourceBudgets } from '../lib/config.js';
 import { serviceWorkerJs } from './sw.js';
@@ -60,6 +61,11 @@ export type ServerOptions = {
    * Keychain-backed monitor; left unset (tests) the payload carries null.
    */
   limits?: () => Promise<LimitsWithForecast | ClaudeLimits | null>;
+  /**
+   * Host names answered besides loopback. Defaults to
+   * TOKENTRAIL_ALLOWED_HOSTS; tests pass it directly.
+   */
+  allowedHosts?: string[];
 };
 
 const EDIT_DENIED =
@@ -77,6 +83,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.addHook('onSend', async (_req, reply, payload) => {
     if (uid !== null) reply.header(UID_HEADER, String(uid));
     return payload;
+  });
+
+  // Before anything else, reads included: refuse requests addressed to
+  // another name (DNS rebinding; see lib/host-check).
+  const extraHosts = opts.allowedHosts ?? allowedHostsFromEnv();
+  app.addHook('onRequest', async (req, reply) => {
+    if (hostAllowed(req.headers.host, extraHosts)) return;
+    return reply.code(421).type('text/plain; charset=utf-8').send(HOST_DENIED);
   });
 
   app.addHook('onRequest', async (req, reply) => {
@@ -516,7 +530,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   return app;
 }
 
-// Reads are open to anything that can reach the port; writes need the token.
+// Reads are open to anything on this machine that can reach the port (the
+// Host check keeps web pages out); writes need the token.
 // The inference stream is a GET but rewrites attribution, so it counts as one.
 function needsAuth(method: string, path: string): boolean {
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') return true;

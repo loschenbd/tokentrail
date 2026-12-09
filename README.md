@@ -230,10 +230,71 @@ tokentrail label       # Set, clear, or list per-session feature overrides.
 tokentrail anomaly     # List, dismiss, or restore anomalies (also doable inline on the dashboard).
 tokentrail attribute   # Show how attribution would bucket a given (repo, branch).
 tokentrail sync        # Sync the latest ledger entries to Notion.
+tokentrail export      # Write the ledger as a FinOps FOCUS CSV (--focus).
+tokentrail mcp         # Serve read-only spend tools to an MCP client over stdio.
 tokentrail run-all     # Walk the full trail end-to-end.
 ```
 
 See `tokentrail <command> --help` for flags.
+
+### Structured output (`--json`, `--csv`)
+
+The reporting commands take `--json` or `--csv` for scripts, spreadsheets
+and agents: `report` (and `trail`), `sessions`, `agents`, `context`,
+`limits`, `budget`, `anomaly list`, and the session views of `commits`
+and `prs`. Each one reads the same data as its text output.
+
+- **JSON** is one document with a versioned envelope. The fields after the
+  envelope are the command's own:
+  ```json
+  {
+    "schema": "tokentrail.report.v1",
+    "estimated": true,
+    "note": "Costs are estimated from Tokentrail's rate card (API-equivalent list prices), not billed amounts.",
+    "generatedAt": "2026-12-09T15:04:05.000Z",
+    "hiddenProjectPatterns": 1,
+    "mode": "features",
+    "features": [ … ]
+  }
+  ```
+  The version in `schema` goes up only when a field is renamed or removed.
+- **CSV** opens with a `# …` comment line that says the costs are
+  estimated, then a header row. Skip the first line when you import it.
+
+JSON and CSV leave out the projects listed in `hiddenProjects` in
+`settings.json`, and `hiddenProjectPatterns` says how many patterns
+applied. The text output is unchanged: only `limits` hides them there.
+`budget` tracks total spend, so it never hides anything. The `commits`
+and `prs` session views show the session you asked for.
+
+### FOCUS export
+
+```bash
+tokentrail export --focus --days 30 > tokentrail-focus.csv
+```
+
+Writes a [FinOps FOCUS](https://focus.finops.org/) 1.5 CSV for FinOps
+tools: one row per local day × service × model × feature. Claude Code is
+one service, whether a row came from transcripts or the session-end hook.
+GitHub Copilot is another.
+
+- **Costs.** `BilledCost`, `EffectiveCost`, `ListCost` and
+  `ContractedCost` all hold the same estimate: the API-equivalent list
+  price, not an invoice. `ChargeDescription` says so on every row. So do
+  `x_Estimated` and the leading `# …` line (`--no-comment` drops that
+  line for importers that can't skip it).
+- **Fixed columns.** `ChargeCategory` is `Usage`. `ServiceCategory` is
+  `AI and Machine Learning`. `ResourceId` and `ResourceName` are the
+  model.
+- **Tokens.** `ConsumedQuantity` is the row's total tokens, with
+  `ConsumedUnit` set to `Tokens`.
+- **Tags** is a JSON object holding the feature key and name, the project,
+  and the branch and repo when there is one.
+- **Time.** Charge periods are local days, written as UTC instants. The
+  billing period is the calendar month.
+- **Extra columns.** Per-kind token counts (input, output, cache read,
+  cache write), events and sessions are in `x_`-prefixed columns.
+- **Hidden projects** are left out.
 
 ## Notion sync
 
@@ -359,6 +420,8 @@ which slightly undercounts them.
 ## Claude Code integrations
 
 Two one-shot installers wire Tokentrail into any Claude Code session.
+There is also an MCP server, [`tokentrail mcp`](#mcp-server-tokentrail-mcp),
+for any MCP client.
 
 ### `tokentrail install-skills`
 
@@ -366,8 +429,9 @@ Symlinks a skill and three slash commands into `~/.claude/`:
 
 - **`tokentrail-spend` skill** — auto-loads when you ask any Claude Code
   session about spend, costs, anomalies, or token attribution. Tells the
-  model to hit the dashboard API first, fall through to the CLI for
-  richer queries, and reach for ad-hoc SQL only when needed. Example
+  model to use the Tokentrail MCP tools when they're connected, the CLI's
+  `--json` output otherwise, and the dashboard API or ad-hoc SQL only as a
+  last resort. Example
   triggers: *"how much did I spend on my-app this week?"*, *"what
   feature is burning the most?"*, *"which sessions had a spike?"*
 
@@ -464,6 +528,55 @@ statusline runs, so start it first (the menu-bar app does). The command
 ignores the open project's `.env`. Claude Code redraws the line after each
 response and when the cache expires. For a countdown that ticks between
 responses, add `"refreshInterval": 30`.
+
+### MCP server (`tokentrail mcp`)
+
+`tokentrail mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io)
+server over stdio. It reads the local ledger directly through the same
+code as the CLI. It doesn't need the dashboard, and it makes no network
+calls. Its figures are as fresh as the last ingest, which the daemon
+keeps current.
+
+To add it to Claude Code for every project:
+
+```bash
+claude mcp add --scope user tokentrail -- tokentrail mcp
+```
+
+Claude Code starts MCP servers without your shell's `PATH`. If `tokentrail`
+isn't found, give the full path from `which tokentrail`. From a source
+checkout, use `-- npx tsx /ABSOLUTE/PATH/TO/tokentrail/src/index.ts mcp`.
+Other MCP clients take the same command in their stdio server config.
+
+Tools (all read-only):
+
+| Tool | What it answers |
+|------|-----------------|
+| `spend_summary` | Spend over the last N days, split by source and project, with a per-day series when N > 1. |
+| `top_features` | The features that cost the most over N days. |
+| `feature_detail` | One feature: daily spend, models, branches, what shipped, top sessions. |
+| `claude_limits` | The Claude subscription windows, the weekly-limit forecast, and use by project. |
+| `active_anomalies` | Open anomalies (spike days, burning features, hot sessions, runaway agents). |
+| `explain_cost` | Why a day or a feature cost what it did: ranked sessions, models, features, sources. |
+
+Privacy defaults:
+
+- **Pseudonyms.** Project, feature and branch names come back as stable
+  pseudonyms such as `project-3f2a9c`. They are keyed by a random salt
+  stored in your ledger, so the same name maps to the same id from one call
+  to the next. Pass `names: true` to a tool to get real names. Pseudonymous
+  ids also work as input: `feature_detail` accepts a `feature-…` id.
+- **No transcript text.** Tools never return prompt or transcript text:
+  no session titles and no anomaly reason strings. Sessions appear as
+  short ids.
+- **Hidden projects.** Projects in `hiddenProjects` are left out, and
+  `claude_limits` folds them into a single "(hidden projects)" row.
+- **Estimates.** Every result carries `"estimated": true` and a note that
+  the costs are estimated.
+
+The server supports MCP 2026-07-28 (stateless requests and
+`server/discover`). It also accepts the `initialize` handshake from
+clients on 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05.
 
 ## Cursor integration
 

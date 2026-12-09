@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { getDb } from '../db/db.js';
-import { recordLimitReadings } from './limit-readings.js';
+import { recordLimitReadings, recordWindowReadings } from './limit-readings.js';
 
 // Claude subscription usage limits (the 5-hour and weekly windows), read the
 // way Moshi and CodexBar do: Claude Code's own OAuth login from the macOS
@@ -23,6 +23,12 @@ const TICK_MS = 30_000;                     // how often the daemon checks wheth
 const FIRST_WAIT_MS = 1500;                 // the menu bar's request timeout is 2 s
 const LOGIN_RETRY_MS = 60_000;              // expired or rejected: re-read the Keychain soon
 const NO_LOGIN_RETRY_MS = 10 * 60_000;      // no subscription login on this Mac
+// While Claude Code's statusline keeps handing us the 5-hour and weekly
+// windows, the endpoint is only needed for what the statusline lacks (model
+// caps, credits, product shares), so it is asked far less often.
+const FEED_FRESH_MS = 10 * 60_000;          // a statusline reading this recent counts as a live feed
+const FED_INTERVAL_MS = 15 * 60_000;        // endpoint cadence while the feed is live
+const FEED_RECORD_MS = 5 * 60_000;          // store an unchanged statusline reading at most this often
 
 const NOTE_EXPIRED = "Claude Code's login has expired. It renews the next time Claude Code runs.";
 const NOTE_REJECTED = 'Claude rejected the saved login. It renews the next time Claude Code runs.';
@@ -250,7 +256,38 @@ export type LimitsDeps = {
   log: (msg: string) => void;
   // Called with each fresh reading (not stale ones). Must not throw.
   onReading?: (limits: ClaudeLimits) => void;
+  // Called with statusline windows worth storing. Must not throw.
+  onWindows?: (windows: ObservedWindows, fetchedAt: string) => void;
 };
+
+/** The two windows Claude Code passes its statusline (rate_limits.five_hour / seven_day). */
+export type ObservedWindows = {
+  session: { pct: number; resetsAt: string | null } | null;
+  weekly: { pct: number; resetsAt: string | null } | null;
+};
+
+const SAME_WINDOW_MS = 2 * 60 * 60_000; // resets_at wobbles; a new window is days (or hours) later
+
+/**
+ * Whether a statusline window is news. Claude Code keeps passing a session's
+ * last-seen rate_limits while that session sits idle, so a reading can be
+ * hours old. Within one window usage only rises: a lower reading than the
+ * one held is old, and so is one for a window that already reset.
+ */
+export function acceptObserved(
+  held: LimitWindow | null,
+  seen: { pct: number; resetsAt: string | null } | null,
+  now: number,
+): boolean {
+  if (!seen || !Number.isFinite(seen.pct)) return false;
+  const seenReset = seen.resetsAt ? Date.parse(seen.resetsAt) : NaN;
+  if (Number.isFinite(seenReset) && seenReset <= now) return false;
+  const heldReset = held?.resetsAt ? Date.parse(held.resetsAt) : NaN;
+  if (!held || !Number.isFinite(heldReset) || !Number.isFinite(seenReset)) return true;
+  if (seenReset > heldReset + SAME_WINDOW_MS) return true;   // a newer window
+  if (seenReset < heldReset - SAME_WINDOW_MS) return false;  // an older one
+  return seen.pct >= held.pct;
+}
 
 // Refreshes run on the daemon's own timer, never from a request. A request
 // to /api/today also kicks ingest, whose synchronous stretches stall the
@@ -264,8 +301,50 @@ export class ClaudeLimitsMonitor {
   private rejectedToken: string | null = null;
   private lastLogged: string | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private lastOkAt = 0;
+  private lastFedAt = 0;
+  private lastRecorded: { key: string; at: number } | null = null;
 
   constructor(private readonly deps: LimitsDeps) {}
+
+  private fedRecently(now: number): boolean {
+    return now - this.lastFedAt < FEED_FRESH_MS;
+  }
+
+  /**
+   * Takes the windows Claude Code handed its statusline. They are newer
+   * than the last endpoint reading, so they replace its 5-hour and weekly
+   * numbers; the model caps, credits and shares stay as last read.
+   */
+  observe(observed: ObservedWindows, at: number = this.deps.now()): void {
+    const prev = this.current;
+    if (prev?.fetchedAt && Date.parse(prev.fetchedAt) > at) return;
+    const windows: ObservedWindows = {
+      session: acceptObserved(prev?.session ?? null, observed.session, at) ? observed.session : null,
+      weekly: acceptObserved(prev?.weekly ?? null, observed.weekly, at) ? observed.weekly : null,
+    };
+    if (!windows.session && !windows.weekly) return;
+    const fetchedAt = new Date(at).toISOString();
+    const win = (label: string, w: { pct: number; resetsAt: string | null } | null, old: LimitWindow | null): LimitWindow | null =>
+      w ? { label: old?.label ?? label, pct: w.pct, resetsAt: w.resetsAt, severity: old?.severity ?? null } : old;
+    this.current = {
+      plan: prev?.plan ?? null,
+      session: win('5-hour', windows.session, prev?.session ?? null),
+      weekly: win('Weekly', windows.weekly, prev?.weekly ?? null),
+      models: prev?.models ?? [],
+      credits: prev?.credits ?? null,
+      breakdown: prev?.breakdown ?? null,
+      fetchedAt,
+      stale: false,
+      note: null,
+    };
+    this.lastFedAt = at;
+    this.settledOnce = true;
+    const key = JSON.stringify([windows.session, windows.weekly]);
+    if (this.lastRecorded?.key === key && at - this.lastRecorded.at < FEED_RECORD_MS) return;
+    this.lastRecorded = { key, at };
+    try { this.deps.onWindows?.(windows, fetchedAt); } catch { /* the readings only feed the forecast */ }
+  }
 
   /** Checks every TICK_MS whether a refresh is due. Daemon only. */
   start(): void {
@@ -277,7 +356,9 @@ export class ClaudeLimitsMonitor {
 
   /** Refreshes if one is due; resolves when any refresh in flight is done. */
   tick(): Promise<void> {
-    if (!this.inFlight && this.deps.now() >= this.nextAttemptAt) {
+    const now = this.deps.now();
+    const due = now >= this.nextAttemptAt && (!this.fedRecently(now) || now - this.lastOkAt >= FED_INTERVAL_MS);
+    if (!this.inFlight && due) {
       this.inFlight = this.refresh().finally(() => { this.inFlight = null; this.settledOnce = true; });
     }
     return this.inFlight ?? Promise.resolve();
@@ -307,7 +388,8 @@ export class ClaudeLimitsMonitor {
     let creds: ClaudeCredentials | null = null;
     try { creds = await this.deps.readCredentials(); } catch { creds = null; }
     if (!creds) {
-      this.current = null;
+      // No login to ask with, but a live statusline feed still has numbers.
+      if (!this.fedRecently(now)) this.current = null;
       this.nextAttemptAt = now + NO_LOGIN_RETRY_MS;
       return;
     }
@@ -320,6 +402,7 @@ export class ClaudeLimitsMonitor {
       if (!usage) return this.fail(creds, NOTE_BAD_SHAPE, now + ERROR_RETRY_MS);
       this.current = { plan: creds.plan, ...usage, fetchedAt: new Date(now).toISOString(), stale: false, note: null };
       this.nextAttemptAt = now + OK_INTERVAL_MS;
+      this.lastOkAt = now;
       this.lastLogged = null;
       try { this.deps.onReading?.(this.current); } catch { /* the readings only feed the forecast */ }
       return;
@@ -338,6 +421,8 @@ export class ClaudeLimitsMonitor {
   // Keep the last good numbers, flag them stale, and log once per new reason.
   private fail(creds: ClaudeCredentials, note: string, nextAttemptAt: number, detail?: string): void {
     const prev = this.current;
+    // A live statusline feed keeps the 5-hour and weekly numbers current.
+    const fed = this.fedRecently(this.deps.now());
     this.current = {
       plan: creds.plan,
       session: prev?.session ?? null,
@@ -346,8 +431,8 @@ export class ClaudeLimitsMonitor {
       credits: prev?.credits ?? null,
       breakdown: prev?.breakdown ?? null,
       fetchedAt: prev?.fetchedAt ?? null,
-      stale: true,
-      note,
+      stale: !fed,
+      note: fed ? null : note,
     };
     this.nextAttemptAt = nextAttemptAt;
     const line = `Claude limits: ${note}${detail ? ` (${detail})` : ''}`;
@@ -364,6 +449,7 @@ export function claudeLimitsMonitor(): ClaudeLimitsMonitor {
     now: Date.now,
     log: (msg) => console.warn(msg),
     onReading: (l) => recordLimitReadings(getDb(), l),
+    onWindows: (w, at) => recordWindowReadings(getDb(), w, at),
   });
   return monitor;
 }

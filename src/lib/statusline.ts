@@ -1,0 +1,259 @@
+// The Claude Code statusline: what Claude Code hands the command on stdin,
+// what the daemon answers, and the one line printed from the two. Pure, with
+// no database import, so `tokentrail statusline` starts fast and the daemon
+// and the command share one parser.
+//
+// Claude Code's statusline input is documented at
+// https://code.claude.com/docs/en/statusline. Every field may be absent:
+// rate_limits only reaches Pro, Max and Ultra subscribers, and only after the
+// session's first response; prompt_cache needs v2.1.251+.
+
+export type StatuslineWindow = { pct: number; resetsAt: string | null };
+
+export type StatuslineCache = {
+  warm: boolean;           // the cached prefix is still inside its TTL
+  observed: boolean;       // caching has been seen in this session at all
+  ttl: '5m' | '1h' | null;
+  expiresAt: string | null;
+  recacheTokens: number | null; // tokens to write again if it goes cold
+};
+
+export type StatuslineInput = {
+  sessionId: string | null;
+  cwd: string | null;
+  model: string | null;
+  costUsd: number | null; // Claude Code's own estimate for the session
+  rateLimits: { session: StatuslineWindow | null; weekly: StatuslineWindow | null } | null;
+  cache: StatuslineCache | null;
+};
+
+/** What POST /api/statusline answers. Every figure is an estimate. */
+export type StatuslineData = {
+  schema: 'tokentrail.statusline.v1';
+  estimated: true;
+  todayUsd: number | null;
+  session: { usd: number; agentUsd: number; agentRuns: number } | null;
+  feature: { key: string; name: string } | null;
+  fiveHour: StatuslineWindow | null;
+  week: (StatuslineWindow & { projectedPct: number | null }) | null;
+  cacheLapseUsd: number | null; // extra cost of rewriting the cache instead of reading it
+  alert: { kind: string; title: string } | null;
+  lastEventAt: string | null;
+};
+
+const WEEK_MS = 7 * 86_400_000;
+
+function obj(v: unknown): Record<string, unknown> | null {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function num(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function str(v: unknown): string | null {
+  return typeof v === 'string' && v.length > 0 ? v : null;
+}
+
+// resets_at / expires_at are Unix seconds; ISO strings are taken too.
+function when(v: unknown): string | null {
+  const t = typeof v === 'number' ? v * 1000 : typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+function window(v: unknown): StatuslineWindow | null {
+  const o = obj(v);
+  const pct = num(o?.used_percentage);
+  return o && pct !== null ? { pct, resetsAt: when(o.resets_at) } : null;
+}
+
+/** Reads Claude Code's statusline JSON. Anything malformed comes back null. */
+export function parseStatuslineInput(json: unknown): StatuslineInput {
+  const o = obj(json) ?? {};
+  const rl = obj(o.rate_limits);
+  const session = window(rl?.five_hour);
+  const weekly = window(rl?.seven_day);
+  const pc = obj(o.prompt_cache);
+  const ttl = pc?.ttl === '5m' || pc?.ttl === '1h' ? pc.ttl : null;
+  return {
+    sessionId: str(o.session_id),
+    cwd: str(o.cwd) ?? str(obj(o.workspace)?.current_dir),
+    model: str(obj(o.model)?.id),
+    costUsd: num(obj(o.cost)?.total_cost_usd),
+    rateLimits: session || weekly ? { session, weekly } : null,
+    cache: pc
+      ? {
+          warm: pc.warm === true,
+          observed: pc.caching_observed === true || pc.warm === true,
+          ttl,
+          expiresAt: when(pc.expires_at),
+          recacheTokens: num(pc.recache_tokens_if_cold),
+        }
+      : null,
+  };
+}
+
+/**
+ * The part of the statusline input the daemon needs, in Claude Code's own
+ * shape so the daemon reads it with the same parser. Leaves out the
+ * transcript path, the session title and everything else.
+ */
+export function daemonBody(json: unknown): Record<string, unknown> {
+  const o = obj(json) ?? {};
+  const pc = obj(o.prompt_cache);
+  return {
+    session_id: o.session_id,
+    cwd: o.cwd ?? obj(o.workspace)?.current_dir,
+    model: { id: obj(o.model)?.id },
+    rate_limits: o.rate_limits,
+    prompt_cache: pc
+      ? { warm: pc.warm, caching_observed: pc.caching_observed, ttl: pc.ttl, expires_at: pc.expires_at, recache_tokens_if_cold: pc.recache_tokens_if_cold }
+      : undefined,
+  };
+}
+
+// ── Formatting ───────────────────────────────────────────────────────────
+
+export type FormatOptions = {
+  now: number;
+  columns: number; // Claude Code sets $COLUMNS for each run
+  color: boolean;
+};
+
+type Tone = 'plain' | 'warn' | 'bad';
+
+type Segment = {
+  variants: string[]; // longest first
+  drop: number;       // dropped (after shortening) in descending order; 0 never drops
+  tone: Tone;
+};
+
+/** "~$3.20": the tilde marks every figure as an estimate. */
+export function usd(n: number): string {
+  if (n >= 100) return `~$${Math.round(n).toLocaleString('en-US')}`;
+  return `~$${n.toFixed(2)}`;
+}
+
+/** Points ahead of (positive) or under (negative) an even pace through the week. */
+export function paceDelta(week: StatuslineWindow, now: number): number | null {
+  const reset = week.resetsAt ? Date.parse(week.resetsAt) : NaN;
+  if (!Number.isFinite(reset)) return null;
+  const elapsed = Math.min(1, Math.max(0, (now - (reset - WEEK_MS)) / WEEK_MS));
+  return week.pct - elapsed * 100;
+}
+
+function pct(n: number): string {
+  return `${Math.round(n)}%`;
+}
+
+function countdown(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`;
+  return `${Math.ceil(ms / 60_000)}m`;
+}
+
+/** Cut to at most `max` terminal columns, ending in an ellipsis when cut. */
+function clip(s: string, max: number): string {
+  if (columnsOf(s) <= max) return s;
+  let out = '';
+  for (const ch of s) {
+    if (columnsOf(out + ch) > max - 1) break;
+    out += ch;
+  }
+  return out + '…';
+}
+
+/** Terminal columns a plain string takes. The warning sign may draw two wide. */
+export function columnsOf(s: string): number {
+  const plain = s.replace(/\x1b\[[0-9;]*m/g, '');
+  let n = 0;
+  for (const ch of plain) n += ch === '⚠' ? 2 : 1;
+  return n;
+}
+
+function segments(input: StatuslineInput, data: StatuslineData | null, now: number): Segment[] {
+  const out: Segment[] = [];
+
+  if (data?.alert) {
+    const t = data.alert.title;
+    out.push({ variants: [`⚠ ${clip(t, 48)}`, `⚠ ${clip(t, 18)}`], drop: 0, tone: 'warn' });
+  }
+
+  if (data?.feature) out.push({ variants: [clip(data.feature.name, 28), clip(data.feature.name, 14)], drop: 6, tone: 'plain' });
+
+  const sessionUsd = data?.session?.usd ?? input.costUsd;
+  if (sessionUsd !== null && sessionUsd !== undefined) {
+    const agents = data?.session && data.session.agentUsd >= 0.01 ? ` (agents ${usd(data.session.agentUsd)})` : '';
+    const bare = `session ${usd(sessionUsd)}`;
+    out.push({ variants: agents ? [bare + agents, bare] : [bare], drop: 2, tone: 'plain' });
+  }
+
+  if (data?.todayUsd !== null && data?.todayUsd !== undefined) {
+    out.push({ variants: [`today ${usd(data.todayUsd)}`], drop: 3, tone: 'plain' });
+  }
+
+  const five = data?.fiveHour ?? input.rateLimits?.session ?? null;
+  const week = data?.week ?? input.rateLimits?.weekly ?? null;
+  if (five || week) {
+    const fiveText = five ? `5h ${pct(five.pct)}` : null;
+    let full: string | null = null;
+    let short: string | null = null;
+    let tone: Tone = 'plain';
+    if (week) {
+      const d = paceDelta(week, now);
+      const ahead = d !== null && Math.round(d) >= 1;
+      const under = d !== null && Math.round(d) <= -1;
+      full = `wk ${pct(week.pct)}` + (ahead ? ` (${Math.round(d!)} pts ahead of pace)` : under ? ` (${Math.round(-d!)} pts under pace)` : '');
+      short = `wk ${pct(week.pct)}` + (ahead ? ` +${Math.round(d!)}` : under ? ` −${Math.round(-d!)}` : '');
+      const projected = data?.week?.projectedPct ?? null;
+      if (week.pct >= 95) tone = 'bad';
+      else if ((projected !== null && projected >= 100) || (d !== null && d >= 10)) tone = 'warn';
+    }
+    if (five && five.pct >= 95) tone = 'bad';
+    const join = (...parts: Array<string | null>) => parts.filter(Boolean).join(' · ');
+    const variants = [join(fiveText, full), join(fiveText, short), join(short) || join(fiveText)];
+    out.push({ variants: [...new Set(variants.filter(Boolean))], drop: 1, tone });
+  }
+
+  const c = input.cache;
+  if (c && c.observed) {
+    const left = c.expiresAt ? Date.parse(c.expiresAt) - now : NaN;
+    const warm = c.warm && Number.isFinite(left) && left > 0;
+    const base = warm ? `cache ${countdown(left)}` : 'cache cold';
+    const lapse = data?.cacheLapseUsd;
+    const v = lapse !== null && lapse !== undefined && lapse >= 0.01 ? [`${base} (rebuild ${usd(lapse)})`, base] : [base];
+    out.push({ variants: v, drop: 4, tone: 'plain' });
+  }
+
+  return out;
+}
+
+const SGR: Record<Tone, string> = { plain: '', warn: '\x1b[33m', bad: '\x1b[31m' };
+
+/**
+ * One line, at most `columns - 6` wide (Claude Code asks for four spare
+ * columns, plus any padding). Narrow terminals get shorter forms first, then
+ * lose segments: the feature name, the cache, today, the session; the
+ * limits and any alert stay. "—" when there is nothing to show.
+ */
+export function formatStatusline(input: StatuslineInput, data: StatuslineData | null, o: FormatOptions): string {
+  const segs = segments(input, data, o.now).map((seg) => ({ seg, pick: 0, live: true }));
+  if (segs.length === 0) return '—';
+  const budget = Math.max(20, (Number.isFinite(o.columns) && o.columns > 0 ? o.columns : 120) - 6);
+  const sep = ' · ';
+  const text = (s: { seg: Segment; pick: number }) => s.seg.variants[s.pick] ?? '';
+  const width = () => {
+    const shown = segs.filter((s) => s.live);
+    return shown.reduce((n, s) => n + columnsOf(text(s)), 0) + sep.length * Math.max(0, shown.length - 1);
+  };
+
+  // Shorter forms everywhere before anything goes, then drop in order.
+  const byDrop = [...segs].sort((a, b) => b.seg.drop - a.seg.drop);
+  for (const s of byDrop) while (width() > budget && s.pick < s.seg.variants.length - 1) s.pick++;
+  for (const s of byDrop) if (width() > budget && s.seg.drop > 0) s.live = false;
+
+  const shown = segs.filter((s) => s.live);
+  const parts = shown.map((s) => (o.color && s.seg.tone !== 'plain' ? `${SGR[s.seg.tone]}${text(s)}\x1b[0m` : text(s)));
+  let line = parts.join(o.color ? `\x1b[2m${sep}\x1b[0m` : sep);
+  if (columnsOf(line) > budget) line = clip(shown.map(text).join(sep), budget);
+  return line || '—';
+}

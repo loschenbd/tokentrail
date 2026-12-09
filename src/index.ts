@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import 'dotenv/config';
 import { Command } from 'commander';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +25,12 @@ function findPackageJson(startDir: string): string {
 const pkg = JSON.parse(
   readFileSync(findPackageJson(dirname(fileURLToPath(import.meta.url))), 'utf8')
 ) as { version: string };
+
+// .env comes from the working directory. The statusline runs in whatever
+// project Claude Code has open, whose .env must not steer it (a
+// TOKENTRAIL_PORT there would send the daemon token elsewhere) or leak into
+// the statusline command it chains.
+if (process.argv[2] !== 'statusline') await import('dotenv/config');
 
 const program = new Command();
 
@@ -235,6 +240,17 @@ program
     const { runMeter } = await import('./commands/meter.js');
     const format = opts.csv ? 'csv' : opts.markdown ? 'markdown' : opts.json ? 'json' : 'table';
     runMeter({ weeks: Number.parseInt(opts.weeks ?? '12', 10), format });
+  });
+
+program
+  .command('statusline')
+  .description("A one-line Claude Code statusline: today, this session, the feature, the weekly pace, the cache. Reads Claude Code's JSON on stdin.")
+  .option('--chain <command>', 'Also run your existing statusline command; its output stays on top.')
+  .option('--print-config', 'Print the settings.json block that sets it up, and exit.')
+  .option('--no-color', 'Plain text, no ANSI colors.')
+  .action(async (opts: { chain?: string; printConfig?: boolean; color?: boolean }) => {
+    const { runStatusline } = await import('./commands/statusline.js');
+    await runStatusline(opts);
   });
 
 program

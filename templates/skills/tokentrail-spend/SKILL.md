@@ -68,6 +68,8 @@ accept `--help`.
 - `tokentrail meter` — the meter audit: dollars and tokens per point of the weekly limit, week by week, with model mix,
   1-hour cache share and entry points. Use it for "is my limit draining faster for the same work?". `--markdown` is an
   evidence pack.
+- `tokentrail statusline --print-config` — the settings.json block for Tokentrail's Claude Code statusline (today,
+  session, feature, weekly pace, cache countdown). Print it for the user to paste; don't edit their settings.
 - `tokentrail pricing` — the rates costs are estimated with, and where each came from
 - `tokentrail commits --feature <key>` — commits authored during a feature's sessions
 - `tokentrail prs --feature <key>` — PRs linked to a feature

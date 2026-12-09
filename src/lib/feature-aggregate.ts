@@ -30,6 +30,35 @@ export const SOURCE_VALUES: Record<UsageSource, string[]> = {
   copilot: ['copilot'],
 };
 
+// The columns resolveFeature reads, as aggregateFeatureBuckets selects them.
+export type FeatureSignals = {
+  repo: string | null;
+  branch: string | null;
+  project_dir: string | null;
+  feature_key: string | null;
+  feature_name: string | null;
+  override_key: string | null;
+  override_name: string | null;
+};
+
+/** One event's feature, by the precedence above. */
+export function resolveFeature(r: FeatureSignals): { key: string; name: string } {
+  // Per-session override beats everything else. This is how you label
+  // sessions that don't map cleanly to repo+branch — e.g. exploratory
+  // work outside any git repo, or a feature you didn't branch for.
+  if (r.override_key) return { key: r.override_key, name: r.override_name ?? r.override_key };
+  if (r.feature_key && r.feature_name) return { key: r.feature_key, name: r.feature_name };
+  if (r.branch && r.repo) {
+    const a = attribute({ repo: r.repo, branch: r.branch });
+    return { key: a.featureKey, name: a.featureName };
+  }
+  if (r.project_dir) {
+    const b = bucketFromProjectDir(r.project_dir);
+    return { key: b.featureKey, name: b.featureName };
+  }
+  return { key: 'untracked', name: 'Untracked sessions' };
+}
+
 // Aggregate usage_events into (date, feature_key) buckets. Pass `source` to
 // scope to a single harness; omit for all sources (the rollup writer's path).
 export function aggregateFeatureBuckets(
@@ -89,29 +118,7 @@ export function aggregateFeatureBuckets(
 
   const buckets = new Map<string, FeatureBucket>();
   for (const r of rows) {
-    let key: string;
-    let name: string;
-    // Per-session override beats everything else. This is how you label
-    // sessions that don't map cleanly to repo+branch — e.g. exploratory
-    // work outside any git repo, or a feature you didn't branch for.
-    if (r.override_key) {
-      key = r.override_key;
-      name = r.override_name ?? r.override_key;
-    } else if (r.feature_key && r.feature_name) {
-      key = r.feature_key;
-      name = r.feature_name;
-    } else if (r.branch && r.repo) {
-      const a = attribute({ repo: r.repo, branch: r.branch });
-      key = a.featureKey;
-      name = a.featureName;
-    } else if (r.project_dir) {
-      const b = bucketFromProjectDir(r.project_dir);
-      key = b.featureKey;
-      name = b.featureName;
-    } else {
-      key = 'untracked';
-      name = 'Untracked sessions';
-    }
+    const { key, name } = resolveFeature(r);
     const id = `${r.date}::${key}`;
     let b = buckets.get(id);
     if (!b) {

@@ -18,7 +18,9 @@ import { renderWorthALook } from './render/worth-a-look.js';
 import { renderMeter } from './render/meter.js';
 import { meterAudit } from '../services/meter-audit.js';
 import { buildToday, type TodayPayload } from './data/api.js';
-import type { ClaudeLimits } from '../services/claude-limits.js';
+import type { ClaudeLimits, ObservedWindows } from '../services/claude-limits.js';
+import { parseStatuslineInput } from '../lib/statusline.js';
+import { buildStatusline } from './data/statusline.js';
 import type { LimitsWithForecast } from '../services/limit-forecast.js';
 import { buildTodayVM } from './data/today.js';
 import { renderToday } from './render/today.js';
@@ -68,6 +70,8 @@ export type ServerOptions = {
    * TOKENTRAIL_ALLOWED_HOSTS; tests pass it directly.
    */
   allowedHosts?: string[];
+  /** Feeds the 5-hour and weekly windows a statusline run passed along. */
+  observeLimits?: (windows: ObservedWindows, at: number) => void;
 };
 
 const EDIT_DENIED =
@@ -221,6 +225,21 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const payload: TodayPayload = { ...today, limits };
     reply.type('application/json; charset=utf-8');
     return payload;
+  });
+
+  // `tokentrail statusline` posts what Claude Code handed it and prints a
+  // line from the answer. A POST, so it carries the daemon token: it also
+  // stores the limit windows. Never waits on ingest.
+  app.post('/api/statusline', async (req, reply) => {
+    const input = parseStatuslineInput(req.body);
+    const now = Date.now();
+    if (input.rateLimits && opts.observeLimits) {
+      try { opts.observeLimits(input.rateLimits, now); } catch { /* the line still prints */ }
+    }
+    freshenIfStale();
+    const limits = opts.limits ? ((await opts.limits().catch(() => null)) as TodayPayload['limits']) : null;
+    reply.type('application/json; charset=utf-8');
+    return buildStatusline(getDb(), input, { now, limits, hidden: hiddenProjectPatterns(), baseUrl });
   });
 
   app.post<{ Params: { id: string } }>('/api/anomalies/:id/dismiss', async (req, reply) => {

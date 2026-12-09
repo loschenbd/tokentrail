@@ -54,9 +54,9 @@ export function renderWorthALook(vm: WorthALookVM): string {
 function renderRow(a: WorthALookVM['items'][number]): string {
   const href = a.featureKey
     ? `/feature/${encodeURIComponent(a.featureKey)}`
-    : null;
+    : a.kind === 'meter_drift' ? '/meter' : null;
   const target = href
-    ? `<a href="${escapeHtml(href)}">${escapeHtml(a.featureKey ?? '')}</a>`
+    ? `<a href="${escapeHtml(href)}">${escapeHtml(a.featureKey ?? 'meter audit')}</a>`
     : (a.sessionId ? `<span class="sha">${escapeHtml(a.sessionId.slice(0, 8))}…</span>` : '');
   const action = a.dismissed ? 'restore' : 'dismiss';
   const dismissedClass = a.dismissed ? ' dismissed' : '';

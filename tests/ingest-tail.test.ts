@@ -51,6 +51,26 @@ describe('runIngest tail reads', () => {
     else process.env.TRACKER_LOG_DIR = savedLogDir;
   });
 
+  test('records the entrypoint, and fills it on rows read before it was captured', async () => {
+    const line = (id: string, entrypoint?: string) => JSON.stringify({
+      type: 'assistant', timestamp: '2026-07-01T10:00:00.000Z', ...(entrypoint ? { entrypoint } : {}),
+      message: { id, model: 'claude-sonnet-4-6', usage: { input_tokens: 10, output_tokens: 5 } },
+    }) + '\n';
+    writeFileSync(file, line('msg_cli', 'cli') + line('msg_sdk', 'sdk-cli') + line('msg_old'));
+    await runIngest();
+    const rows = () => db.prepare('SELECT id, entrypoint FROM usage_events ORDER BY id').all();
+    assert.deepEqual(rows(), [
+      { id: 'msg_cli', entrypoint: 'cli' }, { id: 'msg_old', entrypoint: null }, { id: 'msg_sdk', entrypoint: 'sdk-cli' },
+    ]);
+    // A rescan that now sees the field (as scan v5 does for old transcripts) fills it in.
+    db.prepare(`UPDATE ingest_file_state SET scan_version = 0`).run();
+    writeFileSync(file, line('msg_cli', 'cli') + line('msg_sdk', 'sdk-cli') + line('msg_old', 'cli'));
+    await runIngest();
+    assert.deepEqual(rows(), [
+      { id: 'msg_cli', entrypoint: 'cli' }, { id: 'msg_old', entrypoint: 'cli' }, { id: 'msg_sdk', entrypoint: 'sdk-cli' },
+    ]);
+  });
+
   test('second run skips unchanged files; appended events ingest from the tail', async () => {
     writeFileSync(file, usageLine('msg_1', '2026-07-01T10:00:00.000Z'));
 

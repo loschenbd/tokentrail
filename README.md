@@ -701,6 +701,30 @@ Or click the inline `dismiss` / `restore` button on each row in
 rows alongside the active ones. Dismissed anomalies survive future rollup
 runs.
 
+### Meter audit
+
+`tokentrail meter` (and `/meter` on the dashboard, or click **Limits** in
+the menu-bar panel) shows what a point of the weekly limit bought, week by
+week: the week's peak, Claude Code's share of it, the estimated API-priced
+Claude Code spend in the window, dollars and tokens per point, how much of
+the cache was written with the 1-hour lifetime, the model mix, and how much
+came from interactive sessions (`cli`) versus `claude -p` and the Agent SDK
+(`sdk-cli`). Known changes to the limits are marked in the week they
+happened, as are new rates in the rate book.
+
+When a finished week buys 25% less per point than the median of up to four
+weeks before it, a `meter_drift` anomaly appears in `/worth-a-look` and the
+menu bar. It's a correlation, not proof: Anthropic doesn't publish how it
+weighs tokens against the limit, a shift toward pricier models or more cache
+writes can explain part of it, and use from other machines isn't counted.
+`tokentrail meter --markdown` (or `--csv`) prints the same figures as an
+evidence pack, with its method spelled out, for a support ticket.
+
+Weekly summaries are kept after the raw readings age out (60 days), so the
+audit can reach back as long as the ledger does. Weeks from before
+Anthropic reported the product breakdown count the whole week's points,
+claude.ai included, and read low.
+
 ### Topic clusters
 
 For features with five or more sessions, Tokentrail groups them into a few

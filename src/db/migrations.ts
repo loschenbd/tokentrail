@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { SCHEMA_STATEMENTS } from './schema.js';
 import { healLocalRepoIdentities } from './repo-heal.js';
 import { repriceUsageEvents } from './reprice.js';
+import { backfillLimitWeeks } from '../services/limit-readings.js';
 
 export function runMigrations(db: Database.Database): void {
   db.pragma('journal_mode = WAL');
@@ -92,8 +93,16 @@ export function runMigrations(db: Database.Database): void {
     addColumnIfMissing(db, 'usage_events', 'agent_id', 'TEXT');
     addColumnIfMissing(db, 'usage_events', 'agent_type', 'TEXT');
     addColumnIfMissing(db, 'usage_events', 'workflow_id', 'TEXT');
+    // How Claude Code was started: 'cli' (interactive) or 'sdk-cli'
+    // (`claude -p`, the Agent SDK). Null on rows read before scan v5.
+    addColumnIfMissing(db, 'usage_events', 'entrypoint', 'TEXT');
   });
   tx();
+  try {
+    backfillLimitWeeks(db);
+  } catch (err) {
+    console.error(`Limit weeks backfill skipped: ${err instanceof Error ? err.message : String(err)}`);
+  }
   // Reprice stored events when the rate book (config/pricing.ts plus the
   // model_rates table) changes. A fingerprint lookup on every other startup.
   try {

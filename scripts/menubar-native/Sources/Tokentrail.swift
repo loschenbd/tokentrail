@@ -1145,7 +1145,10 @@ struct PanelView: View {
             .compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Limits").font(.system(size: 12, weight: .semibold))
+                // Opens the meter audit: what a point of the week bought.
+                Link(destination: Api.link("/meter")) {
+                    Text("Limits").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)
+                }.buttonStyle(.plain).help("Meter audit")
                 Spacer()
                 Text(header).font(.system(size: 11)).foregroundStyle(.secondary)
             }

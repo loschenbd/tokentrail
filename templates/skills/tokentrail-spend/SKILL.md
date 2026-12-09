@@ -65,6 +65,9 @@ accept `--help`.
   share of the week, usage credits this month, where the weekly one is heading at this week's and the last day's
   pace, dollars of API-priced use per point of the limit Claude Code used, and each project's share. Use it for
   "will I run out this week?" and "what's eating my limit?". The forecasts are straight-line estimates.
+- `tokentrail meter` — the meter audit: dollars and tokens per point of the weekly limit, week by week, with model mix,
+  1-hour cache share and entry points. Use it for "is my limit draining faster for the same work?". `--markdown` is an
+  evidence pack.
 - `tokentrail pricing` — the rates costs are estimated with, and where each came from
 - `tokentrail commits --feature <key>` — commits authored during a feature's sessions
 - `tokentrail prs --feature <key>` — PRs linked to a feature
@@ -88,6 +91,10 @@ Four kinds get flagged; treat them differently when answering:
   user's typical big run of that kind. Worth surfacing: it usually means
   an agent looped or was given too broad a brief. Name the run (the
   reason quotes its task) and the session it belonged to.
+- `meter_drift` — a finished week bought 25%+ less Claude Code use per point
+  of the weekly limit than the weeks before. Present it as a correlation,
+  never as proof the limit changed; `tokentrail meter` shows the model mix,
+  cache split and entry points that may explain it.
 
 ## Ad-hoc SQL
 

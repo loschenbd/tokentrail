@@ -28,6 +28,49 @@ function windowsOf(l: ClaudeLimits): Array<[string, LimitWindow]> {
 }
 
 export const SHARE_PREFIX = 'share:';
+
+/** A weekly window's reset rounded to the hour: resets_at wobbles by seconds between readings. */
+export function weekKey(resetsAt: string): string {
+  return new Date(Math.round(Date.parse(resetsAt) / 3_600_000) * 3_600_000).toISOString();
+}
+
+const UPSERT_WEEK = `
+  INSERT INTO limit_weeks (week_key, resets_at, pct, claude_code_share, updated_at)
+  VALUES (@key, @resetsAt, @pct, @share, @at)
+  ON CONFLICT(week_key) DO UPDATE SET
+    resets_at = excluded.resets_at,
+    pct = MAX(limit_weeks.pct, excluded.pct),
+    claude_code_share = CASE WHEN excluded.updated_at >= limit_weeks.updated_at
+                             THEN COALESCE(excluded.claude_code_share, limit_weeks.claude_code_share)
+                             ELSE COALESCE(limit_weeks.claude_code_share, excluded.claude_code_share) END,
+    updated_at = MAX(limit_weeks.updated_at, excluded.updated_at)`;
+
+/**
+ * Fills limit_weeks from the readings still on hand. Idempotent; runs with
+ * the migrations so weeks recorded before limit_weeks existed survive the
+ * readings' 60-day cleanup.
+ */
+export function backfillLimitWeeks(db: DatabaseType.Database): void {
+  const weekly = db
+    .prepare(`SELECT fetched_at AS fetchedAt, pct, resets_at AS resetsAt FROM limit_readings
+              WHERE window = 'weekly' AND resets_at IS NOT NULL ORDER BY fetched_at`)
+    .all() as Array<{ fetchedAt: string; pct: number; resetsAt: string }>;
+  if (weekly.length === 0) return;
+  const shares = new Map<string, { at: string; pct: number }>();
+  for (const r of db
+    .prepare(`SELECT fetched_at AS fetchedAt, pct, resets_at AS resetsAt FROM limit_readings
+              WHERE window = 'share:claude_code' AND resets_at IS NOT NULL ORDER BY fetched_at`)
+    .all() as Array<{ fetchedAt: string; pct: number; resetsAt: string }>) {
+    shares.set(weekKey(r.resetsAt), { at: r.fetchedAt, pct: r.pct });
+  }
+  const upsert = db.prepare(UPSERT_WEEK);
+  db.transaction(() => {
+    for (const r of weekly) {
+      const key = weekKey(r.resetsAt);
+      upsert.run({ key, resetsAt: r.resetsAt, pct: r.pct, share: shares.get(key)?.pct ?? null, at: r.fetchedAt });
+    }
+  })();
+}
 const EXTRAS_KEY = 'claude_limits_extras';
 
 /** What the latest fresh reading said besides the windows. */
@@ -57,6 +100,15 @@ export function recordLimitReadings(db: DatabaseType.Database, l: ClaudeLimits):
         if (changed || at - Date.parse(prev.fetchedAt) >= KEEP_HOURLY_MS) {
           insert.run(window, l.fetchedAt, w.pct, w.resetsAt);
         }
+      }
+      if (l.weekly?.resetsAt) {
+        db.prepare(UPSERT_WEEK).run({
+          key: weekKey(l.weekly.resetsAt),
+          resetsAt: l.weekly.resetsAt,
+          pct: l.weekly.pct,
+          share: l.breakdown?.find((s) => s.key === 'claude_code')?.pct ?? null,
+          at: l.fetchedAt,
+        });
       }
       db.prepare(`DELETE FROM limit_readings WHERE fetched_at < ?`).run(
         new Date(at - KEEP_DAYS * 86_400_000).toISOString()

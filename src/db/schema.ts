@@ -235,6 +235,19 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     PRIMARY KEY (window, fetched_at)
   )`,
 
+  // One row per weekly limit window, kept after limit_readings ages out
+  // (60 days) so the meter audit can compare weeks for as long as the
+  // ledger keeps events. week_key is the reset rounded to the hour
+  // (resets_at wobbles by seconds); pct is the highest weekly reading in
+  // the window; claude_code_share the latest share Anthropic reported.
+  `CREATE TABLE IF NOT EXISTS limit_weeks (
+    week_key           TEXT PRIMARY KEY,
+    resets_at          TEXT NOT NULL,
+    pct                REAL NOT NULL,
+    claude_code_share  REAL,
+    updated_at         TEXT NOT NULL
+  )`,
+
   // Small key/value store for one-off migration state, e.g. which
   // rate-book fingerprint stored costs were computed with.
   `CREATE TABLE IF NOT EXISTS app_meta (

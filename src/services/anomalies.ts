@@ -1,6 +1,7 @@
 import { ANOMALY, ANOMALY_KIND_PRIORITY, type AnomalyKind } from '../../config/anomaly.js';
 import { median, percentile, percentileExcluding } from '../lib/stats.js';
 import type { AgentRun } from './agent-costs.js';
+import type { MeterComparison } from './meter-audit.js';
 
 export type DailyTotal = { date: string; total: number };
 export type FeatureWeekly = { featureKey: string; priorWeek: number; thisWeek: number };
@@ -18,6 +19,7 @@ export type AnomalyInput = {
   sessions: SessionRow[];              // 30-day window
   labeledWorkUnitBranches: Set<string>;
   agentRuns?: AgentRun[];              // 30-day window
+  meter?: MeterComparison | null;      // latest closed week vs the weeks before
 };
 
 export type DetectedAnomaly = {
@@ -37,7 +39,29 @@ export function detectAnomalies(input: AnomalyInput): DetectedAnomaly[] {
   out.push(...detectBurningFeatures(input.featureWeekly));
   out.push(...detectHotSessions(input.sessions, input.labeledWorkUnitBranches));
   out.push(...detectRunawayAgents(input.agentRuns ?? []));
+  out.push(...detectMeterDrift(input.meter ?? null));
   return out;
+}
+
+// A closed week whose points bought markedly less Claude Code use than the
+// weeks before. Worded as a correlation: Anthropic doesn't publish how it
+// weighs tokens, and the model mix or cache behaviour may explain it.
+function detectMeterDrift(c: MeterComparison | null): DetectedAnomaly[] {
+  if (!c?.drift) return [];
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  const day = new Date(c.week.resetsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return [{
+    kind: 'meter_drift',
+    date: c.week.resetsAt.slice(0, 10),
+    feature_key: null,
+    session_id: null,
+    amount: c.week.usdPerPoint!,
+    baseline: c.baselineUsdPerPoint,
+    multiplier: c.baselineUsdPerPoint / c.week.usdPerPoint!,
+    reason: `A point of the weekly limit bought ${usd(c.week.usdPerPoint!)} of Claude Code use in the week to ${day}, `
+      + `${Math.round(-c.change * 100)}% less than the ${c.baselineWeeks} weeks before (${usd(c.baselineUsdPerPoint)}). `
+      + 'Estimated; see `tokentrail meter` for the model mix and cache split.',
+  }];
 }
 
 // Each run is compared with the p90 of the OTHER runs of its kind: with a

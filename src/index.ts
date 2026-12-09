@@ -552,6 +552,14 @@ program
   });
 
 program
+  .command('mcp')
+  .description('Serve read-only spend tools to an MCP client (Claude Code, Claude Desktop) over stdio.')
+  .action(async () => {
+    const { runMcp } = await import('./commands/mcp.js');
+    await runMcp({ version: pkg.version });
+  });
+
+program
   .command('dashboard')
   .description('Open the local Tokentrail dashboard in your browser.')
   .option('--port <n>', 'Port to bind (default: $TOKENTRAIL_PORT, else 4920 for the first macOS user and a per-user port for others)')

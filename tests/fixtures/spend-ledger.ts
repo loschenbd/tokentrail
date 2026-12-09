@@ -120,6 +120,22 @@ export async function seedLedger(db: DatabaseType.Database): Promise<void> {
   lr.run('weekly', new Date(Date.now() - 30 * 3_600_000).toISOString(), 10, weeklyReset);
   lr.run('weekly', new Date(Date.now() - 10 * 60_000).toISOString(), 24, weeklyReset);
   lr.run('session', new Date(Date.now() - 10 * 60_000).toISOString(), 40, new Date(Date.now() + 2 * 3_600_000).toISOString());
+  // What else the usage endpoint reports: the plan, each product's share of
+  // the week, and usage credits.
+  const readAt = new Date(Date.now() - 10 * 60_000).toISOString();
+  lr.run('share:claude_code', readAt, 18, weeklyReset);
+  lr.run('share:chat', readAt, 6, weeklyReset);
+  db.prepare(`INSERT INTO app_meta (key, value) VALUES ('claude_limits_extras', ?)`).run(
+    JSON.stringify({
+      fetchedAt: readAt,
+      plan: 'Max',
+      credits: { enabled: true, usedUsd: 4.5, limitUsd: 50, pct: 9, currency: 'USD', disabledReason: null },
+      breakdown: [
+        { key: 'claude_code', label: 'Claude Code', pct: 18 },
+        { key: 'chat', label: 'Chat', pct: 6 },
+      ],
+    })
+  );
 }
 
 /** A settings dir whose settings.json hides the "hush-lab" project. */

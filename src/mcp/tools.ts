@@ -93,9 +93,10 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'claude_limits',
     title: 'Claude subscription limits',
     description:
-      'The Claude subscription windows (5-hour, weekly, per-model weekly) from the latest stored readings, a ' +
-      'straight-line forecast for the weekly window, and which projects used it. Percentages are Anthropic\'s; ' +
-      'forecasts and dollar figures are estimates.',
+      'The Claude subscription windows (5-hour, weekly, per-model weekly) from the latest stored readings, the ' +
+      'plan, each product\'s share of the week, usage credits, a straight-line forecast for the weekly window, any ' +
+      'limit alerts, and which projects used it. Percentages are Anthropic\'s; forecasts and dollar figures are ' +
+      'estimates.',
     inputSchema: {
       type: 'object',
       properties: { names: NAMES_PROP },
@@ -441,7 +442,10 @@ function claudeLimits(ctx: ToolContext, namer: Namer, hidden: string[], args: Re
   };
   return {
     source: 'stored readings',
+    plan: r.plan,
     latestReadingAt: r.latestReadingAt,
+    // Ultra has no 5-hour window.
+    noSessionWindow: !r.windows.some((w) => w.window === 'session') && r.plan === 'Ultra',
     windows: r.windows.map((w) => ({
       window: w.window,
       label: w.label,
@@ -450,6 +454,17 @@ function claudeLimits(ctx: ToolContext, namer: Namer, hidden: string[], args: Re
       readAt: w.fetchedAt,
       newWindowSinceReading: w.newWindow,
     })),
+    productShares: r.shares.map((sh) => ({ product: sh.label, pct: sh.pct })),
+    usageCredits: r.credits
+      ? {
+          enabled: r.credits.enabled,
+          used: r.credits.usedUsd,
+          limit: r.credits.limitUsd,
+          currency: r.credits.currency,
+          disabledReason: r.credits.disabledReason,
+        }
+      : null,
+    alerts: r.alerts.map((a) => ({ kind: a.kind, window: a.window, title: a.title, detail: a.body })),
     weeklyForecast: r.forecast
       ? {
           method: 'straight line from the pace so far (estimate)',
@@ -460,7 +475,11 @@ function claudeLimits(ctx: ToolContext, namer: Namer, hidden: string[], args: Re
           lastDaysPace: r.forecast.recent,
           windowClaudeCodeUsd: r.forecast.windowCostUsd === null ? null : usd(r.forecast.windowCostUsd),
           usdPerPercentPoint: r.forecast.usdPerPct === null ? null : usd(r.forecast.usdPerPct),
-          caveat: 'The limit also counts claude.ai use, so each point may cover less Claude Code than the dollar figure suggests.',
+          claudeCodePoints: r.forecast.claudeCodePct,
+          caveat:
+            r.forecast.claudeCodePct !== null
+              ? "Dollars per point are per point Claude Code used, by Anthropic's product breakdown."
+              : 'The limit also counts claude.ai use, so each point may cover less Claude Code than the dollar figure suggests.',
         }
       : null,
     projects: r.projects.map((p) => ({

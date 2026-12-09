@@ -152,12 +152,25 @@ describe('--json / --csv on the reporting commands', () => {
     const windows = j.windows as Array<{ window: string; pct: number }>;
     assert.deepEqual(windows.map((w) => w.window), ['session', 'weekly']);
     assert.ok(j.forecast, 'weekly forecast from the stored readings');
+    assert.equal(j.plan, 'Max');
+    assert.deepEqual(j.shares, [
+      { key: 'claude_code', label: 'Claude Code', pct: 18 },
+      { key: 'chat', label: 'Chat', pct: 6 },
+    ]);
+    assert.equal((j.credits as { usedUsd: number }).usedUsd, 4.5);
+    assert.ok(Array.isArray(j.alerts));
+    // Points come from Claude Code's share of the week: 18% of 24 points.
+    assert.equal((j.forecast as { claudeCodePct: number }).claudeCodePct, 4.32);
     const projects = j.projects as Array<{ name: string }>;
     assert.ok(projects.some((p) => p.name === '(hidden projects)'));
     const { comment, header, rows } = csvParts(await captureStdout(() => runLimits({ format: 'csv' })));
     assertCsvComment(comment);
     assert.deepEqual(header, ['window', 'label', 'pct', 'resets_at', 'fetched_at', 'new_window']);
     assert.equal(rows.length, 2);
+    const text = await captureStdout(() => runLimits());
+    assert.match(text, /Claude subscription limits \(Max\)/);
+    assert.match(text, /By product\s+Claude Code 18% · Chat 6%/);
+    assert.match(text, /Usage credits\s+\$4\.50 of \$50\.00 this month/);
   });
 
   test('anomaly list --json / --csv leaves hidden projects out', async () => {
@@ -176,11 +189,19 @@ describe('--json / --csv on the reporting commands', () => {
     const c = parseEnvelope(await captureStdout(() => showCommits('sess-alpha-1111', 'json')), 'commits');
     assert.equal((c.session as { sessionId: string }).sessionId, 'sess-alpha-1111');
     assert.deepEqual((c.commits as Array<{ sha: string }>).map((x) => x.sha), ['abc1234def']);
+    assert.ok('linkSource' in (c.commits as Array<object>)[0]!, 'how each commit was credited');
+    const cc = csvParts(await captureStdout(() => showCommits('sess-alpha-1111', 'csv')));
+    assert.equal(cc.header.at(-1), 'link_source');
     const p = parseEnvelope(await captureStdout(() => showPrs('sess-alpha-1111', 'json')), 'prs');
     assert.deepEqual((p.prs as Array<{ prNumber: number; state: string }>).map((x) => [x.prNumber, x.state]), [[7, 'merged']]);
+    // The receipt: its parts add up to the session's spend.
+    const r = p.receipt as { totalUsd: number; shipped: Array<{ usd: number }>; otherCommitsUsd: number; notShippedUsd: number };
+    assert.ok(r && r.totalUsd > 0);
+    const parts = r.shipped.reduce((a, s) => a + s.usd, 0) + r.otherCommitsUsd + r.notShippedUsd;
+    assert.ok(Math.abs(parts - r.totalUsd) < 0.001, `${parts} vs ${r.totalUsd}`);
     const pc = csvParts(await captureStdout(() => showPrs('sess-alpha-1111', 'csv')));
     assertCsvComment(pc.comment);
-    assert.deepEqual(pc.header, ['repo', 'pr_number', 'state', 'merged_at', 'title', 'url']);
+    assert.deepEqual(pc.header, ['repo', 'pr_number', 'state', 'merged_at', 'title', 'url', 'receipt_usd']);
   });
 
   test('budget --json always carries the envelope', async () => {

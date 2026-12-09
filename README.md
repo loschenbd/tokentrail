@@ -203,6 +203,7 @@ shipped. Every event lands in one bucket, so the buckets add up to the
 session's total. All figures are estimated.
 
 - `tokentrail prs <session-id-prefix>` prints the session's receipt.
+  `--json` adds it as `receipt`, and `--csv` adds a `receipt_usd` column.
 - The feature page shows each PR's figure in **What shipped**, with the
   other-commits and not-shipped parts below. A PR's figure covers the
   sessions on that page only.
@@ -555,7 +556,7 @@ Tools (all read-only):
 | `spend_summary` | Spend over the last N days, split by source and project, with a per-day series when N > 1. |
 | `top_features` | The features that cost the most over N days. |
 | `feature_detail` | One feature: daily spend, models, branches, what shipped, top sessions. |
-| `claude_limits` | The Claude subscription windows, the weekly-limit forecast, and use by project. |
+| `claude_limits` | The Claude subscription windows, the plan, each product's share of the week, usage credits, the weekly-limit forecast, limit alerts, and use by project. |
 | `active_anomalies` | Open anomalies (spike days, burning features, hot sessions, runaway agents). |
 | `explain_cost` | Why a day or a feature cost what it did: ranked sessions, models, features, sources. |
 

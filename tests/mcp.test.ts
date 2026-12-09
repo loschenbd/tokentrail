@@ -283,6 +283,11 @@ describe('tokentrail mcp', () => {
       const windows = r.data.windows as Array<{ window: string; pct: number }>;
       assert.deepEqual(windows.map((w) => [w.window, w.pct]), [['session', 40], ['weekly', 24]]);
       assert.ok(r.data.weeklyForecast);
+      assert.equal(r.data.plan, 'Max');
+      assert.equal(r.data.noSessionWindow, false);
+      assert.deepEqual(r.data.productShares, [{ product: 'Claude Code', pct: 18 }, { product: 'Chat', pct: 6 }]);
+      assert.equal((r.data.usageCredits as { used: number }).used, 4.5);
+      assert.ok(Array.isArray(r.data.alerts));
       const projects = r.data.projects as Array<{ project: string }>;
       assert.ok(projects.some((p) => p.project === '(hidden projects)'));
       assert.ok(projects.some((p) => /^project-[0-9a-f]{6}$/.test(p.project)));

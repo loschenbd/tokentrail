@@ -182,10 +182,12 @@ describe('GET /api/today', () => {
     process.env.TRACKER_DB_PATH = join(tmpDir, 'test.db');
 
     const limits = {
-      plan: 'Max 20x',
+      plan: 'Ultra',
       session: { label: '5-hour', pct: 12, resetsAt: '2026-10-22T19:40:00Z', severity: 'normal' },
       weekly: { label: 'Weekly', pct: 19, resetsAt: '2026-10-26T09:00:00Z', severity: 'normal' },
       models: [],
+      credits: { enabled: true, usedUsd: 1.5, limitUsd: 20, pct: 7.5, currency: 'USD', disabledReason: null },
+      breakdown: [{ key: 'claude_code', label: 'Claude Code', pct: 90 }],
       fetchedAt: '2026-10-22T17:00:00.000Z',
       stale: false,
       note: null,

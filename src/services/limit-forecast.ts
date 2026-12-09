@@ -32,10 +32,13 @@ export type WeeklyForecast = {
   // Over about the last day; null until a reading that old exists.
   recent: PaceProjection | null;
   // Estimated API-priced Claude Code spend in this window, and per point
-  // of the limit. The limit also counts claude.ai use, so this is an upper
-  // bound on what Claude Code got per point.
+  // of the limit Claude Code used.
   windowCostUsd: number | null;
   usdPerPct: number | null;
+  // Points of the weekly limit Claude Code used, from Anthropic's product
+  // breakdown. Null when the response had none; usdPerPct then divides by
+  // the whole week, which also counts claude.ai, and is a lower bound.
+  claudeCodePct: number | null;
 };
 
 function project(pct: number, perHour: number, now: number, reset: number): PaceProjection {
@@ -52,6 +55,8 @@ export function weeklyForecast(input: {
   // The weekly window's readings, oldest first (any window; others are skipped).
   readings: LimitReading[];
   windowCostUsd?: number | null;
+  // Claude Code's share of the week's usage, 0–100, when known.
+  claudeCodeShare?: number | null;
 }): WeeklyForecast | null {
   const { now, weekly } = input;
   if (!weekly?.resetsAt) return null;
@@ -77,6 +82,9 @@ export function weeklyForecast(input: {
   }
 
   const cost = input.windowCostUsd ?? null;
+  const share = input.claudeCodeShare ?? null;
+  const claudeCodePct = share !== null ? (weekly.pct * share) / 100 : null;
+  const points = claudeCodePct ?? weekly.pct;
   return {
     windowStart: new Date(start).toISOString(),
     resetsAt: new Date(reset).toISOString(),
@@ -84,7 +92,8 @@ export function weeklyForecast(input: {
     week,
     recent,
     windowCostUsd: cost,
-    usdPerPct: cost !== null && weekly.pct >= MIN_PCT_FOR_USD ? cost / weekly.pct : null,
+    usdPerPct: cost !== null && points >= MIN_PCT_FOR_USD ? cost / points : null,
+    claudeCodePct,
   };
 }
 
@@ -110,6 +119,7 @@ export function withWeeklyForecast(db: DatabaseType.Database, limits: ClaudeLimi
       weekly: limits.weekly,
       readings: readingsSince(db, 'weekly', start),
       windowCostUsd: claudeCodeCostSince(db, start),
+      claudeCodeShare: limits.breakdown?.find((s) => s.key === 'claude_code')?.pct ?? null,
     });
     return { ...limits, forecast };
   } catch {

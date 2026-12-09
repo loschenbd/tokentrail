@@ -37,15 +37,33 @@ struct TodayResponse: Decodable {
 // `stale`, the latest refresh failed and the numbers are from fetchedAt.
 struct ClaudeLimits: Decodable {
     let plan: String?
-    let session: LimitWindow?
+    let session: LimitWindow?   // nil on Ultra, which has no 5-hour window
     let weekly: LimitWindow?
     let models: [LimitWindow]
+    // Both nil from daemons before they were read, or when the response
+    // doesn't carry them.
+    let credits: UsageCredits?
+    let breakdown: [ProductShare]?
     let fetchedAt: String?
     let stale: Bool
     let note: String?
     // Where the weekly window is heading (src/services/limit-forecast.ts).
     // Nil before 0.22.0 and early in a window.
     let forecast: WeeklyForecast?
+}
+
+// Usage credits: dollars spent past the limits this month, against a cap.
+struct UsageCredits: Decodable {
+    let enabled: Bool
+    let usedUsd: Double
+    let limitUsd: Double?
+}
+
+// A product's share of this week's usage (Claude Code, Chats, Cowork).
+struct ProductShare: Decodable {
+    let key: String
+    let label: String
+    let pct: Double
 }
 
 struct WeeklyForecast: Decodable {
@@ -59,6 +77,24 @@ struct PaceProjection: Decodable {
     let pctPerDay: Double
     let projectedPct: Double
     let runsOutAt: String?
+}
+
+enum LimitsExtraLine {
+    // "This week: Claude Code 90% · Chats 8% · Cowork 2%". Products with no
+    // share are left out; a lone product says nothing worth a line.
+    static func shares(_ b: [ProductShare]?) -> String? {
+        guard let b else { return nil }
+        let shown = b.filter { $0.pct >= 0.5 }.sorted { $0.pct > $1.pct }
+        guard shown.count > 1 else { return nil }
+        return "This week: " + shown.map { "\($0.label) \(Fmt.pct($0.pct))" }.joined(separator: " · ")
+    }
+
+    // Shown when credits are on or have been spent this month.
+    static func credits(_ c: UsageCredits?) -> String? {
+        guard let c, c.enabled || c.usedUsd > 0 else { return nil }
+        let spent = c.limitUsd.map { "\(Fmt.usd(c.usedUsd)) of \(Fmt.usd($0))" } ?? Fmt.usd(c.usedUsd)
+        return "Usage credits: \(spent) this month" + (c.enabled ? "" : " (off)")
+    }
 }
 
 enum ForecastLine {
@@ -395,7 +431,7 @@ final class Store: ObservableObject {
     // week below. Nil hides them (no Claude subscription login).
     var limitsGlyph: NSImage? {
         guard let l = today?.limits, l.session != nil || l.weekly != nil else { return nil }
-        return LimitGlyph.image(session: l.session?.pct, weekly: l.weekly?.pct, stale: l.stale)
+        return LimitGlyph.image(session: l.session?.pct, weekly: l.weekly?.pct, hasSession: l.session != nil, stale: l.stale)
     }
 
     var limitsSummary: String? {
@@ -433,11 +469,17 @@ enum LimitGlyph {
 
     static let width: CGFloat = 18
 
-    static func image(session: Double?, weekly: Double?, stale: Bool) -> NSImage {
+    // `hasSession` false (Ultra) draws the week as one bar instead of
+    // leaving an empty track where the 5-hour window would be.
+    static func image(session: Double?, weekly: Double?, hasSession: Bool = true, stale: Bool) -> NSImage {
         let img = NSImage(size: NSSize(width: width, height: 10), flipped: true) { _ in
             NSGraphicsContext.current?.cgContext.setAlpha(stale ? 0.45 : 1)
-            bar(session, y: 0, height: 4)
-            bar(weekly, y: 6, height: 3)
+            if hasSession {
+                bar(session, y: 0, height: 4)
+                bar(weekly, y: 6, height: 3)
+            } else {
+                bar(weekly, y: 3, height: 4)
+            }
             return true
         }
         img.isTemplate = false
@@ -1081,6 +1123,15 @@ struct PanelView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(line.warn ? Color(hex: "#b88a3a") : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let shares = LimitsExtraLine.shares(l.breakdown) {
+                Text(shares)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let credits = LimitsExtraLine.credits(l.credits) {
+                Text(credits)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             if l.stale, let note = l.note {
                 let asOf = l.fetchedAt.flatMap(Fmt.isoDate).map { "As of \(agoText($0)). " } ?? ""

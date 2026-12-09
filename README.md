@@ -13,7 +13,7 @@ Site: <https://tokentrail.benjaminloschen.com>
 ## Quickstart
 
 Prerequisites: Node.js 20+ and an existing
-[Claude Code](https://docs.anthropic.com/en/docs/agents/claude-code) install.
+[Claude Code](https://code.claude.com/docs) install.
 Tokentrail reads the session logs Claude Code writes to `~/.claude/projects/`
 — if you've never run a Claude Code session, that directory will be empty
 and the dashboard will show a "no trail yet" hint instead of charts.
@@ -655,16 +655,20 @@ burn days. Click it for:
 - Today's top projects (features nested underneath), each clickable
   through to its dashboard page.
 - On a Claude subscription, your 5-hour and weekly limits, read from
-  Claude Code's own login. A line under the weekly ring says where the week
-  is heading. If either pace would use up the limit before the reset, the
-  line turns amber and says when. The two paces are the average since the
-  window opened and the last day's.
+  Claude Code's own login. Ultra has no 5-hour window, so it shows the week
+  alone. A line under the weekly ring says where the week is heading. If
+  either pace would use up the limit before the reset, the line turns amber
+  and says when. The two paces are the average since the window opened and
+  the last day's. Below that: each product's share of the week (Claude Code,
+  Chats, Cowork), and this month's usage-credit spend against its cap when
+  credits are on or have been used.
 
-`tokentrail limits` prints the same windows and forecast from the
-daemon's stored readings. It also shows what a point of the weekly limit
-bought in API-priced Claude Code use, and each project's share of the
-week. Both are estimates: the limit also counts claude.ai use, and
-Anthropic doesn't publish how it weighs tokens.
+`tokentrail limits` prints the same windows, shares, usage credits and
+forecast from the daemon's stored readings. It also shows what a point of
+the weekly limit bought in API-priced Claude Code use, and each project's
+share of the week. When Anthropic reports the product breakdown, a point
+means a point Claude Code used, not one claude.ai used. Both figures are
+estimates: Anthropic doesn't publish how it weighs tokens.
 
 It reads this user's dashboard daemon (port 4920 for the first macOS account).
 If the daemon isn't running the
@@ -726,8 +730,9 @@ dashboard →" link at the top of the body.
 
 - All dollar values are **estimated**, computed from the rate card (see
   [How costs are estimated](#how-costs-are-estimated)).
-  On Pro or Max subscriptions, the API-equivalent estimate is not your billed
-  total.
+  On Pro, Max or Ultra subscriptions, the API-equivalent estimate is not your
+  billed total. Usage credits, shown with the limits, are the only dollars a
+  subscription spends.
 - Branch attribution is only as accurate as your Git history at session time.
   Unmapped branches fall back to the slugified branch name.
 - Tokentrail writes to a local SQLite file (`data/tracker.db`). The DB is the

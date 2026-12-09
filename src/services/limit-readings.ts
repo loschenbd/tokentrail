@@ -1,9 +1,13 @@
 import type DatabaseType from 'better-sqlite3';
-import type { ClaudeLimits, LimitWindow } from './claude-limits.js';
+import type { ClaudeLimits, LimitWindow, ProductShare, UsageCredits } from './claude-limits.js';
 
 // Readings of the Claude subscription windows, kept so the weekly forecast
 // can measure the pace. A window gets a row when its percentage or reset
 // changes, and at least hourly otherwise.
+//
+// Windows: 'session', 'weekly', 'model:<name>', and 'share:<product>' (that
+// product's share of the week's usage, carrying the weekly reset). The plan
+// and usage credits aren't a time series; the latest are kept in app_meta.
 
 export type LimitReading = { window: string; fetchedAt: string; pct: number; resetsAt: string | null };
 
@@ -15,8 +19,24 @@ function windowsOf(l: ClaudeLimits): Array<[string, LimitWindow]> {
   if (l.session) out.push(['session', l.session]);
   if (l.weekly) out.push(['weekly', l.weekly]);
   for (const m of l.models) out.push([`model:${m.label}`, m]);
+  if (l.weekly) {
+    for (const s of l.breakdown ?? []) {
+      out.push([`share:${s.key}`, { label: s.label, pct: s.pct, resetsAt: l.weekly.resetsAt, severity: null }]);
+    }
+  }
   return out;
 }
+
+export const SHARE_PREFIX = 'share:';
+const EXTRAS_KEY = 'claude_limits_extras';
+
+/** What the latest fresh reading said besides the windows. */
+export type LimitExtras = {
+  fetchedAt: string;
+  plan: string | null;
+  credits: UsageCredits | null;
+  breakdown: ProductShare[] | null;
+};
 
 /** Stores a fresh reading. Never throws: the readings only feed the forecast. */
 export function recordLimitReadings(db: DatabaseType.Database, l: ClaudeLimits): void {
@@ -41,6 +61,10 @@ export function recordLimitReadings(db: DatabaseType.Database, l: ClaudeLimits):
       db.prepare(`DELETE FROM limit_readings WHERE fetched_at < ?`).run(
         new Date(at - KEEP_DAYS * 86_400_000).toISOString()
       );
+      const extras: LimitExtras = { fetchedAt: l.fetchedAt!, plan: l.plan, credits: l.credits ?? null, breakdown: l.breakdown ?? null };
+      db.prepare(
+        `INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      ).run(EXTRAS_KEY, JSON.stringify(extras));
     })();
   } catch {
     // A locked or older database: the forecast falls back to the week's pace.
@@ -67,4 +91,14 @@ export function latestReadings(db: DatabaseType.Database): LimitReading[] {
        ORDER BY r.window`
     )
     .all() as LimitReading[];
+}
+
+/** The plan, usage credits and product shares from the latest fresh reading. */
+export function latestExtras(db: DatabaseType.Database): LimitExtras | null {
+  try {
+    const row = db.prepare(`SELECT value FROM app_meta WHERE key = ?`).get(EXTRAS_KEY) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as LimitExtras) : null;
+  } catch {
+    return null;
+  }
 }

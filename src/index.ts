@@ -112,8 +112,8 @@ program
   .description('Capture or show git commits authored during each session.')
   .argument('[session]', 'Optional session id prefix to show commits for.')
   .option('--backfill', 'Walk all sessions and populate session_commits.')
-  .option('--force', 'With --backfill, re-scan sessions that already have commits cached.')
-  .option('--author <email>', 'Override the default author filter (git config user.email). Empty disables.')
+  .option('--force', 'With --backfill, re-scan every session, not only those with new activity.')
+  .option('--author <email>', 'Only this author (default: every identity this machine has committed with). Empty disables.')
   .action(
     async (
       session: string | undefined,

@@ -361,3 +361,44 @@ export function prLinkStands(link: {
   if (head && !link.candidateBranches.has(head)) return false;
   return true;
 }
+
+// --- Per-PR receipts ---------------------------------------------------------
+//
+// A session's spend is sliced at its commit and merge boundaries: each priced
+// event goes to the first boundary at or after it, so a PR gets the spend that
+// led up to its commits and its merge. Spend after a session's last boundary
+// shipped nothing (yet). Every event lands in exactly one bucket, so a
+// session's buckets always add up to its total.
+
+export const NOT_SHIPPED = 'not-shipped';
+
+export type SpendEvent = { atMs: number; usd: number };
+// bucket: the shipped PR a commit or merge belongs to, or any other label
+// (commits outside a merged PR).
+export type SpendBoundary = { atMs: number; bucket: string };
+
+export function sliceSessionSpend(
+  events: readonly SpendEvent[],
+  boundaries: readonly SpendBoundary[]
+): Map<string, number> {
+  // Stable by time: of two boundaries at the same instant the first takes
+  // the spend before them.
+  const marks = boundaries
+    .map((b, i) => ({ ...b, i }))
+    .filter((b) => Number.isFinite(b.atMs))
+    .sort((a, b) => a.atMs - b.atMs || a.i - b.i);
+  const out = new Map<string, number>();
+  for (const e of events) {
+    if (!Number.isFinite(e.atMs) || !e.usd) continue;
+    let lo = 0;
+    let hi = marks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (marks[mid]!.atMs < e.atMs) lo = mid + 1;
+      else hi = mid;
+    }
+    const bucket = lo < marks.length ? marks[lo]!.bucket : NOT_SHIPPED;
+    out.set(bucket, (out.get(bucket) ?? 0) + e.usd);
+  }
+  return out;
+}

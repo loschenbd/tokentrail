@@ -160,6 +160,53 @@ See `.tokentrail.json.example` for a copy-pasteable template. The file is
 gitignored by default — `featureOverrides` is where private project names
 land, so you don't want it committed.
 
+## How commits and PRs are linked
+
+`tokentrail commits --backfill` (run hourly by the daemon) reads each repo's
+git history once and credits each commit to the sessions that made it:
+
+- **Repo.** A repo is identified by git's common directory, so the main
+  checkout and every worktree of it, including worktrees since removed, are
+  one repo. A session counts as working in a repo from its project folder and
+  from the working directory recorded on each transcript line, so the
+  worktrees its subagents and Workflows used are covered.
+- **Claude-Session trailer.** A commit whose message carries a
+  `Claude-Session: https://claude.ai/code/session_…` trailer goes to the
+  local session with that claude.ai id (read from its transcript). The
+  trailer wins over the activity rule below.
+- **Activity.** Otherwise a commit goes to the sessions working in that repo
+  when it was made: one with priced activity in the 20 minutes before the
+  commit and in the 5 minutes after it. When several qualify, the ones seen
+  on the commit's branch win.
+- **Authors.** Only commits authored with an identity this machine has
+  committed with: git config, the repo's reflogs, and authors of commits
+  already linked. `--author <email>` uses that one identity instead;
+  `--author ''` turns the filter off.
+- **Left out.** `git stash` entries, and rewritten copies of a commit
+  (amends, rebases) once the new one is reachable.
+
+A session is scanned again when it has new activity, so long sessions keep
+picking up commits. `--force` rescans every session.
+
+`tokentrail prs --backfill` then looks up GitHub PRs for each session's
+branches. A PR merged before the session began is not linked, and a link
+whose branch the session no longer holds is removed.
+
+### Per-PR receipts
+
+Each session's spend is sliced at its commits and merges. Spend up to a
+commit goes to the merged PR that commit belongs to: its squash commit, the
+raw commit a squash collapsed, or a commit on the PR's branch. Spend up to a
+PR's merge goes to that PR. Spend before a commit in no merged PR counts as
+other commits. Spend after a session's last commit or merge counts as not
+shipped. Every event lands in one bucket, so the buckets add up to the
+session's total. All figures are estimated.
+
+- `tokentrail prs <session-id-prefix>` prints the session's receipt.
+- The feature page shows each PR's figure in **What shipped**, with the
+  other-commits and not-shipped parts below. A PR's figure covers the
+  sessions on that page only.
+
 ## Commands
 
 ```
@@ -178,7 +225,7 @@ tokentrail statusline  # A one-line Claude Code statusline (--print-config sets 
 tokentrail plan        # Is your Claude plan the right size? Value against price, weekly headroom.
 tokentrail pricing     # Show the Claude rates costs are estimated with (refresh, set, unset).
 tokentrail commits     # Capture or show git commits authored per session.
-tokentrail prs         # Capture or show GitHub PRs linked to each session.
+tokentrail prs         # Capture GitHub PRs per session, or show one session's PRs and receipt.
 tokentrail label       # Set, clear, or list per-session feature overrides.
 tokentrail anomaly     # List, dismiss, or restore anomalies (also doable inline on the dashboard).
 tokentrail attribute   # Show how attribution would bucket a given (repo, branch).
@@ -844,5 +891,9 @@ dashboard →" link at the top of the body.
   subscription spends.
 - Branch attribution is only as accurate as your Git history at session time.
   Unmapped branches fall back to the slugified branch name.
+- Commit credit is a time-and-place estimate. Two sessions working in the
+  same repo at the same moment without Claude-Session trailers can both be
+  credited with a commit. Receipts slice by time, so in a session that works
+  on two PRs at once, spend can land on the wrong one.
 - Tokentrail writes to a local SQLite file (`data/tracker.db`). The DB is the
   source of truth; Notion is a mirror.

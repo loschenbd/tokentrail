@@ -84,13 +84,31 @@ test('releases group PRs newest-first with a v-range; no PR means opened', () =>
   seedCommit(db, 's1', 'b2', 'release: v0.1.0', '2026-08-01T09:05:00Z');
   seedCommit(db, 's1', 'b3', 'feat: b (#2)', '2026-08-01T09:10:00Z');
   seedCommit(db, 's1', 'b4', 'release: v0.2.0', '2026-08-01T09:15:00Z');
-  seedPr(db, 's1', 1, 'A', 'open', null); // not merged
-  seedPr(db, 's1', 2, 'B', 'open', null);
+  seedPr(db, 's1', 1, 'A', 'merged', '2026-08-01T09:00:00Z');
+  seedPr(db, 's1', 2, 'B', 'merged', '2026-08-01T09:10:00Z');
 
   const vm = buildFeatureDetail(db, { featureKey: 'feat-x', days: 30 })!;
-  assert.equal(vm.status, 'opened'); // no merged PR
+  assert.equal(vm.status, 'closed');
   assert.deepEqual(vm.releases.map((r) => r.version), ['v0.2.0', 'v0.1.0']);
   assert.equal(vm.releases[0]!.prs[0]!.prNumber, 2);
+  assert.equal(vm.mergedPrCount, 2);
+});
+
+test('a "(#N)" commit whose PR GitHub reports open is not shipped; no merged PR means opened', () => {
+  const db = makeDb();
+  const d = today(db);
+  seedRollup(db, { date: d, sessionIds: 's1', cost: 80 });
+  seedSession(db, 's1', 'x', `${d}T10:00:00Z`);
+  seedUsage(db, 'e1', 's1', 80);
+  seedCommit(db, 's1', 'b1', 'feat: a (#1)', '2026-08-01T09:00:00Z');
+  seedCommit(db, 's1', 'b2', 'release: v0.1.0', '2026-08-01T09:05:00Z');
+  seedPr(db, 's1', 1, 'A', 'open', null);
+
+  const vm = buildFeatureDetail(db, { featureKey: 'feat-x', days: 30 })!;
+  assert.equal(vm.status, 'opened');
+  assert.equal(vm.mergedPrCount, 0);
+  assert.deepEqual(vm.releases.flatMap((r) => r.prs), []);
+  assert.equal(vm.releases[0]!.changeCommitCount, 1);
 });
 
 test('ledger session costs are scaled to sum to the feature total', () => {

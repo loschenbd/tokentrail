@@ -5,16 +5,136 @@
 // milestone commits. This module collapses the twins, drops the release commits
 // from work counts, and groups the merged PRs under the release they rode.
 //
+// The shipped PRs are one list for the whole page: squash-merged ones (a
+// "(#N)" commit) plus merged PRs GitHub linked to the sessions (session_prs),
+// so the header count and What shipped always agree. A raw commit on a merged
+// PR's head branch belongs to that PR, not to "change commits".
+//
 // Kept pure (no DB) so it unit-tests in isolation.
+
+import { isStashCommit } from '../../lib/attribution.js';
 
 export type CommitInput = {
   sha: string;
   subject: string;
   authoredAt: string | null;
   repo: string | null;
+  // Branch the commit was made on (older rows: git decoration), if known.
+  branch?: string | null;
 };
 
-export type ShippedPr = { repo: string; prNumber: number; title: string; url: string };
+export type ShippedPr = {
+  repo: string;
+  prNumber: number;
+  title: string;
+  url: string;
+  // Estimated spend that led to this PR (see the receipt), when computed.
+  estUsd?: number | null;
+};
+
+// A PR from session_prs. Merged ones are shipped; one GitHub reports open or
+// closed unmerged keeps a "(#N)" commit subject from reading as its squash.
+export type KnownPrInput = {
+  repo: string;
+  prNumber: number;
+  title: string;
+  url: string;
+  headBranch: string | null;
+  mergedAt: string | null;
+  state?: string | null;
+};
+
+export function prKey(repo: string | null, prNumber: number): string {
+  return `${repo ?? ''}#${prNumber}`;
+}
+
+// Branch names in a stored branch value: a clean name, or older git
+// decoration ("HEAD -> feat/x, origin/feat/x").
+function branchNames(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const out = new Set<string>();
+  for (const piece of raw.split(',')) {
+    const b = piece.trim().replace(/^HEAD -> /, '').replace(/^origin\//, '');
+    if (b && !b.startsWith('tag:') && b !== 'HEAD') out.add(b);
+  }
+  return [...out];
+}
+
+export type PrAssignment = {
+  // sha → the shipped PR (prKey) the commit belongs to, or null.
+  byCommit: Map<string, string | null>;
+  // Every shipped PR: when it shipped (its squash commit, else merged_at)
+  // and how to show it.
+  shipped: Map<string, { at: string | null; pr: ShippedPr }>;
+};
+
+// Which shipped PR each commit belongs to: its own squash commit, the raw
+// twin of one, or a commit on a merged PR's head branch in the same repo.
+// Release and stash commits belong to none.
+export function assignCommitsToPrs(
+  commits: CommitInput[],
+  knownPrs: KnownPrInput[] = [],
+  prByNumber: Map<number, ShippedPr> = new Map()
+): PrAssignment {
+  const shipped = new Map<string, { at: string | null; pr: ShippedPr }>();
+  const byHead = new Map<string, string>();
+  const notMerged = new Set<string>();
+  for (const p of knownPrs) {
+    if (!p.mergedAt) {
+      if (p.state && p.state !== 'merged') notMerged.add(prKey(p.repo, p.prNumber));
+      continue;
+    }
+    const key = prKey(p.repo, p.prNumber);
+    shipped.set(key, {
+      at: p.mergedAt,
+      pr: { repo: p.repo, prNumber: p.prNumber, title: p.title, url: p.url },
+    });
+    for (const b of branchNames(p.headBranch)) byHead.set(`${p.repo}::${b}`, key);
+  }
+  for (const key of shipped.keys()) notMerged.delete(key);
+  const twinOf = new Map<string, string>();
+  for (const c of commits) {
+    const sq = parseSquash(c.subject);
+    if (!sq || isStashCommit(c.subject)) continue;
+    const key = prKey(c.repo, sq.prNumber);
+    if (notMerged.has(key)) continue;
+    twinOf.set(sq.base, key);
+    const prev = shipped.get(key);
+    const at = prev?.at && c.authoredAt && prev.at < c.authoredAt ? prev.at : c.authoredAt ?? prev?.at ?? null;
+    const known = prev?.pr ?? prByNumber.get(sq.prNumber);
+    shipped.set(key, {
+      at,
+      pr: known ?? { repo: c.repo ?? '', prNumber: sq.prNumber, title: sq.base, url: '' },
+    });
+  }
+  const byCommit = new Map<string, string | null>();
+  for (const c of commits) {
+    if (isStashCommit(c.subject) || parseRelease(c.subject)) {
+      byCommit.set(c.sha, null);
+      continue;
+    }
+    const sq = parseSquash(c.subject);
+    if (sq && shipped.has(prKey(c.repo, sq.prNumber))) {
+      byCommit.set(c.sha, prKey(c.repo, sq.prNumber));
+      continue;
+    }
+    const twin = twinOf.get(c.subject);
+    if (twin) {
+      byCommit.set(c.sha, twin);
+      continue;
+    }
+    let onPr: string | null = null;
+    for (const b of branchNames(c.branch)) {
+      const key = byHead.get(`${c.repo ?? ''}::${b}`);
+      if (key) {
+        onPr = key;
+        break;
+      }
+    }
+    byCommit.set(c.sha, onPr);
+  }
+  return { byCommit, shipped };
+}
 
 export type ShippedRelease = {
   version: string | null; // null = trailing "Unreleased" group
@@ -45,54 +165,88 @@ export type DedupeResult = {
   // counts once). This is the honest "N commits" for the header.
   workItemCount: number;
   mergedPrNumbers: number[];
+  // Distinct shipped PRs (squash-merged or merged per GitHub), by repo.
+  shippedPrCount: number;
   releaseCount: number;
 };
 
-export function dedupeCommits(commits: CommitInput[]): DedupeResult {
-  const squashBases = new Set<string>();
-  const prNums = new Set<number>();
+export function dedupeCommits(commits: CommitInput[], knownPrs: KnownPrInput[] = []): DedupeResult {
+  const live = commits.filter((c) => !isStashCommit(c.subject));
+  const { byCommit, shipped } = assignCommitsToPrs(live, knownPrs);
   let releaseCount = 0;
-  for (const c of commits) {
-    const sq = parseSquash(c.subject);
-    if (sq) {
-      squashBases.add(sq.base);
-      prNums.add(sq.prNumber);
-    } else if (parseRelease(c.subject)) {
-      releaseCount++;
-    }
-  }
   const changeCommits: CommitInput[] = [];
-  for (const c of commits) {
-    if (parseSquash(c.subject)) continue; // the PR side — counted as a PR, not a commit
-    if (parseRelease(c.subject)) continue; // milestone, not a work commit
-    if (squashBases.has(c.subject)) continue; // raw twin of a squash → collapse
+  for (const c of live) {
+    if (parseRelease(c.subject)) {
+      releaseCount++; // milestone, not a work commit
+      continue;
+    }
+    if (byCommit.get(c.sha)) continue; // part of a shipped PR — counted as the PR
     changeCommits.push(c);
   }
   return {
     changeCommits,
-    workItemCount: changeCommits.length + prNums.size,
-    mergedPrNumbers: [...prNums],
+    workItemCount: changeCommits.length + shipped.size,
+    mergedPrNumbers: [...new Set([...shipped.values()].map((s) => s.pr.prNumber))],
+    shippedPrCount: shipped.size,
     releaseCount,
   };
 }
 
-// Walk commits chronologically, closing a release group on each "release:"
-// commit; merged PRs (squash commits) attach to the group they fall in. Returns
-// newest-first, with a trailing version:null group only when unreleased work
-// commits/PRs exist after the last release.
+// Walk commits and PR merges chronologically, closing a release group on each
+// "release:" commit; each shipped PR attaches to the group it shipped in (its
+// squash commit, else its merge time). Returns newest-first, with a trailing
+// version:null group only when unreleased work commits/PRs exist after the
+// last release.
 export function deriveShipped(
   commits: CommitInput[],
-  prByNumber: Map<number, ShippedPr>
+  prByNumber: Map<number, ShippedPr>,
+  knownPrs: KnownPrInput[] = [],
+  // Receipt figures by prKey, attached to each PR as estUsd.
+  estUsdByKey?: Map<string, number>
 ): ShippedRelease[] {
-  const sorted = [...commits].sort((a, b) => {
+  const live = commits.filter((c) => !isStashCommit(c.subject));
+  const { byCommit, shipped } = assignCommitsToPrs(live, knownPrs, prByNumber);
+
+  type Step = { at: string; kind: 'release' | 'pr' | 'change'; version?: string; pr?: ShippedPr };
+  // Commits in time order (stable, so same-second commits keep their order);
+  // a squash-merged PR sits where its squash commit is.
+  const sorted = [...live].sort((a, b) => {
     const ta = a.authoredAt ?? '';
     const tb = b.authoredAt ?? '';
     return ta < tb ? -1 : ta > tb ? 1 : 0;
   });
-  const squashBases = new Set<string>();
+  const withCost = (key: string, pr: ShippedPr): ShippedPr =>
+    estUsdByKey ? { ...pr, estUsd: estUsdByKey.get(key) ?? null } : pr;
+  const steps: Step[] = [];
+  const placed = new Set<string>();
   for (const c of sorted) {
+    const at = c.authoredAt ?? '';
+    const rel = parseRelease(c.subject);
+    if (rel) {
+      steps.push({ at, kind: 'release', version: rel });
+      continue;
+    }
     const sq = parseSquash(c.subject);
-    if (sq) squashBases.add(sq.base);
+    const sqKey = sq ? prKey(c.repo, sq.prNumber) : '';
+    if (sq && shipped.has(sqKey)) {
+      const key = sqKey;
+      if (!placed.has(key)) {
+        placed.add(key);
+        steps.push({ at, kind: 'pr', pr: withCost(key, shipped.get(key)!.pr) });
+      }
+      continue;
+    }
+    if (!byCommit.get(c.sha)) steps.push({ at, kind: 'change' });
+  }
+  // A PR merged without a squash commit here goes in at its merge time.
+  const rest = [...shipped.entries()]
+    .filter(([key]) => !placed.has(key))
+    .sort(([, a], [, b]) => ((a.at ?? '') < (b.at ?? '') ? -1 : (a.at ?? '') > (b.at ?? '') ? 1 : 0));
+  for (const [key, { at, pr }] of rest) {
+    const t = at ?? '';
+    let i = steps.length;
+    while (i > 0 && steps[i - 1]!.at > t) i--;
+    steps.splice(i, 0, { at: t, kind: 'pr', pr: withCost(key, pr) });
   }
 
   const groups: ShippedRelease[] = [];
@@ -104,26 +258,10 @@ export function deriveShipped(
     curPrs = [];
     curChange = 0;
   };
-  for (const c of sorted) {
-    const rel = parseRelease(c.subject);
-    if (rel) {
-      flush(rel, c.authoredAt);
-      continue;
-    }
-    const sq = parseSquash(c.subject);
-    if (sq) {
-      curPrs.push(
-        prByNumber.get(sq.prNumber) ?? {
-          repo: c.repo ?? '',
-          prNumber: sq.prNumber,
-          title: sq.base,
-          url: '',
-        }
-      );
-      continue;
-    }
-    if (squashBases.has(c.subject)) continue; // raw twin
-    curChange++;
+  for (const st of steps) {
+    if (st.kind === 'release') flush(st.version!, st.at || null);
+    else if (st.kind === 'pr') curPrs.push(st.pr!);
+    else curChange++;
   }
   flush(null, null);
   return groups.reverse();

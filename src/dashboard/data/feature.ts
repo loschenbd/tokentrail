@@ -1,12 +1,16 @@
 import type DatabaseType from 'better-sqlite3';
 import {
+  assignCommitsToPrs,
   dedupeCommits,
   deriveShipped,
   parseRelease,
   type CommitInput,
+  type KnownPrInput,
   type ShippedPr,
   type ShippedRelease,
 } from './feature-shipped.js';
+import { buildReceipts } from './pr-receipts.js';
+import { featureEventsBySession } from '../../lib/feature-aggregate.js';
 import { STALE_DAYS } from './branches.js';
 
 export type FeatureDetailVM = {
@@ -29,7 +33,12 @@ export type FeatureDetailVM = {
   // Discrete events for the adaptive timeline / event strip.
   events: Array<{ date: string; type: 'commit' | 'pr' | 'release'; label: string; url: string | null }>;
   // "What shipped": merged PRs grouped under the release they rode, newest first.
+  // Each PR carries estUsd, its receipt (see pr-receipts.ts).
   releases: ShippedRelease[];
+  // The rest of the feature's spend in the window, as the receipts slice it:
+  // before commits in no merged PR, and after a session's last commit or
+  // merge. With the PR figures it adds up to totalUsd. Estimated.
+  receipt: { otherCommitsUsd: number; notShippedUsd: number } | null;
   clusters: Array<{
     name: string;
     sessionIds: string[];
@@ -202,25 +211,37 @@ export function buildFeatureDetail(
   const allCommits: CommitInput[] = sessionIds.length === 0
     ? []
     : (db
-        .prepare(`SELECT DISTINCT commit_sha AS sha, subject, repo, authored_at AS authoredAt
-                  FROM session_commits WHERE session_id IN (SELECT value FROM json_each(?))`)
-        .all(JSON.stringify(sessionIds)) as Array<{ sha: string; subject: string; repo: string | null; authoredAt: string | null }>);
+        .prepare(`SELECT commit_sha AS sha, MAX(subject) AS subject, MAX(repo) AS repo,
+                         MIN(authored_at) AS authoredAt, MAX(branch) AS branch
+                  FROM session_commits WHERE session_id IN (SELECT value FROM json_each(?))
+                  GROUP BY commit_sha`)
+        .all(JSON.stringify(sessionIds)) as CommitInput[]);
   const allPrs = sessionIds.length === 0
     ? []
     : (db
         .prepare(`SELECT DISTINCT repo, pr_number AS prNumber, pr_title AS title, pr_url AS url,
-                         pr_state AS state, merged_at AS mergedAt
+                         pr_state AS state, merged_at AS mergedAt, head_branch AS headBranch
                   FROM session_prs WHERE session_id IN (SELECT value FROM json_each(?))`)
-        .all(JSON.stringify(sessionIds)) as Array<{ repo: string; prNumber: number; title: string; url: string; state: string; mergedAt: string | null }>);
+        .all(JSON.stringify(sessionIds)) as Array<KnownPrInput & { state: string }>);
 
-  const dedup = dedupeCommits(allCommits);
+  // One list of shipped PRs for the header, What shipped and the timeline:
+  // squash-merged ones plus those GitHub reports merged.
+  const dedup = dedupeCommits(allCommits, allPrs);
   const prByNumber = new Map<number, ShippedPr>(
     allPrs.map((p) => [p.prNumber, { repo: p.repo, prNumber: p.prNumber, title: p.title, url: p.url }])
   );
-  const releases = deriveShipped(allCommits, prByNumber);
+  const assignment = assignCommitsToPrs(allCommits, allPrs, prByNumber);
+  // The feature's own spend in the window, so the receipt adds up to its total.
+  const receipts = buildReceipts(db, sessionIds, {
+    assignment,
+    eventsBySession: featureEventsBySession(db, sessionIds, opts.featureKey, startExpr),
+  });
+  const releases = deriveShipped(allCommits, prByNumber, allPrs, receipts.byPr);
+  const receipt = receipts.totalUsd > 0
+    ? { otherCommitsUsd: round2(receipts.otherCommitsUsd), notShippedUsd: round2(receipts.notShippedUsd) }
+    : null;
 
-  const mergedPrs = allPrs.filter((p) => p.state === 'merged' && p.mergedAt);
-  const mergedPrCount = new Set(mergedPrs.map((p) => `${p.repo}#${p.prNumber}`)).size;
+  const mergedPrCount = dedup.shippedPrCount;
   const commitCount = dedup.workItemCount;
   const total = round2(head.totalUsd);
   const costPerPr = mergedPrCount > 0 ? round2(total / mergedPrCount) : null;
@@ -234,9 +255,9 @@ export function buildFeatureDetail(
     const d = dayOf(c.authoredAt);
     if (d) events.push({ date: d, type: 'commit', label: c.subject, url: null });
   }
-  for (const p of mergedPrs) {
-    const d = dayOf(p.mergedAt);
-    if (d) events.push({ date: d, type: 'pr', label: `#${p.prNumber} ${p.title}`, url: p.url || null });
+  for (const { at, pr } of assignment.shipped.values()) {
+    const d = dayOf(at);
+    if (d) events.push({ date: d, type: 'pr', label: `#${pr.prNumber} ${pr.title}`, url: pr.url || null });
   }
   for (const c of allCommits) {
     const v = parseRelease(c.subject);
@@ -287,6 +308,7 @@ export function buildFeatureDetail(
     dailySeries,
     events,
     releases,
+    receipt,
     clusters,
     sessions: ledgerSessions,
   };

@@ -1,6 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
 import { getDb } from '../db/db.js';
 import { prLinkStands } from '../lib/attribution.js';
+import { buildReceipts, type Receipt } from '../dashboard/data/pr-receipts.js';
 import { GitHubService, parseRepoOwnerName } from '../services/github.js';
 
 export type PrsBackfillOptions = {
@@ -281,12 +282,36 @@ export async function showPrs(sessionPrefix: string): Promise<void> {
   if (prs.length === 0) {
     console.log('No PRs found for this session.');
     console.log('Run `tokentrail prs --backfill` first.');
-    return;
   }
   for (const p of prs) {
     console.log(`[${p.pr_state.padEnd(6)}]  ${p.repo}#${p.pr_number}  ${p.pr_title}`);
     console.log(`            ${p.pr_url}`);
   }
+  const lines = receiptLines(buildReceipts(db, [session.session_id]));
+  if (lines.length > 0) {
+    console.log('');
+    for (const l of lines) console.log(l);
+  }
+}
+
+// The session's spend sliced at its commits and merges: what each shipped PR
+// took, what went to other commits, and what came after the last one.
+export function receiptLines(r: Receipt): string[] {
+  if (r.totalUsd <= 0) return [];
+  const usd = (n: number) => `$${n.toFixed(2)}`.padStart(10);
+  const label = (s: string) => (s.length > 72 ? s.slice(0, 71) + '…' : s).padEnd(74);
+  const rows: string[] = ['Receipt (estimated)'];
+  const shipped = [...r.byPr.entries()]
+    .map(([key, cost]) => ({ cost, at: r.assignment.shipped.get(key)?.at ?? '', pr: r.assignment.shipped.get(key)?.pr }))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  for (const s of shipped) {
+    const name = s.pr ? `${s.pr.repo}#${s.pr.prNumber}  ${s.pr.title}` : 'PR';
+    rows.push(`  ${label(name)}${usd(s.cost)}`);
+  }
+  if (r.otherCommitsUsd > 0) rows.push(`  ${label('Commits outside merged PRs')}${usd(r.otherCommitsUsd)}`);
+  if (r.notShippedUsd > 0) rows.push(`  ${label('Not shipped (after the last commit)')}${usd(r.notShippedUsd)}`);
+  rows.push(`  ${label('Session total')}${usd(r.totalUsd)}`);
+  return rows;
 }
 
 // Decorations look like "HEAD -> main, origin/main" or

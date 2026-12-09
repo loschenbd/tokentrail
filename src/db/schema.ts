@@ -103,6 +103,38 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
   `CREATE INDEX IF NOT EXISTS idx_session_commits_session
     ON session_commits (session_id)`,
 
+  `CREATE INDEX IF NOT EXISTS idx_session_commits_sha
+    ON session_commits (commit_sha)`,
+
+  // Where each session (subagents included) actually worked, read from the
+  // transcript lines during ingest: kind 'cwd' (the line's working
+  // directory), 'branch' (its gitBranch) and 'remote' (the claude.ai session
+  // id a remote_session_change attachment named, which is what Claude Code
+  // writes into Claude-Session: commit trailers). first_at/last_at bound
+  // when the session was seen with that value.
+  `CREATE TABLE IF NOT EXISTS session_git_signals (
+    session_id  TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    first_at    TEXT NOT NULL,
+    last_at     TEXT NOT NULL,
+    PRIMARY KEY (session_id, kind, value)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_session_git_signals_value
+    ON session_git_signals (kind, value)`,
+
+  // Watermark for \`tokentrail commits --backfill\`: a session is scanned
+  // again when it has new activity (last_seen_at moved), new git signals,
+  // or the scan logic changed (version).
+  `CREATE TABLE IF NOT EXISTS session_commit_scans (
+    session_id    TEXT PRIMARY KEY,
+    scanned_at    TEXT NOT NULL,
+    last_seen_at  TEXT,
+    signals_key   TEXT NOT NULL DEFAULT '',
+    version       INTEGER NOT NULL
+  )`,
+
   // PRs whose head branch matched a (repo, branch) seen in a session's
   // commits. Populated by \`tokentrail prs --backfill\`. One session can
   // have multiple PRs across repos.

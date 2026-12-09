@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
-import { findPrCandidateTuples } from '../src/commands/prs.js';
+import { findPrCandidateTuples, prunePrLinks } from '../src/commands/prs.js';
 
 function makeDb() {
   const db = new Database(':memory:');
@@ -138,3 +138,48 @@ describe('findPrCandidateTuples', () => {
     ]);
   });
 });
+
+describe('findPrCandidateTuples: settled per branch', () => {
+  test('a session with one merged PR is still looked up for its other branches', () => {
+    const db = makeDb();
+    insertEvent(db, { id: 'e1', sessionId: 's1', timestamp: '2026-06-15T10:00:00Z', repo: 'o/r', branch: 'feat/a' });
+    insertCommit(db, { sessionId: 's1', sha: 'bbb', repo: 'o/r', branch: 'feat/b' });
+    insertPr(db, { sessionId: 's1', repo: 'o/r', prNumber: 1, headBranch: 'feat/a', merged: true });
+    assert.deepEqual(findPrCandidateTuples(db), [{ sessionId: 's1', repo: 'o/r', branch: 'feat/b' }]);
+  });
+});
+
+describe('prunePrLinks', () => {
+  function addSession(db: Database.Database, id: string, firstSeen: string) {
+    db.prepare(`INSERT INTO sessions (session_id, first_seen_at, last_seen_at) VALUES (?, ?, ?)`).run(id, firstSeen, firstSeen);
+  }
+
+  test('removes a PR merged before the session began and one on a branch it no longer holds', () => {
+    const db = makeDb();
+    addSession(db, 's1', '2026-06-15T09:00:00Z');
+    insertEvent(db, { id: 'e1', sessionId: 's1', timestamp: '2026-06-15T10:00:00Z', repo: 'o/r', branch: 'feat/keep' });
+    insertEvent(db, { id: 'e2', sessionId: 's1', timestamp: '2026-06-15T10:00:00Z', repo: 'o/r', branch: 'copy/old' });
+    insertPr(db, { sessionId: 's1', repo: 'o/r', prNumber: 1, headBranch: 'feat/keep', merged: true }); // merged 06-16
+    // Merged before the session began: not work this session shipped.
+    db.prepare(
+      `INSERT INTO session_prs (session_id, repo, pr_number, pr_title, pr_url, pr_state, head_branch, merged_at)
+       VALUES ('s1', 'o/r', 2, 't', 'u', 'merged', 'copy/old', '2026-05-01T00:00:00Z')`
+    ).run();
+    // Linked through a commit an older scan wrongly credited; no branch left.
+    insertPr(db, { sessionId: 's1', repo: 'o/r', prNumber: 3, headBranch: 'feat/someone-elses' });
+
+    assert.equal(prunePrLinks(db), 2);
+    const left = db.prepare(`SELECT pr_number FROM session_prs ORDER BY pr_number`).all() as Array<{ pr_number: number }>;
+    assert.deepEqual(left.map((r) => r.pr_number), [1]);
+    assert.equal(prunePrLinks(db), 0);
+  });
+
+  test('keeps a link whose branch is held by a linked commit (decorated or clean)', () => {
+    const db = makeDb();
+    addSession(db, 's1', '2026-06-15T09:00:00Z');
+    insertCommit(db, { sessionId: 's1', sha: 'aaa', repo: 'o/r', branch: 'origin/feat/x, feat/x' });
+    insertPr(db, { sessionId: 's1', repo: 'o/r', prNumber: 7, headBranch: 'feat/x', merged: true });
+    assert.equal(prunePrLinks(db), 0);
+  });
+});
+

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import type { UsageIteration } from '../lib/cost.js';
+import { remoteSessionId } from '../lib/attribution.js';
 import { createReadStream } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -54,10 +55,23 @@ export type SessionMeta = {
   lastSeenAt: string | null;
 };
 
+// Where a session worked, from its transcript lines: the working directory
+// ('cwd'), the checked-out branch ('branch', the line's gitBranch) and the
+// claude.ai session id a remote_session_change attachment named ('remote').
+// One entry per (session, kind, value) with the first and last time seen.
+export type GitSignal = {
+  sessionId: string;
+  kind: 'cwd' | 'branch' | 'remote';
+  value: string;
+  firstAt: string;
+  lastAt: string;
+};
+
 export type SessionScan = {
   meta: SessionMeta;
   // Set when the file is a subagent's transcript.
   agent: AgentRunMeta | null;
+  signals: GitSignal[];
   // Absolute byte offset just past the last line this scan parsed. Feed it
   // back as `start` next time to read only what was appended since.
   consumedBytes: number;
@@ -93,6 +107,17 @@ export async function scanSessionFile(
   let firstSeenAt: string | null = null;
   let lastSeenAt: string | null = null;
   let consumedBytes = start;
+  const signals = new Map<string, GitSignal>();
+  const noteSignal = (sid: string, kind: GitSignal['kind'], value: string, ts: string): void => {
+    const key = `${sid}\x1f${kind}\x1f${value}`;
+    const prev = signals.get(key);
+    if (!prev) {
+      signals.set(key, { sessionId: sid, kind, value, firstAt: ts, lastAt: ts });
+      return;
+    }
+    if (ts < prev.firstAt) prev.firstAt = ts;
+    if (ts > prev.lastAt) prev.lastAt = ts;
+  };
 
   const processLine = (raw: string): void => {
     if (!raw.trim()) return;
@@ -116,6 +141,16 @@ export async function scanSessionFile(
     if (ts) {
       if (!firstSeenAt || ts < firstSeenAt) firstSeenAt = ts;
       if (!lastSeenAt || ts > lastSeenAt) lastSeenAt = ts;
+      const sid = asString(row.sessionId) ?? sessionId;
+      const cwd = asString(row.cwd);
+      if (cwd) noteSignal(sid, 'cwd', cwd, ts);
+      const branch = asString(row.gitBranch);
+      if (branch && branch !== 'HEAD') noteSignal(sid, 'branch', branch, ts);
+      const att = row.attachment;
+      if (isRecord(att) && att.type === 'remote_session_change') {
+        const remote = remoteSessionId(asString(att.url));
+        if (remote) noteSignal(sid, 'remote', remote, ts);
+      }
     }
     // A subagent's first prompt is its task brief, not the session's title.
     if (!title && !brief && row.type === 'user') {
@@ -165,6 +200,7 @@ export async function scanSessionFile(
   return {
     meta: { sessionId, title, projectDirEncoded, firstSeenAt, lastSeenAt },
     agent,
+    signals: [...signals.values()],
     consumedBytes,
   };
 }

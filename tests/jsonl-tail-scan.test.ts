@@ -125,4 +125,35 @@ describe('scanSessionFile', () => {
     assert.equal(s.meta.title?.startsWith('trail ♣'), true);
     assert.equal(s.consumedBytes, Buffer.byteLength(line1 + line2));
   });
+
+  test('records where the session worked: cwd, branch and its claude.ai session id', async () => {
+    const line = (o: Record<string, unknown>) => JSON.stringify(o) + '\n';
+    writeFileSync(
+      file,
+      line({ type: 'user', timestamp: '2026-07-01T10:00:00Z', sessionId: 'session-abc', cwd: '/w/repo', gitBranch: 'main', message: { content: 'go' } }) +
+        line({
+          type: 'attachment',
+          timestamp: '2026-07-01T10:00:01Z',
+          sessionId: 'session-abc',
+          cwd: '/w/repo',
+          gitBranch: 'main',
+          attachment: { type: 'remote_session_change', url: 'https://claude.ai/code/session_01Fake' },
+        }) +
+        line({ type: 'attachment', timestamp: '2026-07-01T10:00:02Z', attachment: { type: 'remote_session_change', url: null } }) +
+        line({ type: 'user', timestamp: '2026-07-01T10:05:00Z', sessionId: 'session-abc', cwd: '/w/repo/.claude/worktrees/agent-1', gitBranch: 'feat/x', message: { content: 'x' } }) +
+        line({ type: 'user', timestamp: '2026-07-01T10:09:00Z', sessionId: 'session-abc', cwd: '/w/repo', gitBranch: 'HEAD', message: { content: 'y' } })
+    );
+    const { scan: s } = await scan(0);
+    const got = s.signals
+      .map((g) => `${g.kind} ${g.value} ${g.firstAt.slice(11, 19)}-${g.lastAt.slice(11, 19)}`)
+      .sort();
+    assert.deepEqual(got, [
+      'branch feat/x 10:05:00-10:05:00',
+      'branch main 10:00:00-10:00:01',
+      'cwd /w/repo 10:00:00-10:09:00',
+      'cwd /w/repo/.claude/worktrees/agent-1 10:05:00-10:05:00',
+      'remote session_01Fake 10:00:01-10:00:01',
+    ]);
+    assert.equal(s.signals.every((g) => g.sessionId === 'session-abc'), true);
+  });
 });

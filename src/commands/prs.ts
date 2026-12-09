@@ -1,5 +1,6 @@
 import type DatabaseType from 'better-sqlite3';
 import { getDb } from '../db/db.js';
+import { prLinkStands } from '../lib/attribution.js';
 import { GitHubService, parseRepoOwnerName } from '../services/github.js';
 
 export type PrsBackfillOptions = {
@@ -15,11 +16,17 @@ export type PrCandidateTuple = { sessionId: string; repo: string; branch: string
 // Discover (session, repo, branch) tuples that need a PR lookup. Two sources:
 //   1. usage_events.branch — the branch actually checked out when Claude Code
 //      was running. Captured live from JSONL, reliable.
-//   2. session_commits.branch — git decoration (`%D`) at scan time. Often
-//      empty because most commits aren't at a branch tip when the commits
-//      backfill runs (squash-merged + deleted branches lose decoration).
-// We union both sources so PR enrichment isn't gated on commit decoration
-// surviving long enough to be captured.
+//   2. session_commits.branch — the branch each linked commit was made on
+//      (older rows hold git decoration, which expandBranches unpacks). This
+//      is how a session reaches the branches its subagents committed to in
+//      their own worktrees.
+// We union both sources so PR enrichment isn't gated on either alone.
+//
+// Without force, a tuple whose branch already has a MERGED PR row for that
+// session is settled and skipped. Everything else stays a candidate every
+// run, so a PR that merges after its first scan still gets picked up, and a
+// session that gains a new branch is looked up even if another of its
+// branches already merged.
 export function findPrCandidateTuples(
   db: DatabaseType.Database,
   opts: { force?: boolean } = {}
@@ -39,18 +46,21 @@ export function findPrCandidateTuples(
           WHERE c.repo IS NOT NULL AND c.repo != ''
             AND c.repo NOT LIKE 'local/%'
             AND c.branch IS NOT NULL AND c.branch != ''
-       ) AS sources
-       -- Without --force, skip only sessions that already have a MERGED PR
-       -- (their state is settled). Sessions with an open/no PR stay candidates
-       -- every run, so a PR that merges AFTER its first scan still gets picked
-       -- up — otherwise merges are invisible and features never read "closed".
-       ${opts.force ? '' : `WHERE NOT EXISTS (
-         SELECT 1 FROM session_prs p
-          WHERE p.session_id = sources.session_id AND p.repo = sources.repo
-            AND p.merged_at IS NOT NULL
-       )`}`
+       ) AS sources`
     )
     .all() as Array<{ session_id: string; repo: string; branch: string }>;
+
+  const settled = new Set<string>();
+  if (!opts.force) {
+    for (const p of db
+      .prepare(
+        `SELECT session_id, repo, head_branch FROM session_prs
+          WHERE merged_at IS NOT NULL AND head_branch IS NOT NULL`
+      )
+      .all() as Array<{ session_id: string; repo: string; head_branch: string }>) {
+      settled.add(`${p.session_id}::${p.repo}::${p.head_branch.replace(/^origin\//, '')}`);
+    }
+  }
 
   // session_commits.branch may carry git decoration ("HEAD -> feat/foo,
   // origin/feat/foo"); usage_events.branch is already a clean name.
@@ -60,7 +70,7 @@ export function findPrCandidateTuples(
   for (const r of rows) {
     for (const branch of expandBranches(r.branch)) {
       const key = `${r.session_id}::${r.repo}::${branch}`;
-      if (seen.has(key)) continue;
+      if (seen.has(key) || settled.has(key)) continue;
       seen.add(key);
       tuples.push({ sessionId: r.session_id, repo: r.repo, branch });
     }
@@ -68,7 +78,58 @@ export function findPrCandidateTuples(
   return tuples;
 }
 
+// Remove session ↔ PR links that no longer stand (see prLinkStands): the PR
+// merged before the session began, or its head branch is no longer one the
+// session is linked to — typically left behind by an older commit scan that
+// credited the session with another session's commits. Local only; needs no
+// GitHub token. Returns the number of links removed.
+export function prunePrLinks(db: DatabaseType.Database): number {
+  const candidates = new Map<string, Set<string>>();
+  for (const t of findPrCandidateTuples(db, { force: true })) {
+    const key = `${t.sessionId}::${t.repo}`;
+    const set = candidates.get(key);
+    if (set) set.add(t.branch);
+    else candidates.set(key, new Set([t.branch]));
+  }
+  const links = db
+    .prepare(
+      `SELECT p.session_id, p.repo, p.pr_number, p.head_branch, p.merged_at, s.first_seen_at
+         FROM session_prs p LEFT JOIN sessions s ON s.session_id = p.session_id`
+    )
+    .all() as Array<{
+    session_id: string;
+    repo: string;
+    pr_number: number;
+    head_branch: string | null;
+    merged_at: string | null;
+    first_seen_at: string | null;
+  }>;
+  const drop = db.prepare(
+    `DELETE FROM session_prs WHERE session_id = ? AND repo = ? AND pr_number = ?`
+  );
+  let removed = 0;
+  db.transaction(() => {
+    for (const l of links) {
+      const stands = prLinkStands({
+        mergedAt: l.merged_at,
+        sessionFirstSeenAt: l.first_seen_at,
+        headBranch: l.head_branch,
+        candidateBranches: candidates.get(`${l.session_id}::${l.repo}`) ?? new Set(),
+      });
+      if (!stands) {
+        drop.run(l.session_id, l.repo, l.pr_number);
+        removed++;
+      }
+    }
+  })();
+  return removed;
+}
+
 export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> {
+  const pruned = prunePrLinks(getDb());
+  if (pruned > 0) {
+    console.log(`Removed ${pruned} session ↔ PR link${pruned === 1 ? '' : 's'} that no longer stand.`);
+  }
   const token = process.env.GITHUB_TOKEN;
   if (!token) {
     console.log(
@@ -86,6 +147,12 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
   }
 
   const gh = new GitHubService(token);
+  const firstSeen = new Map(
+    (db.prepare(`SELECT session_id, first_seen_at FROM sessions`).all() as Array<{
+      session_id: string;
+      first_seen_at: string | null;
+    }>).map((r) => [r.session_id, r.first_seen_at])
+  );
   const insert = db.prepare(`
     INSERT OR REPLACE INTO session_prs (
       session_id, repo, pr_number, pr_title, pr_url, pr_state, head_branch, merged_at
@@ -133,6 +200,17 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
     }
 
     if (!pr) continue;
+    // A PR merged before this session began isn't work the session shipped.
+    if (
+      !prLinkStands({
+        mergedAt: pr.mergedAt,
+        sessionFirstSeenAt: firstSeen.get(t.sessionId) ?? null,
+        headBranch: null,
+        candidateBranches: new Set(),
+      })
+    ) {
+      continue;
+    }
 
     const parsed = parseRepoOwnerName(t.repo);
     if (!parsed) continue;

@@ -44,12 +44,21 @@ struct ClaudeLimits: Decodable {
     // doesn't carry them.
     let credits: UsageCredits?
     let breakdown: [ProductShare]?
+    // Conditions that hold now (src/services/limit-alerts.ts), already
+    // filtered by the user's alert settings. Notified once per id.
+    let alerts: [LimitAlert]?
     let fetchedAt: String?
     let stale: Bool
     let note: String?
     // Where the weekly window is heading (src/services/limit-forecast.ts).
     // Nil before 0.22.0 and early in a window.
     let forecast: WeeklyForecast?
+}
+
+struct LimitAlert: Decodable {
+    let id: String
+    let title: String
+    let body: String
 }
 
 // Usage credits: dollars spent past the limits this month, against a cap.
@@ -308,6 +317,14 @@ enum Api {
     }
 }
 
+// Limit alerts not yet notified. Pure, like newlyCrossed below.
+func newLimitAlerts(seen: [String], alerts: [LimitAlert]) -> [LimitAlert] {
+    let s = Set(seen)
+    var out: [LimitAlert] = []
+    for a in alerts where !s.contains(a.id) && !out.contains(where: { $0.id == a.id }) { out.append(a) }
+    return out
+}
+
 // Pure threshold-crossing decision. For each budget (global + sources), fire a
 // notification the FIRST time cycle-to-date pctUsed crosses 80 or 100 within a
 // cycle. Markers are keyed "<cycleStart>:<key>:<threshold>" so they auto-expire
@@ -340,6 +357,10 @@ final class Store: ObservableObject {
     private var timer: Timer?
     private var budgetMarkers: Set<String> =
         Set(UserDefaults.standard.stringArray(forKey: "budgetMarkers") ?? [])
+    // Ids of limit alerts already notified, newest last. An id names one
+    // window, so each alert fires once per window.
+    private var limitAlertsSeen: [String] =
+        UserDefaults.standard.stringArray(forKey: "limitAlertsSeen") ?? []
     private var didRequestAuth = false
 
     init(preloaded: TodayResponse? = nil) {
@@ -373,11 +394,9 @@ final class Store: ObservableObject {
     // crosses 80% or 100% of a budget (global or a per-source one), once per
     // threshold per cycle. Markers persist across launches via UserDefaults.
     private func maybeNotify(_ t: TodayResponse) {
+        notifyLimitAlerts(t.limits?.alerts ?? [])
         guard let b = t.budget else { return }
-        if !didRequestAuth {
-            didRequestAuth = true
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        }
+        requestAuthOnce()
         var statuses: [(key: String, pctUsed: Double, cycleStart: String)] = []
         if b.budgetUsd > 0 { statuses.append(("global", b.pctUsed, b.cycleStart)) }
         for s in (b.sources ?? []) { statuses.append((s.key, s.pctUsed, b.cycleStart)) }
@@ -396,6 +415,28 @@ final class Store: ObservableObject {
             let req = UNNotificationRequest(identifier: "tt-\(f.key)-\(f.threshold)-\(b.cycleStart)",
                 content: content, trigger: nil)
             UNUserNotificationCenter.current().add(req)
+        }
+    }
+
+    private func requestAuthOnce() {
+        if !didRequestAuth {
+            didRequestAuth = true
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+    }
+
+    private func notifyLimitAlerts(_ alerts: [LimitAlert]) {
+        let fresh = newLimitAlerts(seen: limitAlertsSeen, alerts: alerts)
+        guard !fresh.isEmpty else { return }
+        requestAuthOnce()
+        limitAlertsSeen = Array((limitAlertsSeen + fresh.map(\.id)).suffix(200))
+        UserDefaults.standard.set(limitAlertsSeen, forKey: "limitAlertsSeen")
+        for a in fresh {
+            let content = UNMutableNotificationContent()
+            content.title = a.title
+            content.body = a.body
+            UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "tt-limit-\(a.id)", content: content, trigger: nil))
         }
     }
 

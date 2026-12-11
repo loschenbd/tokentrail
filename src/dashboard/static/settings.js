@@ -211,3 +211,18 @@ if (budgetForm) {
     else alert('Save failed: ' + await failText(r));
   });
 }
+
+// Limit alerts: three checkboxes, posted as settings.json `alerts`.
+const alertsForm = document.getElementById('alerts-form');
+if (alertsForm) {
+  alertsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const on = (name) => alertsForm.querySelector(`input[name="${name}"]`).checked;
+    const r = await fetch('/api/settings', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ alerts: { runOut: on('runOut'), useItOrLoseIt: on('useItOrLoseIt'), reset: on('reset') } }),
+    });
+    if (r.ok) location.reload();
+    else alert('Save failed: ' + await failText(r));
+  });
+}

@@ -319,19 +319,19 @@ Symlinks a skill and three slash commands into `~/.claude/`:
   session about spend, costs, anomalies, or token attribution. Tells the
   model to hit the dashboard API first, fall through to the CLI for
   richer queries, and reach for ad-hoc SQL only when needed. Example
-  triggers: *"how much did I spend on archi this week?"*, *"what
+  triggers: *"how much did I spend on my-app this week?"*, *"what
   feature is burning the most?"*, *"which sessions had a spike?"*
 
 - **`/today`** — pretty-prints today's spend from the dashboard API.
   Sample output:
   ```
-  $551.59 (estimated)
-  benjaminloschen  $265.67  (48%)
-    benjaminloschen (main)  $180.86
-    Library wine v1  $84.81
-  archi  $122.27  (22%)
-  tokentrail  $83.20  (15%)
-  46 open anomalies
+  $84.20 (estimated)
+  my-app  $46.10  (55%)
+    my-app (main)  $28.40
+    Checkout redesign  $17.70
+  api-server  $24.80  (29%)
+  docs-site  $13.30  (16%)
+  3 open anomalies
   ```
 
 - **`/rollup`** — runs `tokentrail run-all --skip-sync --skip-enrich` to

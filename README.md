@@ -28,7 +28,7 @@ Site: <https://tokentrail.benjaminloschen.com>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/receipt-dark.webp">
-    <img src="docs/screenshots/receipt-light.webp" alt="A session's receipt: how its spend was attributed, the PR it led to, and every call with its tokens and cost." width="900">
+    <img src="docs/screenshots/receipt-light.webp" alt="A session's page: its cost over time with a cache rebuild marked, lanes for subagents and commits, then how its spend was attributed and every call with its tokens and cost." width="900">
   </picture>
 </p>
 <p align="center">
@@ -902,10 +902,18 @@ Click a cost to see what it's made of. Costs on session, feature, project and
 PR rows, and the totals at the top of the feature and project pages, open a
 receipt:
 
-- **A session** lists its calls oldest first: the time, the model, and which
-  subagent made each one. You also see the four token kinds and the cost. A
-  receipt opened from a feature, project or PR shows only the calls that count
-  toward it, adding up to the number you clicked, with a link to all of them.
+- **A session** opens with its trail: the cost of each call over the
+  session's time. A session over 600 calls is summed by minute. Idle stretches
+  over 2 hours collapse to a ┆┆ mark that shows the real gap when you hover or
+  tap it, and **Wall clock** switches to real time. A ↻ marks each cache
+  rebuild just after the pause that caused it, with the inferred cause and
+  what the rebuild cost. Lanes under the chart show subagent and Workflow
+  runs, commits and merged PRs.
+- Below the trail, the session lists its calls oldest first: the time, the
+  model, and which subagent made each one. You also see the four token kinds
+  and the cost. A receipt opened from a feature, project or PR shows only the
+  calls that count toward it, adding up to the number you clicked, with a link
+  to all of them.
 - **Open a call** to see the rate it was priced at and where that rate came
   from. It also shows the cost of each token kind, the feature the call
   counted toward, and the PR or commit it led to. Then open its lines in the

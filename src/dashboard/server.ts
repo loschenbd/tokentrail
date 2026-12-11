@@ -12,6 +12,8 @@ import { tokensCss } from './tokens.js';
 import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
 import { renderFeature } from './render/feature.js';
 import { buildProjectDetail } from './data/project.js';
+import { buildSessionTrail } from './data/session-trail.js';
+import { renderSessionTrail } from './render/session-trail.js';
 import { renderProject } from './render/project.js';
 import { buildWorthALook } from './data/worth-a-look.js';
 import { renderWorthALook } from './render/worth-a-look.js';
@@ -195,9 +197,9 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     reply.code(404).type('text/html; charset=utf-8');
     return renderShell({ title: 'Not found', days, showBack: true, activeTab: 'receipt' }, `<div class="card"><div class="hero">Not found</div><div class="muted">${escapeHtml(what)}</div></div>`);
   };
-  const receiptPage = (reply: FastifyReply, title: string, body: string) => {
+  const receiptPage = (reply: FastifyReply, title: string, body: string, scripts?: string[]) => {
     reply.type('text/html; charset=utf-8');
-    return renderShell({ title: `${title} · Receipt · Tokentrail`, days: opts.defaultDays, showBack: true, activeTab: 'receipt' }, body);
+    return renderShell({ title: `${title} · Receipt · Tokentrail`, days: opts.defaultDays, showBack: true, activeTab: 'receipt', scripts }, body);
   };
 
   app.get<{ Params: { id: string } }>('/session/:id', async (req, reply) => {
@@ -205,7 +207,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const page = Number.parseInt(String((req.query as Record<string, unknown>).page ?? '1'), 10);
     const vm = buildSessionReceipt(getDb(), req.params.id, filter, { page: Number.isFinite(page) ? page : 1 });
     if (!vm) return notFound(reply, opts.defaultDays, 'No session with this id is in the ledger.');
-    return receiptPage(reply, vm.title ? shortTitle(vm.title, 60) : vm.copilot ? 'Copilot session' : 'Session', renderSessionReceipt(vm));
+    // One page: the trail on top, the receipt's line items below it.
+    const trail = buildSessionTrail(getDb(), req.params.id);
+    return receiptPage(
+      reply,
+      vm.title ? shortTitle(vm.title, 60) : vm.copilot ? 'Copilot session' : 'Session',
+      renderSessionReceipt(vm, { afterHead: trail ? renderSessionTrail(trail, { filtered: Boolean(vm.filter) }) : '' }),
+      trail ? ['session-trail.js'] : []
+    );
   });
 
   app.get<{ Params: { id: string; eventId: string } }>('/session/:id/call/:eventId', async (req, reply) => {
@@ -621,6 +630,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     'trail-map.css',
     'trail-map.js',
     'settings.js',
+    'session-trail.js',
     'fonts.css',
     'icon-192.png',
     'icon-512.png',

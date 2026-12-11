@@ -85,6 +85,8 @@ type Session = {
   unscanned?: boolean;
   // A long pause, after which the cache has to be written again.
   pause?: boolean;
+  // Left overnight: the session page collapses the gap and marks the rebuild after it.
+  overnight?: boolean;
   fast?: number;
   webSearch?: number;
   hourCache?: boolean;
@@ -120,7 +122,7 @@ const SESSIONS: Session[] = [
       { type: 'workflow-subagent', calls: 40, description: 'Audit tile sizes, zoom 7–12', workflow: 'wf-tile-audit' },
       { type: 'workflow-subagent', calls: 40, description: 'Audit tile sizes, zoom 13–18', workflow: 'wf-tile-audit' },
     ],
-    commits: ['feat: tile cache on disk', 'feat: offline toggle'],
+    commits: ['feat: tile cache on disk', 'feat: offline toggle'], overnight: true,
   },
   {
     title: 'Run the tile cache benchmark across every zoom level', project: P.atlas, branch: 'feat/offline-maps', daysAgo: 5, hour: 8, calls: 420,
@@ -273,6 +275,8 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
       let context = s.context ?? pick(30_000, 60_000);
       const agentContext = new Map<string, number>();
       const pauseAt = s.pause ? Math.floor(slots.length * 0.6) : -1;
+      // On a main-thread call, so the rebuild is the whole prompt, not a subagent's.
+      const overnightAt = s.overnight ? slots.findIndex((sl, i) => i >= Math.floor(slots.length * 0.45) && !sl.agent) : -1;
       const fastFrom = s.fast ? slots.length - s.fast : Infinity;
       const searchAt = new Set(Array.from({ length: s.webSearch ?? 0 }, (_, i) => Math.floor((slots.length * (i + 1)) / ((s.webSearch ?? 0) + 1))));
       const mine: Ev[] = [];
@@ -281,6 +285,10 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
         let rebuild = false;
         if (i === pauseAt) {
           t += 22 * 60_000; // past the 5-minute cache: the next call writes it all again
+          rebuild = true;
+        }
+        if (i === overnightAt) {
+          t += 15 * 3_600_000;
           rebuild = true;
         }
         const a = slot.agent;

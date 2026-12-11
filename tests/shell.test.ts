@@ -12,23 +12,19 @@ describe('escapeHtml', () => {
   });
 });
 
+/** The markup of one element, by its opening tag's class, up to its close. */
+function block(html: string, cls: string, tag = 'nav'): string {
+  const start = html.indexOf(`<${tag} class="${cls}"`);
+  assert.ok(start >= 0, `no <${tag} class="${cls}">`);
+  return html.slice(start, html.indexOf(`</${tag}>`, start));
+}
+
 describe('renderShell', () => {
-  test('includes doctype + body + selected window option', () => {
+  test('includes doctype, title and body inside main', () => {
     const html = renderShell({ title: 'Test', days: 30 }, '<div>body</div>');
     assert.match(html, /^<!doctype html>/i);
     assert.match(html, /<title>Test<\/title>/);
-    assert.match(html, /<main><div>body<\/div><\/main>/);
-    assert.match(html, /<option value="30" selected>30d<\/option>/);
-  });
-
-  test('omits back link when showBack is unset', () => {
-    const html = renderShell({ title: 'T', days: 7 }, '');
-    assert.equal(html.includes('class="back"'), false);
-  });
-
-  test('includes back link when showBack is true', () => {
-    const html = renderShell({ title: 'T', days: 7, showBack: true }, '');
-    assert.match(html, /class="back" href="\/">← Trail/);
+    assert.match(html, /<main id="main">[\s\S]*<div>body<\/div><\/main>/);
   });
 
   test('escapes title to prevent XSS', () => {
@@ -36,46 +32,150 @@ describe('renderShell', () => {
     assert.equal(html.includes('<script>alert(1)</script>'), false);
     assert.match(html, /<title>&lt;script&gt;alert\(1\)&lt;\/script&gt;<\/title>/);
   });
+
+  test('the old back link is gone', () => {
+    const html = renderShell({ title: 'T', activeTab: 'project', days: 7 }, '');
+    assert.equal(html.includes('class="back"'), false);
+    assert.equal(html.includes('← Trail'), false);
+  });
 });
 
-describe('renderShell window selector visibility', () => {
-  test('shown on window-scoped views', () => {
-    for (const tab of ['overview', 'worth-a-look', 'feature', 'project'] as const) {
+describe('renderShell header and nav', () => {
+  test('the top nav has the four sections, Today first; Settings is the gear', () => {
+    const html = renderShell({ title: 't', activeTab: 'overview', days: 30 }, '');
+    const top = block(html, 'nav-tabs');
+    const hrefs = [...top.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+    assert.deepEqual(hrefs, ['/today', '/', '/worth-a-look', '/meter']);
+    assert.equal(top.includes('/settings'), false, 'Settings belongs behind the gear, not in the tabs');
+    assert.match(html, /<a class="nav-gear" href="\/settings" aria-label="Settings"/);
+  });
+
+  test('the bottom bar has the same four plus Settings: five, labelled', () => {
+    const html = renderShell({ title: 't', activeTab: 'overview', days: 30 }, '');
+    const bottom = block(html, 'bottom-nav');
+    const items = [...bottom.matchAll(/href="([^"]*)"[^>]*>[\s\S]*?<span>([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
+    assert.deepEqual(items, [['/today', 'Today'], ['/', 'Overview'], ['/worth-a-look', 'Worth'], ['/meter', 'Meter'], ['/settings', 'Settings']]);
+  });
+
+  test('marks the current section with aria-current in both navs', () => {
+    for (const [tab, href] of [['today', '/today'], ['overview', '/'], ['worth-a-look', '/worth-a-look'], ['meter', '/meter']] as const) {
+      const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
+      for (const nav of [block(html, 'nav-tabs'), block(html, 'bottom-nav')]) {
+        const current = [...nav.matchAll(/href="([^"]*)"[^>]*aria-current="page"/g)].map((m) => m[1]);
+        assert.deepEqual(current, [href], `${tab}: aria-current on the wrong link`);
+      }
+    }
+    const settings = renderShell({ title: 't', activeTab: 'settings', days: 30 }, '');
+    assert.match(settings, /class="nav-gear active" href="\/settings"[^>]*aria-current="page"/);
+    assert.equal(block(settings, 'nav-tabs').includes('aria-current'), false);
+  });
+
+  test('a deeper page marks no section current', () => {
+    const html = renderShell({ title: 't', activeTab: 'feature', days: 30 }, '');
+    assert.equal(html.includes('aria-current="page"'), false);
+  });
+
+  test('Welcome is reachable from the footer on every page', () => {
+    for (const tab of ['today', 'overview', 'feature', 'receipt', 'settings'] as const) {
+      const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
+      assert.match(block(html, 'site-footer', 'footer'), /href="\/welcome"/, `no Welcome link on ${tab}`);
+    }
+  });
+});
+
+describe('renderShell accessibility baseline', () => {
+  test('a skip link to #main comes first in the body', () => {
+    const html = renderShell({ title: 't', activeTab: 'today', days: 30 }, '');
+    const body = html.slice(html.indexOf('<body'));
+    assert.match(body, /^<body[^>]*>\s*<a class="skip-link" href="#main">/);
+    assert.match(html, /<main id="main">/);
+  });
+
+  test('adds a hidden h1 named for the page when the body has none', () => {
+    const html = renderShell({ title: 'atlas · Tokentrail', activeTab: 'project', days: 30 }, '<div class="hero">atlas</div>');
+    assert.match(html, /<h1 class="sr-only">atlas<\/h1>/);
+    const overview = renderShell({ title: 'Tokentrail · Overview', activeTab: 'overview', days: 30 }, '');
+    assert.match(overview, /<h1 class="sr-only">Overview<\/h1>/);
+  });
+
+  test('keeps the page’s own h1 and adds none', () => {
+    const html = renderShell({ title: 'Settings', activeTab: 'settings', days: 30 }, '<h1>Settings</h1>');
+    assert.equal(html.match(/<h1[\s>]/g)?.length, 1);
+  });
+
+  test('the hidden h1 escapes the page name', () => {
+    const html = renderShell({ title: '<b>x</b> · Tokentrail', days: 30 }, '');
+    assert.match(html, /<h1 class="sr-only">&lt;b&gt;x&lt;\/b&gt;<\/h1>/);
+  });
+});
+
+describe('renderShell breadcrumbs', () => {
+  test('links every step but the last, which is the current page', () => {
+    const html = renderShell(
+      { title: 't', activeTab: 'receipt', days: 30, crumbs: [{ label: 'Overview', href: '/' }, { label: 'atlas', href: '/project/atlas' }, { label: 'Receipt' }] },
+      '',
+    );
+    const crumbs = block(html, 'crumbs');
+    assert.match(crumbs, /aria-label="Breadcrumb"/);
+    assert.match(crumbs, /<li><a href="\/">Overview<\/a><\/li><li><a href="\/project\/atlas">atlas<\/a><\/li><li aria-current="page">Receipt<\/li>/);
+  });
+
+  test('the last step stays unlinked even when given an href', () => {
+    const html = renderShell(
+      { title: 't', days: 30, crumbs: [{ label: 'Overview', href: '/' }, { label: 'atlas', href: '/project/atlas' }] },
+      '',
+    );
+    assert.match(block(html, 'crumbs'), /<li aria-current="page">atlas<\/li>/);
+    assert.equal(block(html, 'crumbs').includes('href="/project/atlas"'), false);
+  });
+
+  test('escapes labels and hrefs from the ledger', () => {
+    const html = renderShell(
+      { title: 't', days: 30, crumbs: [{ label: 'Overview', href: '/' }, { label: '<img src=x onerror=alert(1)>' }] },
+      '',
+    );
+    assert.equal(html.includes('<img src=x'), false);
+    assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  });
+
+  test('no crumbs, no breadcrumb nav', () => {
+    const html = renderShell({ title: 't', activeTab: 'today', days: 30 }, '');
+    assert.equal(html.includes('class="crumbs"'), false);
+  });
+});
+
+describe('renderShell filter row', () => {
+  test('the Window selector sits above the content, not in the header', () => {
+    const html = renderShell({ title: 't', activeTab: 'project', days: 30 }, '<div>body</div>');
+    const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+    assert.equal(header.includes('name="days"'), false, 'Window selector still in the header');
+    assert.match(html, /<main id="main"><div class="page-bar">[\s\S]*<div class="page-filters">[\s\S]*name="days"[\s\S]*<\/div><\/div>/);
+    assert.match(html, /<option value="30" selected>30d<\/option>/);
+  });
+
+  test('shown only where a window scopes the page', () => {
+    for (const tab of ['overview', 'feature', 'project'] as const) {
       const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
       assert.match(html, /name="days"/, `window selector missing on ${tab}`);
     }
-  });
-
-  test('hidden on Today and Settings — views with no time window', () => {
-    for (const tab of ['today', 'settings'] as const) {
+    // Today is one day, Settings has no time, receipts carry their window in
+    // the URL, and Worth a look, Meter and Welcome don't read one.
+    for (const tab of ['today', 'settings', 'receipt', 'worth-a-look', 'meter', 'welcome'] as const) {
       const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
       assert.doesNotMatch(html, /name="days"/, `window selector leaked onto ${tab}`);
       assert.doesNotMatch(html, />Window</, `Window label leaked onto ${tab}`);
     }
   });
-});
 
-describe('renderShell bottom nav', () => {
-  test('renders a bottom tab bar with all four sections', () => {
-    const html = renderShell({ title: 't', activeTab: 'overview', days: 30 }, '');
-    assert.match(html, /class="bottom-nav"/);
-    for (const [href, label] of [['/today', 'Today'], ['/', 'Overview'], ['/worth-a-look', 'Worth'], ['/settings', 'Settings']] as const) {
-      assert.ok(html.includes(`href="${href}"`), `bottom nav missing ${label} link`);
-    }
-  });
-
-  test('Today is the leftmost tab in both navs', () => {
-    const html = renderShell({ title: 't', activeTab: 'today', days: 30 }, '');
-    // In each nav block, the Today link appears before the Overview link.
-    const navTabs = html.slice(html.indexOf('class="nav-tabs"'));
-    assert.ok(navTabs.indexOf('/today') < navTabs.indexOf('href="/"'), 'desktop nav: Today not before Overview');
-    const bottom = html.slice(html.indexOf('class="bottom-nav"'));
-    assert.ok(bottom.indexOf('/today') < bottom.indexOf('href="/"'), 'bottom nav: Today not before Overview');
-  });
-
-  test('marks the active bottom-nav item', () => {
-    const html = renderShell({ title: 't', activeTab: 'today', days: 30 }, '');
-    assert.match(html, /class="bottom-nav-item active"[^>]*href="\/today"|href="\/today"[^>]*class="bottom-nav-item active"/);
+  test('the Source picker joins the Window on the Overview when there is a choice', () => {
+    const one = renderShell({ title: 't', activeTab: 'overview', days: 30, scope: 'all', scopes: ['all'] }, '');
+    assert.doesNotMatch(one, /name="source"/);
+    const two = renderShell({ title: 't', activeTab: 'overview', days: 90, scope: 'claude', scopes: ['all', 'claude'] }, '');
+    const filters = block(two, 'page-filters', 'div');
+    assert.match(filters, /<select id="source" name="source"[^>]*>[\s\S]*<option value="claude" selected>/);
+    // Each form carries the other's value so switching one keeps the other.
+    assert.match(filters, /<input type="hidden" name="days" value="90">/);
+    assert.match(filters, /<input type="hidden" name="source" value="claude">/);
   });
 });
 
@@ -85,6 +185,11 @@ describe('renderShell PWA head', () => {
     assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest">/);
     assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes">/);
     assert.match(html, /<meta name="theme-color"/);
+  });
+
+  test('page scripts load after dashboard.js, names escaped', () => {
+    const html = renderShell({ title: 't', days: 30, scripts: ['session-trail.js'] }, '');
+    assert.ok(html.indexOf('/static/dashboard.js') < html.indexOf('/static/session-trail.js'));
   });
 });
 

@@ -62,7 +62,10 @@ describe('GET / (Today)', () => {
     assert.deepEqual([...at].sort((a, b) => a - b), at, 'in that order');
     assert.match(page, /<h1>\$[\d,.]+ so far today/);
     assert.match(page, /<span class="est">estimated at list prices<\/span>/);
-    assert.match(page, /<p class="deck">(That&#39;s (above|below|in line with) a usual \w+day|A usual \w+day has spent under \$1)/);
+    // Which comparison depends on the hour the test runs: by now, or (once
+    // today is past a whole usual day) the whole day.
+    assert.match(page, /<p class="deck">(That&#39;s (above|below|in line with) a usual \w+day|A usual \w+day (has spent under \$1|comes to \$[\d,–$]+ all day|spends under \$1 all day))/);
+    if (/already past a usual \w+day\./.test(page)) assert.match(page, /<p class="deck">A usual \w+day (comes to|spends under)/);
     // The demo has a usual weekday to draw: it never takes the day off on today's
     // weekday, so the band (drawn when a usual day reaches $1) is always there.
     assert.match(page, /<span class="lg-band"><\/span>a usual \w+day \(middle half of the last 8\)/);

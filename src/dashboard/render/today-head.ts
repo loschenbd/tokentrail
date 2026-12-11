@@ -17,14 +17,22 @@ function range(low: number, high: number): string {
   return a === b ? a : `${a}–${b}`;
 }
 
+/** Today has already spent more than a usual same weekday does all day: past
+ *  the top of the usual range (the 75th percentile) at midnight. */
+export function pastUsualDay(t: Pick<DayTrail, 'band' | 'totalUsd'>): boolean {
+  const allDay = t.band?.p75[24];
+  return allDay !== undefined && t.totalUsd >= 1 && t.totalUsd > allDay;
+}
+
 /** "$184 so far today, on pace for about $310 by midnight." */
 export function headline(t: DayTrail): string {
   if (t.totalUsd <= 0) return 'Nothing spent yet today.';
   const so = `${money(t.totalUsd)} so far today`;
-  // A pace that adds nothing says nothing: a usual day is done by this hour.
-  return t.projection && projectionAdds(t)
-    ? `${so}, on pace for about ${money(t.projection.usd)} by midnight.`
-    : `${so}.`;
+  if (t.projection && projectionAdds(t)) return `${so}, on pace for about ${money(t.projection.usd)} by midnight.`;
+  // A pace that adds nothing says nothing (a usual day is done by this hour),
+  // but a day already past a whole usual one is worth saying.
+  if (pastUsualDay(t)) return `${so}, already past a usual ${t.weekday}.`;
+  return `${so}.`;
 }
 
 /** Where today's spend went most: a project, and its biggest feature when it has a name. */
@@ -36,6 +44,11 @@ export function deck(t: DayTrail, top: DeckTop | null = null): string {
   const day = `a usual ${t.weekday}`;
   if (!t.usualByNow) {
     parts.push(`There aren't enough ${t.weekday}s in the ledger yet to say what's usual.`);
+  } else if (t.band && pastUsualDay(t) && !projectionAdds(t)) {
+    // The headline already says "past a usual Thursday": give the whole day.
+    const p25 = t.band.p25[24]!;
+    const p75 = t.band.p75[24]!;
+    parts.push(p75 < 1 ? `${cap(day)} spends under $1 all day.` : `${cap(day)} comes to ${range(p25, p75)} all day.`);
   } else {
     const { low, high } = t.usualByNow;
     const usual = range(low, high);

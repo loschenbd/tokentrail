@@ -15,6 +15,7 @@ import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
 import { renderFeature } from './render/feature.js';
 import { buildProjectDetail } from './data/project.js';
 import { buildRunning, observeCacheReport, type CacheReport } from './data/running.js';
+import { buildRailFindings, prCosts } from './data/today-rail.js';
 import { renderRunning } from './render/running.js';
 import { buildSessionTrail } from './data/session-trail.js';
 import { renderSessionTrail } from './render/session-trail.js';
@@ -117,6 +118,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // memory: "Running now" prefers it to the ledger's inference.
   const cacheReports = opts.cacheReports ?? new Map<string, CacheReport>();
   const running = () => buildRunning(getDb(), { now: now(), hidden: hiddenProjectPatterns(), baseUrl, reports: cacheReports });
+  // The panel itself, on Today and Spend and as the fragment both refetch.
+  const runningHtml = () => renderRunning(running(), now());
 
   // Every response names the uid that owns this daemon, so the menu-bar app
   // can tell when it has reached another macOS user's server on loopback.
@@ -208,7 +211,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     // Receipts are all-source, so a source-scoped total doesn't link to one.
     // "Running now" lists Claude Code sessions, so the Copilot and Cursor
     // views leave it out (no slot, so no refresh either).
-    const live = scope === 'all' || scope === 'claude' ? renderRunning(running()) : undefined;
+    const live = scope === 'all' || scope === 'claude' ? runningHtml() : undefined;
     const body = renderOverview(vm, { receiptDays: scope === 'all' ? days : undefined, running: live });
     reply.type('text/html; charset=utf-8');
     return shell(
@@ -367,6 +370,11 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       trail: buildDayTrail(db, { now, hidden }),
       figures: buildTodayFigures(db, { now, hidden, budget, limits }),
       now,
+      rail: {
+        running: runningHtml(),
+        findings: buildRailFindings(db, { hidden, now, muted: mutedAnomalyKinds() }),
+        costs: prCosts(db, vm.shipped.merged ?? []),
+      },
     };
     reply.type('text/html; charset=utf-8');
     return shell(
@@ -425,10 +433,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     return payload;
   });
 
-  // The Overview fetches its "Running now" card again each minute.
+  // Today and Spend fetch their "Running now" panel again each minute.
   app.get('/fragment/running', async (_req, reply) => {
     reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store');
-    return renderRunning(running());
+    return runningHtml();
   });
 
   // `tokentrail statusline` posts what Claude Code handed it and prints a

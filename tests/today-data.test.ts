@@ -150,6 +150,19 @@ describe('buildTodayVM shipped', () => {
     assert.equal(vm.shipped.prCount, 2);
     assert.equal(vm.shipped.items[0]!.kind, 'pr');
     assert.ok(vm.shipped.items.some((i) => i.title === 'fix: today page'));
+    // Of the two, one merged today: listed in full, with where it lives, for its cost.
+    assert.equal(vm.shipped.mergedCount, 1);
+    assert.deepEqual(vm.shipped.merged, [{ repo: 'o/r', number: 12, title: 'PR 12', at: todayAtLocalHour(11) }]);
+  });
+
+  test("GitHub's state for a merged PR is closed; Today calls it merged", () => {
+    const db = makeDb();
+    seedSession(db, { id: 's1' });
+    seedEvent(db, { ts: todayAtLocalHour(9), usd: 1, sessionId: 's1' });
+    seedPr(db, 's1', 12, { state: 'closed', mergedAt: todayAtLocalHour(11) });
+    const vm = buildTodayVM(db);
+    assert.equal(vm.shipped.items[0]!.state, 'merged');
+    assert.equal(vm.shipped.mergedCount, 1);
   });
 
   test('same commit attached to two sessions counts once', () => {

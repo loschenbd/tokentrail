@@ -18,6 +18,7 @@ const head: TodayHead = {
     weekly: null,
     session: null,
   },
+  rail: { running: '', findings: { items: [], active: 0, fresh: 0 }, costs: new Map() },
 };
 
 const item = {
@@ -95,22 +96,28 @@ describe('renderToday project rows', () => {
         featureKey: null, startedAt: '11:00', endedAt: '11:30', usd: 2,
       }],
       shipped: {
-        prCount: 1, commitCount: 2,
+        prCount: 1, mergedCount: 1, commitCount: 2,
+        merged: [{ repo: 'acme/lanterns', number: 88, title: 'Today page redesign', at: '2026-12-11T10:40:00' }],
         items: [
-          { kind: 'pr', title: 'Today page redesign', state: 'merged', at: '' },
+          { kind: 'pr', title: 'Today page redesign', state: 'merged', at: '2026-12-11T10:40:00', repo: 'acme/lanterns', number: 88 },
           { kind: 'commit', title: 'fix: today page markup', at: '' },
         ],
       },
     };
-    const html = renderToday(vm, head);
+    const costs = new Map([['acme/lanterns#88', { usd: 38.1, basis: 'list-price' as const }]]);
+    const html = renderToday(vm, { ...head, rail: { ...head.rail, costs } });
     // The bars are the trail card's "By hour" view, hidden until chosen.
     assert.match(html, /<div id="hour-view" hidden><div class="strip">\s*<div class="hour-bars">/);
     assert.match(html, /Sessions today · 2/);
     assert.match(html, /09:02–10:14/);
     assert.match(html, /href="\/feature\/research"/);       // attributed → link
     assert.doesNotMatch(html, /href="[^"]*"[^>]*>no feature/); // unattributed → no link
-    assert.match(html, /1 PR · 2 commits/);
-    assert.match(html, /Today page redesign/);
+    // Shipped today: the counts in a sentence, each merged PR with its cost
+    // and how that cost was worked out.
+    assert.match(html, /1 PR merged and 2 commits\./);
+    assert.match(html, /href="\/receipt\/pr\?repo=acme%2Flanterns&amp;n=88"><b>#88 Today page redesign<\/b>/);
+    assert.match(html, /≈ \$38\.10/);
+    assert.match(html, /lanterns · merged 10:40 · <span class="hv"[^>]*>joined by session, list price on the day/);
     assert.match(html, /id="burn-paths-data"/);
     assert.match(html, /id="hour-burn-data"/);
     assert.match(html, /"projectKey":"research"/);

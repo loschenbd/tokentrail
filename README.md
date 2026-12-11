@@ -70,14 +70,14 @@ Homebrew 6 and later ask two questions in a terminal. Each takes a single `y`:
    in `~/.homebrew/trust.json` (or `$XDG_CONFIG_HOME/homebrew/trust.json`). To read the formula first, it's
    [Formula/tokentrail.rb](https://github.com/loschenbd/homebrew-tokentrail/blob/main/Formula/tokentrail.rb).
 2. **The install plan.** Homebrew lists Tokentrail and what it needs, such
-   as Node 20 and its libraries if you don't have them yet.
+   as Node 24 and its libraries if you don't have them yet.
 
 Without a terminal (a script, a CI job), Homebrew asks nothing; naming the
 formula in full trusts it. Use the full name: `brew tap loschenbd/tokentrail`
 followed by `brew install tokentrail` is refused, because the short name
 trusts nothing. Homebrew then prints the `brew trust` command that fixes it.
-This was checked on Homebrew 7.0.21 with a fresh account and prefix, and a
-weekly CI job re-runs the line above on a clean macOS runner.
+Homebrew's prompts were checked on Homebrew 7.0.21 with a fresh account and
+prefix. A weekly CI job runs the line above on a clean macOS runner.
 
 **From source:**
 

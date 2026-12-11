@@ -319,13 +319,13 @@ describe('the API and the Overview', () => {
       assert.equal(c.running[0].cache.basis, 'reported');
       assert.equal(c.running[0].cache.ttl, '1h');
 
-      await runRollup({ cluster: false }); // past the Overview's empty state
-      const page = await app.inject({ url: '/' });
+      await runRollup({ cluster: false }); // past Spend's empty state
+      const page = await app.inject({ url: '/spend' });
       assert.match(page.body, /Running now/);
       // Claude Code sessions only: the Copilot view leaves the card out.
       seed(db, [{ session: 'cop', at: NOW - MIN, source: 'copilot' }]);
       await runRollup({ cluster: false });
-      const copilot = await app.inject({ url: '/?source=copilot' });
+      const copilot = await app.inject({ url: '/spend?source=copilot' });
       assert.equal(copilot.statusCode, 200);
       assert.doesNotMatch(copilot.body, /running-slot/);
       // The card the Overview fetches again each minute.

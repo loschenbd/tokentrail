@@ -3,12 +3,12 @@ import { daemonNetworkView, isLoopbackUrl, offlineReason, readNetworkInputs } fr
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { getDb } from '../db/db.js';
 import { buildOverview } from './data/overview.js';
 import { materializeScopedRollup, presentScopes, isSourceScope, type SourceScope } from './data/scoped-rollup.js';
 import { renderOverview } from './render/overview.js';
-import { escapeHtml, renderShell, type Crumb } from './render/shell.js';
+import { escapeHtml, renderShell, type Crumb, type ShellOptions } from './render/shell.js';
 import { tokensCss } from './tokens.js';
 import { clientEntryFor, devClientBundle } from './client-bundle.js';
 import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
@@ -32,7 +32,9 @@ import type { LimitsWithForecast } from '../services/limit-forecast.js';
 import { buildTodayVM } from './data/today.js';
 import { renderToday } from './render/today.js';
 import { renderTrailMap } from './render/trail-map.js';
-import { freshenIfStale } from './freshen.js';
+import { weekLook } from './data/first-look.js';
+import { freshenIfStale, freshnessReadings } from './freshen.js';
+import { trailHealth, type TrailHealth } from './lib/trail-health.js';
 import { buildCall, buildPrReceipt, buildScopeReceipt, buildSessionReceipt, type ReceiptFilter } from './data/receipt.js';
 import { renderCallDetail, renderPrReceipt, renderScopeReceipt, renderSessionReceipt, shortTitle } from './render/receipt.js';
 import { findCallLines } from '../services/transcripts.js';
@@ -92,6 +94,8 @@ export type ServerOptions = {
   now?: () => number;
   /** Statusline cache reports to start from (the demo seeds one). */
   cacheReports?: Map<string, CacheReport>;
+  /** The header's trail-health readout. Defaults to this process's ingest and enrichment state. */
+  health?: () => TrailHealth | null;
 };
 
 const EDIT_DENIED =
@@ -168,11 +172,23 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // Breadcrumbs. Deeper pages start at the Overview, in the window they were
   // opened in, so going back up keeps it.
   const daysQuery = (days: number) => (days === opts.defaultDays ? '' : `?days=${days}`);
-  const overviewCrumb = (days: number): Crumb => ({ label: 'Overview', href: `/${daysQuery(days)}` });
+  const spendCrumb = (days: number): Crumb => ({ label: 'Spend', href: `/spend${daysQuery(days)}` });
+  // The header's trail-health dot. Without the live reads there is nothing
+  // to report, so no dot (the demo passes its own).
+  const health = opts.health ?? (opts.freshen !== false ? () => trailHealth(freshnessReadings(), Date.now()) : () => null);
+  const shell = (o: ShellOptions, body: string): string => renderShell({ ...o, health: health() }, body);
+  // Old addresses (bookmarks, the menu-bar app) land on the page that
+  // replaced them, query and all.
+  const moved = (to: string) => async (req: FastifyRequest, reply: FastifyReply) => {
+    const q = req.url.indexOf('?');
+    return reply.code(302).header('location', to + (q >= 0 ? req.url.slice(q) : '')).send();
+  };
   const sessionName = (title: string | null, copilot: boolean) =>
     title ? shortTitle(title, 60) : copilot ? 'Copilot session' : 'Session';
 
-  app.get('/', async (req, reply) => {
+  // Spend: any window of the ledger. Until phase 3 rebuilds it, this is the
+  // old Overview, which used to live at /.
+  app.get('/spend', async (req, reply) => {
     const days = parseDays(req.query, opts.defaultDays);
     const db = getDb();
     const scopes = presentScopes(db);
@@ -190,8 +206,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const live = scope === 'all' || scope === 'claude' ? renderRunning(running()) : undefined;
     const body = renderOverview(vm, { receiptDays: scope === 'all' ? days : undefined, running: live });
     reply.type('text/html; charset=utf-8');
-    return renderShell(
-      { title: 'Tokentrail · Overview', activeTab: 'overview', days, scope, scopes },
+    return shell(
+      { title: 'Spend · Tokentrail', activeTab: 'spend', days, scope, scopes },
       body
     );
   });
@@ -209,15 +225,15 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     }
     if (!vm) {
       reply.code(404).type('text/html; charset=utf-8');
-      return renderShell(
-        { title: 'Feature not found', days, crumbs: [overviewCrumb(days), { label: 'Not found' }] },
+      return shell(
+        { title: 'Feature not found', days, crumbs: [spendCrumb(days), { label: 'Not found' }] },
         '<div class="card"><div class="hero">Not found</div><div class="muted">No feature with this key has any recorded spend.</div></div>'
       );
     }
     const body = renderFeature(vm, wider ? { widenedFrom: asked, days } : { days });
     reply.type('text/html; charset=utf-8');
-    return renderShell(
-      { title: `${vm.featureName} · Tokentrail`, activeTab: 'feature', days, crumbs: [overviewCrumb(days), { label: vm.featureName }] },
+    return shell(
+      { title: `${vm.featureName} · Tokentrail`, activeTab: 'feature', days, crumbs: [spendCrumb(days), { label: vm.featureName }] },
       body
     );
   });
@@ -225,15 +241,15 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // Receipts: the calls behind a cost, and how they were attributed.
   const notFound = (reply: FastifyReply, days: number, what: string) => {
     reply.code(404).type('text/html; charset=utf-8');
-    return renderShell(
-      { title: 'Not found', days, activeTab: 'receipt', crumbs: [overviewCrumb(days), { label: 'Not found' }] },
+    return shell(
+      { title: 'Not found', days, activeTab: 'receipt', crumbs: [spendCrumb(days), { label: 'Not found' }] },
       `<div class="card"><div class="hero">Not found</div><div class="muted">${escapeHtml(what)}</div></div>`
     );
   };
   // `crumbs` runs from the Overview to the page; the last is the page itself.
   const receiptPage = (reply: FastifyReply, title: string, body: string, crumbs: Crumb[], scripts?: string[]) => {
     reply.type('text/html; charset=utf-8');
-    return renderShell({ title: `${title} · Receipt · Tokentrail`, days: opts.defaultDays, activeTab: 'receipt', crumbs, scripts }, body);
+    return shell({ title: `${title} · Receipt · Tokentrail`, days: opts.defaultDays, activeTab: 'receipt', crumbs, scripts }, body);
   };
 
   app.get<{ Params: { id: string } }>('/session/:id', async (req, reply) => {
@@ -248,7 +264,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       reply,
       name,
       renderSessionReceipt(vm, { afterHead: trail ? renderSessionTrail(trail, { filtered: Boolean(vm.filter) }) : '' }),
-      [overviewCrumb(opts.defaultDays), { label: name }],
+      [spendCrumb(opts.defaultDays), { label: name }],
       trail ? ['session-trail.js'] : []
     );
   });
@@ -262,7 +278,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       'Call',
       renderCallDetail({ sessionId: req.params.id, sessionTitle: found.sessionTitle, sessionCopilot: found.sessionCopilot, call: found.call, file: found.file, lines }),
       [
-        overviewCrumb(opts.defaultDays),
+        spendCrumb(opts.defaultDays),
         { label: sessionName(found.sessionTitle, found.sessionCopilot), href: `/session/${encodeURIComponent(req.params.id)}` },
         { label: 'Call' },
       ]
@@ -280,7 +296,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     }
     if (!vm) return notFound(reply, asked, 'No feature with this key has any recorded spend.');
     return receiptPage(reply, vm.name, renderScopeReceipt(vm, wider ? { widenedFrom: asked } : {}), [
-      overviewCrumb(days),
+      spendCrumb(days),
       { label: vm.name, href: `/feature/${encodeURIComponent(req.params.key)}${daysQuery(days)}` },
       { label: 'Receipt' },
     ]);
@@ -291,7 +307,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const vm = buildScopeReceipt(getDb(), { kind: 'project', projectKey: req.params.key, days });
     if (!vm) return notFound(reply, days, 'No project with this key.');
     return receiptPage(reply, vm.name, renderScopeReceipt(vm), [
-      overviewCrumb(days),
+      spendCrumb(days),
       { label: vm.name, href: `/project/${encodeURIComponent(req.params.key)}${daysQuery(days)}` },
       { label: 'Receipt' },
     ]);
@@ -306,7 +322,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const vm = repo && Number.isInteger(n) && n > 0 ? buildPrReceipt(getDb(), { repo, number: n, featureKey: feature, days }) : null;
     if (!vm) return notFound(reply, opts.defaultDays, 'No sessions led to this PR.');
     return receiptPage(reply, `#${vm.number}`, renderPrReceipt(vm), [
-      overviewCrumb(days ?? opts.defaultDays),
+      spendCrumb(days ?? opts.defaultDays),
       { label: `PR #${vm.number}` },
     ]);
   });
@@ -316,24 +332,28 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const vm = buildProjectDetail(getDb(), { projectKey: req.params.key, days });
     if (!vm) {
       reply.code(404).type('text/html; charset=utf-8');
-      return renderShell(
-        { title: 'Project not found', days, crumbs: [overviewCrumb(days), { label: 'Not found' }] },
+      return shell(
+        { title: 'Project not found', days, crumbs: [spendCrumb(days), { label: 'Not found' }] },
         '<div class="card"><div class="hero">Not found</div></div>'
       );
     }
     const body = renderProject(vm);
     reply.type('text/html; charset=utf-8');
-    return renderShell(
-      { title: `${vm.projectName} · Tokentrail`, activeTab: 'project', days, crumbs: [overviewCrumb(days), { label: vm.projectName }] },
+    return shell(
+      { title: `${vm.projectName} · Tokentrail`, activeTab: 'project', days, crumbs: [spendCrumb(days), { label: vm.projectName }] },
       body
     );
   });
 
-  app.get('/today', async (_req, reply) => {
+  // Today is home. A window or source in the query means an old Overview
+  // link (Spend lives at /spend now), so it goes there instead.
+  app.get('/', async (req, reply) => {
+    const q = req.query as Record<string, unknown> | undefined;
+    if (q && (q.days !== undefined || q.source !== undefined)) return moved('/spend')(req, reply);
     if (opts.freshen !== false) freshenIfStale();
     const vm = buildTodayVM(getDb(), { hidden: hiddenProjectPatterns() });
     reply.type('text/html; charset=utf-8');
-    return renderShell(
+    return shell(
       { title: 'Today · Tokentrail', activeTab: 'today', days: opts.defaultDays },
       renderToday(vm)
     );
@@ -341,29 +361,33 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   app.get('/welcome', async (_req, reply) => {
     reply.type('text/html; charset=utf-8');
-    return renderShell(
+    return shell(
       { title: 'Welcome · Tokentrail', activeTab: 'welcome', days: opts.defaultDays },
-      renderTrailMap({ mode: 'welcome', setupStatus: readSetupStatus() }),
+      renderTrailMap({ mode: 'welcome', setupStatus: readSetupStatus(), firstLook: weekLook(getDb(), hiddenProjectPatterns()) }),
     );
   });
 
-  app.get('/worth-a-look', async (req, reply) => {
+  app.get('/findings', async (req, reply) => {
     const showDismissed = parseShowDismissed(req.query);
     const vm = buildWorthALook(getDb(), { showDismissed, hidden: hiddenProjectPatterns() });
     reply.type('text/html; charset=utf-8');
-    return renderShell(
-      { title: 'Worth a look · Tokentrail', activeTab: 'worth-a-look', days: opts.defaultDays, showDismissed },
+    return shell(
+      { title: 'Findings · Tokentrail', activeTab: 'findings', days: opts.defaultDays, showDismissed },
       renderWorthALook(vm)
     );
   });
 
-  app.get('/meter', async (_req, reply) => {
+  app.get('/limits', async (_req, reply) => {
     reply.type('text/html; charset=utf-8');
-    return renderShell(
-      { title: 'Meter audit · Tokentrail', activeTab: 'meter', days: opts.defaultDays },
+    return shell(
+      { title: 'Limits · Tokentrail', activeTab: 'limits', days: opts.defaultDays },
       renderMeter(meterAudit(getDb()), planFit(getDb()))
     );
   });
+
+  app.get('/today', moved('/'));
+  app.get('/worth-a-look', moved('/findings'));
+  app.get('/meter', moved('/limits'));
 
   app.get('/api/meter', async () => ({ schema: 'tokentrail.meter.v1', estimated: true, ...meterAudit(getDb()) }));
 
@@ -464,7 +488,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const vm = buildSettingsVM(getDb());
     const body = renderSettings(vm);
     reply.type('text/html; charset=utf-8');
-    return renderShell({ title: 'Tokentrail · Settings', activeTab: 'settings', days: opts.defaultDays }, body);
+    return shell({ title: 'Tokentrail · Settings', activeTab: 'settings', days: opts.defaultDays }, body);
   });
 
   app.get('/api/settings', async () => buildSettingsVM(getDb()));

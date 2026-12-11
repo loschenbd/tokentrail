@@ -300,7 +300,7 @@ describe('tokentrail demo, end to end', () => {
       const { buildServer } = await import('../src/dashboard/server.js');
       const { getDb } = await import('../src/db/db.js');
       const app = buildServer({ defaultDays: 30, authToken: null, freshen: false });
-      for (const url of ['/', '/today']) assert.equal((await app.inject({ url })).statusCode, 200);
+      for (const url of ['/', '/spend']) assert.equal((await app.inject({ url })).statusCode, 200);
       await new Promise((r) => setTimeout(r, 800));
       await app.close();
       assert.equal((getDb().prepare(`SELECT COUNT(*) AS n FROM ingest_file_state`).get() as { n: number }).n, 0);

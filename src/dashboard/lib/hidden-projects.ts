@@ -1,4 +1,5 @@
 import type DatabaseType from 'better-sqlite3';
+import { CURRENT_DAYS } from '../../../config/anomaly.js';
 import { readSettings } from '../../lib/settings.js';
 import { bucketProject } from './project-bucket.js';
 
@@ -23,6 +24,11 @@ export function normalizeProjectToken(s: string): string {
 /** Normalized hiddenProjects patterns from settings.json. */
 export function hiddenProjectPatterns(): string[] {
   return readSettings().hiddenProjects.map(normalizeProjectToken).filter((p) => p.length > 0);
+}
+
+/** Anomaly kinds muted in settings.json (mutedAnomalyKinds). */
+export function mutedAnomalyKinds(): string[] {
+  return readSettings().mutedAnomalyKinds ?? [];
 }
 
 export function matchesHiddenPattern(patterns: string[], ...values: Array<string | null | undefined>): boolean {
@@ -89,16 +95,36 @@ export function anomalyVisiblePredicate(hiddenKeys: string[]): string {
  * dismissed clause but dropped the visibility one). The project detail page
  * passes empty hiddenKeys on purpose: it is already scoped to one project's
  * feature_keys, so hidden-project filtering is a no-op there, but it still
- * shares the dismissed semantics. Pass includeDismissed to keep dismissed rows
- * (still visibility-filtered), e.g. Worth a look's "Show dismissed" toggle.
+ * shares the dismissed semantics. Settled anomalies (resolved_at) are never
+ * shown, and snoozed ones only alongside dismissed ones. Pass
+ * includeDismissed to keep dismissed and snoozed rows (still
+ * visibility-filtered), e.g. Worth a look's "Show dismissed" toggle.
  * Always truthy.
  */
 export function shownAnomalyPredicate(
   hiddenKeys: string[],
   opts: { includeDismissed?: boolean } = {}
 ): string {
-  const visible = anomalyVisiblePredicate(hiddenKeys);
-  return opts.includeDismissed ? visible : `dismissed_at IS NULL AND ${visible}`;
+  const live = `resolved_at IS NULL AND ${anomalyVisiblePredicate(hiddenKeys)}`;
+  return opts.includeDismissed ? live : `dismissed_at IS NULL AND ${NOT_SNOOZED} AND ${live}`;
+}
+
+const NOW_ISO = `strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`;
+const NOT_SNOOZED = `(snoozed_until IS NULL OR snoozed_until <= ${NOW_ISO})`;
+
+/** Set aside by hand: dismissed, or snoozed for now. */
+export const SET_ASIDE_ANOMALY = `(dismissed_at IS NOT NULL OR NOT ${NOT_SNOOZED})`;
+
+/**
+ * The anomalies the menu bar and Today count: shown, medium or high
+ * severity, not of a muted kind, and dated within CURRENT_DAYS or raised or
+ * reopened within them. The Worth a look page still lists the rest.
+ */
+export function currentAnomalyPredicate(hiddenKeys: string[], mutedKinds: string[] = []): string {
+  const since = `strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-${CURRENT_DAYS} days')`;
+  const muted = mutedKinds.length > 0 ? ` AND kind NOT IN (${mutedKinds.map(sqlQuote).join(', ')})` : '';
+  return `${shownAnomalyPredicate(hiddenKeys)} AND severity IN ('medium', 'high')${muted}
+    AND (date >= date('now', 'localtime', '-${CURRENT_DAYS - 1} days') OR raised_at >= ${since} OR reopened_at >= ${since})`;
 }
 
 /** LIKE-escape for user patterns interpolated into NOT LIKE fragments. */

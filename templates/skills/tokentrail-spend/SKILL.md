@@ -89,7 +89,8 @@ the numbers yourself. All commands accept `--help`.
 - `tokentrail prs <session-id-prefix>` — PRs linked to one session, with its receipt: the session's estimated spend
   up to each merged PR, on commits outside merged PRs, and after its last commit
 - `tokentrail anomaly list` — currently-active anomalies (see kinds below)
-- `tokentrail anomaly dismiss <id>` — dismiss one
+- `tokentrail anomaly dismiss <id>` — dismiss one; `snooze <id> --days 7` hides it for a while,
+  `mute <kind>` leaves a kind out of the menu bar (only when the user asks)
 - `tokentrail export --focus --days 30` — the ledger as a FinOps FOCUS 1.5 CSV, for FinOps tools
 
 `--json` and `--csv` leave out the projects the user has hidden. The text
@@ -119,7 +120,8 @@ default path is `<tokentrail-repo>/data/tracker.db`, overridable via
 - `work_units` — one row per `(repo, branch)`, with `feature_key` + enriched name
 - `feature_rollups` — daily aggregates per `(date, feature_key)`; the dashboard reads this
 - `sessions` — session metadata and per-session feature overrides
-- `anomalies` — flagged spike rollups; `dismissed_at IS NULL` for active
+- `anomalies` — flagged spend and mechanical waste; active means `dismissed_at IS NULL AND resolved_at IS NULL`
+  and `snoozed_until` empty or past (prefer `tokentrail anomaly list --json`)
 
 Example — "which features had the biggest day this week":
 
@@ -132,7 +134,12 @@ ORDER BY total_cost_usd DESC LIMIT 10;
 
 ## Anomaly kinds
 
-Five kinds get flagged; treat them differently when answering:
+Six kinds get flagged; treat them differently when answering. Each carries
+a `severity` (low, medium, high: by dollar impact against a typical week),
+a `state` (new, raised, reopened, ongoing), and, for mechanical waste
+(`runaway_agent`, `cache_rebuild`), `extraUsd`, what a mechanical fix would
+have saved, with the `fix`. Lead with high and with mechanical waste; mention
+low ones only if asked. Say "extra" or "more than needed", not "wasted".
 
 - `spike_day` — a day's total cost was N× the prior week's typical day.
   Real outliers; surface without filtering.
@@ -152,6 +159,11 @@ Five kinds get flagged; treat them differently when answering:
   of the weekly limit than the weeks before. Present it as a correlation,
   never as proof the limit changed; `tokentrail meter` shows the model mix,
   cache split and entry points that may explain it.
+- `cache_rebuild` — over the last 7 days, calls wrote a large context to the
+  cache again instead of reading it: after a pause past the cache lifetime,
+  a resume, or a model or settings change mid-session. One rolling finding,
+  priced as the extra over a warm cache, with the sessions behind it.
+  `tokentrail context` breaks the rebuilds down by cause.
 
 ## What NOT to do
 

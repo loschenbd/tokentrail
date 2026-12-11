@@ -9,7 +9,7 @@ import { bucketProject } from '../dashboard/lib/project-bucket.js';
 import { buildFeatureDetail } from '../dashboard/data/feature.js';
 import { costPerPrJson } from '../dashboard/data/pr-receipts.js';
 import { buildLimits, HIDDEN_PROJECTS_NAME } from '../commands/limits.js';
-import { buildAnomalyList } from '../commands/anomaly.js';
+import { buildAnomalyList, mutedKindsSafe } from '../commands/anomaly.js';
 import { ESTIMATE_NOTE } from '../lib/output-format.js';
 import { median } from '../lib/stats.js';
 import { Namer } from './names.js';
@@ -110,8 +110,10 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'active_anomalies',
     title: 'Active anomalies',
     description:
-      'Spend anomalies not yet dismissed: spike days, features burning faster than usual, hot sessions, and ' +
-      'runaway subagent or Workflow runs, with the estimated amount and how far above its baseline it ran.',
+      'Anomalies not yet dismissed, snoozed or settled: spike days, features burning faster than usual, hot sessions, ' +
+      'and mechanical waste (runaway subagent or Workflow runs, cache rebuilds). Each has the estimated amount, how far ' +
+      'above its baseline it ran, a severity, where it is in its life (new, raised, reopened or ongoing) and, for ' +
+      'mechanical waste, extraUsd: what a mechanical fix would have saved, with the fix.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -496,13 +498,15 @@ function claudeLimits(ctx: ToolContext, namer: Namer, hidden: string[], args: Re
 function activeAnomalies(ctx: ToolContext, namer: Namer, hidden: string[], args: Record<string, unknown>) {
   checkKeys(args, ['limit', 'names']);
   const limit = intArg(args, 'limit', 20, 1, 100);
-  const rows = buildAnomalyList(ctx.db, hidden);
+  const rows = buildAnomalyList(ctx.db, hidden, { muted: mutedKindsSafe(), now: ctx.now?.() });
   const names = featureNames(ctx.db);
   const what: Record<string, string> = {
     spike_day: "a day's total ran well above the prior week's typical day",
     burning_feature: 'a feature is spending much faster this week than last',
     hot_session: 'one session crossed the cost threshold',
     runaway_agent: 'one subagent or Workflow run cost several times a typical big run',
+    meter_drift: 'a point of the weekly limit bought less Claude Code use than in the weeks before',
+    cache_rebuild: 'calls re-wrote a large context to the cache instead of reading it, over the last 7 days',
   };
   return {
     activeCount: rows.length,
@@ -516,6 +520,11 @@ function activeAnomalies(ctx: ToolContext, namer: Namer, hidden: string[], args:
         usd: usd(r.amount),
         baselineUsd: usd(r.baseline),
         multiplier: Number.isFinite(r.multiplier) ? Math.round(r.multiplier * 10) / 10 : null,
+        severity: r.severity,
+        state: r.state,
+        extraUsd: r.extraUsd === null ? null : usd(r.extraUsd),
+        fix: r.fix,
+        muted: r.muted,
         feature: f ? f.id : null,
         session: r.sessionId ? shortId(r.sessionId) : null,
       };

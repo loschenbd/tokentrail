@@ -546,15 +546,16 @@ llm.command('setup').description('Interactive backend setup.').action(async () =
 
 program
   .command('anomaly')
-  .description('List, dismiss, or restore anomalies.')
-  .argument('[action]', '"list" (default), "dismiss", or "restore".')
-  .argument('[id]', 'Anomaly id when dismissing or restoring.')
+  .description('List anomalies and mechanical waste findings; dismiss, snooze, restore, or mute a kind.')
+  .argument('[action]', '"list" (default), "dismiss", "snooze", "restore", "mute" or "unmute".')
+  .argument('[target]', 'Anomaly id (dismiss, snooze, restore) or kind (mute, unmute).')
+  .option('--days <n>', 'With snooze: how long, in days (default 7).')
   .option('--json', `${JSON_HELP} With list.`)
   .option('--csv', `${CSV_HELP} With list.`)
-  .action(async (action: string | undefined, id: string | undefined, opts: { json?: boolean; csv?: boolean }) => {
+  .action(async (action: string | undefined, id: string | undefined, opts: { json?: boolean; csv?: boolean; days?: string }) => {
     const format = pickFormat(opts);
     if (!format) return;
-    const { dismissAnomaly, listAnomalies, restoreAnomaly } = await import('./commands/anomaly.js');
+    const { dismissAnomaly, listAnomalies, muteAnomalyKind, restoreAnomaly, snoozeAnomaly } = await import('./commands/anomaly.js');
     if (!action || action === 'list') {
       listAnomalies(format);
       return;
@@ -564,7 +565,16 @@ program
       process.exitCode = 1;
       return;
     }
-    if (action === 'dismiss' || action === 'restore') {
+    if (action === 'mute' || action === 'unmute') {
+      if (!id) {
+        console.error(`Usage: tokentrail anomaly ${action} <kind>`);
+        process.exitCode = 1;
+        return;
+      }
+      muteAnomalyKind(id, action === 'mute');
+      return;
+    }
+    if (action === 'dismiss' || action === 'restore' || action === 'snooze') {
       if (!id) {
         console.error(`Usage: tokentrail anomaly ${action} <id>`);
         process.exitCode = 1;
@@ -572,6 +582,7 @@ program
       }
       const n = Number.parseInt(id, 10);
       if (action === 'dismiss') dismissAnomaly(n);
+      else if (action === 'snooze') snoozeAnomaly(n, opts.days === undefined ? 7 : Number(opts.days));
       else restoreAnomaly(n);
       return;
     }

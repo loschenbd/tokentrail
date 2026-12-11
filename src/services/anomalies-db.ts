@@ -1,34 +1,84 @@
 import type DatabaseType from 'better-sqlite3';
+import { ANOMALY, ROLLING_KINDS, SETTLED_KEEP_DAYS, SEVERITY_RANK, type Severity } from '../../config/anomaly.js';
 import { agentRuns } from './agent-costs.js';
-import { detectAnomalies, type AnomalyInput } from './anomalies.js';
+import { detectAnomalies, severityOf, type AnomalyInput, type DetectedAnomaly } from './anomalies.js';
+import { rebuildCalls } from './context-costs.js';
 import { meterAudit } from './meter-audit.js';
 
 // Pull the inputs detectAnomalies needs from feature_rollups + sessions, run
-// detection, and upsert into the anomalies table. Active rows (dismissed_at
-// IS NULL) for the same UNIQUE key get overwritten; dismissed rows are left
-// untouched.
-export function computeAndPersistAnomalies(db: DatabaseType.Database): {
+// detection, and record the result in the anomalies table (persistAnomalies).
+export function computeAndPersistAnomalies(db: DatabaseType.Database, now: Date = new Date()): {
   active: number;
   preserved: number;
 } {
-  const input = buildAnomalyInput(db);
-  const detected = detectAnomalies(input);
+  const input = buildAnomalyInput(db, now);
+  return persistAnomalies(db, detectAnomalies(input), { now, weeklySpendUsd: weeklySpend(db) });
+}
 
-  // Wipe active rows; preserve dismissed ones (which keep their id).
+type StoredRow = {
+  id: number;
+  kind: string;
+  date: string;
+  feature_key: string | null;
+  session_id: string | null;
+  severity: string | null;
+  resolved_at: string | null;
+  dismissed_at: string | null;
+};
+
+/**
+ * Record one rollup's detections. An anomaly keeps its row (and id) for as
+ * long as it is detected:
+ *   - first seen: inserted with first_seen_at;
+ *   - seen again: updated, last_seen_at moves; raised_at when its severity rose;
+ *   - not seen:   settled (resolved_at), cleared SETTLED_KEEP_DAYS later unless dismissed;
+ *   - back again: reopened_at. A dismissed rolling finding returns when it
+ *     reopens or rises; a dismissed day stays dismissed.
+ * Rolling kinds (ROLLING_KINDS) are one row per kind and scope whose date
+ * moves with the window; the rest are one row per day.
+ */
+export function persistAnomalies(
+  db: DatabaseType.Database,
+  detected: DetectedAnomaly[],
+  opts: { now: Date; weeklySpendUsd: number }
+): { active: number; preserved: number } {
+  const now = opts.now.toISOString();
+  const scope = (r: { kind: string; feature_key: string | null; session_id: string | null }) =>
+    `${r.kind}\u0000${r.feature_key ?? ''}\u0000${r.session_id ?? ''}`;
+
   const tx = db.transaction(() => {
-    db.prepare(`DELETE FROM anomalies WHERE dismissed_at IS NULL`).run();
-    const upsert = db.prepare(`
-      INSERT INTO anomalies (kind, date, feature_key, session_id, amount, baseline, multiplier, reason)
-      VALUES (@kind, @date, @feature_key, @session_id, @amount, @baseline, @multiplier, @reason)
-      ON CONFLICT(kind, date, COALESCE(feature_key, ''), COALESCE(session_id, '')) DO UPDATE SET
-        amount     = excluded.amount,
-        baseline   = excluded.baseline,
-        multiplier = excluded.multiplier,
-        reason     = excluded.reason
-      WHERE anomalies.dismissed_at IS NULL
+    const stored = db
+      .prepare(`SELECT id, kind, date, feature_key, session_id, severity, resolved_at, dismissed_at FROM anomalies ORDER BY date DESC, id DESC`)
+      .all() as StoredRow[];
+    const byDay = new Map<string, StoredRow>();
+    const byScope = new Map<string, StoredRow>();
+    for (const r of stored) {
+      byDay.set(`${scope(r)}\u0000${r.date}`, r);
+      if (!byScope.has(scope(r))) byScope.set(scope(r), r);
+    }
+
+    const insert = db.prepare(`
+      INSERT INTO anomalies (kind, date, feature_key, session_id, amount, baseline, multiplier, reason,
+                             severity, extra_usd, evidence_json, first_seen_at, last_seen_at)
+      VALUES (@kind, @date, @feature_key, @session_id, @amount, @baseline, @multiplier, @reason,
+              @severity, @extra_usd, @evidence_json, @now, @now)
     `);
+    const update = db.prepare(`
+      UPDATE anomalies SET
+        date = @date, amount = @amount, baseline = @baseline, multiplier = @multiplier, reason = @reason,
+        severity = @severity, extra_usd = @extra_usd, evidence_json = @evidence_json,
+        last_seen_at = @now, resolved_at = NULL,
+        reopened_at = CASE WHEN @reopened THEN @now ELSE reopened_at END,
+        raised_at   = CASE WHEN @raised THEN @now ELSE raised_at END,
+        dismissed_at = CASE WHEN @undismiss THEN NULL ELSE dismissed_at END
+      WHERE id = @id
+    `);
+    const seen = new Set<number>();
     for (const a of detected) {
-      upsert.run({
+      const severity = severityOf(a.impact_usd, opts.weeklySpendUsd);
+      const rolling = ROLLING_KINDS.has(a.kind);
+      const row = rolling ? byScope.get(scope(a)) : byDay.get(`${scope(a)}\u0000${a.date}`);
+      const values = {
         kind: a.kind,
         date: a.date,
         feature_key: a.feature_key,
@@ -37,17 +87,51 @@ export function computeAndPersistAnomalies(db: DatabaseType.Database): {
         baseline: a.baseline,
         multiplier: Number.isFinite(a.multiplier) ? a.multiplier : 9999,
         reason: a.reason,
+        severity,
+        extra_usd: a.extra_usd,
+        evidence_json: a.evidence ? JSON.stringify(a.evidence) : null,
+        now,
+      };
+      if (!row || seen.has(row.id)) {
+        const id = Number(insert.run(values).lastInsertRowid);
+        seen.add(id);
+        continue;
+      }
+      seen.add(row.id);
+      const reopened = row.resolved_at !== null;
+      const raised = !reopened && SEVERITY_RANK[severity] > SEVERITY_RANK[(row.severity ?? 'low') as Severity];
+      update.run({
+        ...values,
+        id: row.id,
+        reopened: reopened ? 1 : 0,
+        raised: raised ? 1 : 0,
+        undismiss: rolling && row.dismissed_at !== null && (reopened || raised) ? 1 : 0,
       });
     }
+
+    const settle = db.prepare(`UPDATE anomalies SET resolved_at = ? WHERE id = ?`);
+    for (const r of stored) {
+      if (!seen.has(r.id) && r.resolved_at === null) settle.run(now, r.id);
+    }
+    const keepFrom = new Date(opts.now.getTime() - SETTLED_KEEP_DAYS * 86_400_000).toISOString();
+    db.prepare(`DELETE FROM anomalies WHERE resolved_at IS NOT NULL AND resolved_at < ? AND dismissed_at IS NULL`).run(keepFrom);
   });
   tx();
 
-  const active = (db.prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE dismissed_at IS NULL`).get() as { n: number }).n;
+  const active = (db.prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE dismissed_at IS NULL AND resolved_at IS NULL`).get() as { n: number }).n;
   const preserved = (db.prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE dismissed_at IS NOT NULL`).get() as { n: number }).n;
   return { active, preserved };
 }
 
-function buildAnomalyInput(db: DatabaseType.Database): AnomalyInput {
+// A typical week's spend: the last four weeks' rollups, averaged.
+function weeklySpend(db: DatabaseType.Database): number {
+  const r = db
+    .prepare(`SELECT COALESCE(SUM(total_cost_usd), 0) AS total FROM feature_rollups WHERE date >= date('now', 'localtime', '-27 days')`)
+    .get() as { total: number };
+  return r.total / 4;
+}
+
+function buildAnomalyInput(db: DatabaseType.Database, now: Date): AnomalyInput {
   // Daily totals: sum cost across all rollups per date.
   const dailyTotals = db
     .prepare(`SELECT date, SUM(total_cost_usd) AS total FROM feature_rollups GROUP BY date ORDER BY date`)
@@ -120,9 +204,16 @@ function buildAnomalyInput(db: DatabaseType.Database): AnomalyInput {
       hasOverride: s.hasOverride === 1,
     })),
     labeledWorkUnitBranches,
-    agentRuns: agentRuns(db, new Date(Date.now() - 30 * 86_400_000).toISOString()),
+    agentRuns: agentRuns(db, new Date(now.getTime() - 30 * 86_400_000).toISOString()),
     meter: meterComparison(db),
+    rebuilds: rebuildCalls(db, { since: new Date(now.getTime() - ANOMALY.cacheRebuild.windowDays * 86_400_000), now }),
+    today: localDay(now),
   };
+}
+
+function localDay(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 // Never lets the audit break the other anomalies (an older DB, say).

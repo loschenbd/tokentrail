@@ -102,6 +102,25 @@ export function runMigrations(db: Database.Database): void {
     // trailer naming the session) or 'activity' (made in the session's repo
     // while it was working). NULL on rows from before this column.
     addColumnIfMissing(db, 'session_commits', 'link_source', 'TEXT');
+    // An anomaly's life across rollups (services/anomalies-db.ts): when it
+    // was first and last detected, when it stopped being detected, came
+    // back or grew more severe, the extra a mechanical fix would have saved,
+    // the sessions behind it, and a snooze. Rows from before this kept no
+    // history; they start from their insert time.
+    addColumnIfMissing(db, 'anomalies', 'first_seen_at', 'TEXT');
+    addColumnIfMissing(db, 'anomalies', 'last_seen_at', 'TEXT');
+    addColumnIfMissing(db, 'anomalies', 'resolved_at', 'TEXT');
+    addColumnIfMissing(db, 'anomalies', 'reopened_at', 'TEXT');
+    addColumnIfMissing(db, 'anomalies', 'severity', 'TEXT');
+    addColumnIfMissing(db, 'anomalies', 'raised_at', 'TEXT');
+    addColumnIfMissing(db, 'anomalies', 'extra_usd', 'REAL');
+    addColumnIfMissing(db, 'anomalies', 'evidence_json', 'TEXT');
+    addColumnIfMissing(db, 'anomalies', 'snoozed_until', 'TEXT');
+    db.exec(`
+      UPDATE anomalies SET first_seen_at = COALESCE(first_seen_at, strftime('%Y-%m-%dT%H:%M:%SZ', created_at)),
+                           last_seen_at  = COALESCE(last_seen_at, strftime('%Y-%m-%dT%H:%M:%SZ', created_at))
+      WHERE first_seen_at IS NULL OR last_seen_at IS NULL
+    `);
     // git stash entries are commits too ("index on main: …", "untracked
     // files on main: …"); older scans picked them up through refs/stash and
     // their subjects could read as squash-merged PRs. GLOB is

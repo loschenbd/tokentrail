@@ -92,8 +92,9 @@ type Session = {
   label?: { key: string; name: string };
   // Not scanned for commits yet: the daemon hasn't reached it.
   unscanned?: boolean;
-  // A long pause, after which the cache has to be written again.
-  pause?: boolean;
+  // A long pause, after which the cache has to be written again; a number
+  // spreads that many over the session's main thread.
+  pause?: boolean | number;
   // Left overnight: the session page collapses the gap and marks the rebuild after it.
   overnight?: boolean;
   fast?: number;
@@ -193,6 +194,21 @@ SESSIONS.push(
   },
   { title: 'Profile the tile decoder', project: P.scratch, branch: null, daysAgo: 0, hour: 0, calls: 30, hourCache: true, endsAgoMin: 40 },
   { title: 'Water the planner seedlings', project: P.garden, branch: 'feat/planner', daysAgo: 0, hour: 0, calls: 10, endsAgoMin: 1 },
+);
+
+// Mechanical waste for Worth a look, appended last for the same reason:
+// sessions left idle between meetings, so the cache is written again after
+// each pause (a cache-rebuild finding), and everyday subagent runs that the
+// benchmark's runaway subagent is measured against.
+SESSIONS.push(
+  {
+    title: 'Review open pull requests between meetings', project: P.atlas, branch: 'main', daysAgo: 1, hour: 9, calls: 110, pause: 5,
+    agents: [{ type: 'general-purpose', calls: 24, description: 'Check the review notes against the tests' }],
+  },
+  {
+    title: 'Answer support questions through the afternoon', project: P.lanterns, branch: 'main', daysAgo: 5, hour: 13, calls: 90, pause: 3,
+    agents: [{ type: 'general-purpose', calls: 18, description: 'Collect the open support threads' }],
+  },
 );
 
 /** The session the demo's statusline "reported" on: see demoCacheReports. */
@@ -300,7 +316,13 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
       let t = start;
       let context = s.context ?? pick(30_000, 60_000);
       const agentContext = new Map<string, number>();
-      const pauseAt = s.pause ? Math.floor(slots.length * 0.6) : -1;
+      const pauseAt = new Set<number>();
+      if (s.pause === true) pauseAt.add(Math.floor(slots.length * 0.6));
+      for (let p = 1; typeof s.pause === 'number' && p <= s.pause; p++) {
+        // On main-thread calls, like the overnight rebuild below.
+        const from = Math.floor((slots.length * p) / (s.pause + 1));
+        pauseAt.add(slots.findIndex((sl, i) => i >= from && !sl.agent));
+      }
       // On a main-thread call, so the rebuild is the whole prompt, not a subagent's.
       const overnightAt = s.overnight ? slots.findIndex((sl, i) => i >= Math.floor(slots.length * 0.45) && !sl.agent) : -1;
       const fastFrom = s.fast ? slots.length - s.fast : Infinity;
@@ -309,7 +331,7 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
       slots.forEach((slot, i) => {
         t += (gap * (0.4 + rand() * 1.2)) * 1000;
         let rebuild = false;
-        if (i === pauseAt) {
+        if (pauseAt.has(i)) {
           t += 22 * 60_000; // past the 5-minute cache: the next call writes it all again
           rebuild = true;
         }
@@ -469,6 +491,37 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
   seedLimitReadings(db, now);
   const usd = events.reduce((n, e) => n + e.estimated_cost_usd, 0);
   return { sessions: SESSIONS.length + COPILOT.length, events: events.length, usd: Math.round(usd * 100) / 100 };
+}
+
+/**
+ * After the demo's one rollup, give its findings the history a daemon would
+ * have built up, so Worth a look shows each state: first seen on their own
+ * day rather than all at once, the oldest dismissed, one snoozed, the cache
+ * rebuilds reopened after they settled, and the biggest day raised to high.
+ */
+export function seedDemoFindingStates(db: DatabaseType.Database, now: Date = new Date()): void {
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const day = 86_400_000;
+  const nowMs = now.getTime();
+  const tx = db.transaction(() => {
+    // Seen on the evening of its own day; rolling findings three days ago.
+    db.prepare(
+      `UPDATE anomalies SET first_seen_at = CASE
+         WHEN kind IN ('burning_feature', 'cache_rebuild') THEN ?
+         ELSE strftime('%Y-%m-%dT%H:%M:%SZ', date || ' 20:00:00', 'utc') END`
+    ).run(iso(nowMs - 3 * day));
+    const spikes = db.prepare(`SELECT id FROM anomalies WHERE kind = 'spike_day' ORDER BY date`).all() as Array<{ id: number }>;
+    if (spikes.length >= 3) {
+      db.prepare(`UPDATE anomalies SET dismissed_at = ? WHERE id = ?`).run(iso(nowMs - 20 * day), spikes[0]!.id);
+      db.prepare(`UPDATE anomalies SET snoozed_until = ? WHERE id = ?`).run(iso(nowMs + 3 * day), spikes[1]!.id);
+    }
+    const biggest = db.prepare(`SELECT id, first_seen_at AS seen FROM anomalies WHERE kind = 'spike_day' AND severity = 'high' ORDER BY amount DESC LIMIT 1`).get() as
+      | { id: number; seen: string }
+      | undefined;
+    if (biggest) db.prepare(`UPDATE anomalies SET raised_at = ? WHERE id = ?`).run(iso(Date.parse(biggest.seen) + 2 * 3_600_000), biggest.id);
+    db.prepare(`UPDATE anomalies SET first_seen_at = ?, reopened_at = ? WHERE kind = 'cache_rebuild'`).run(iso(nowMs - 12 * day), iso(nowMs - day));
+  });
+  tx();
 }
 
 // The weekly limit resets this long after `now`.

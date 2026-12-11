@@ -189,12 +189,16 @@ describe('--json / --csv on the reporting commands', () => {
 
   test('anomaly list --json / --csv leaves hidden projects out', async () => {
     const j = parseEnvelope(await captureStdout(() => listAnomalies('json')), 'anomalies');
-    const rows = j.anomalies as Array<{ featureKey: string | null; multiplier: number | null }>;
+    const rows = j.anomalies as Array<{ featureKey: string | null; multiplier: number | null; kind: string; severity: string; extraUsd: number | null }>;
     assert.equal(rows.length, 2);
     assert.ok(!rows.some((r) => r.featureKey === 'quiet'));
+    const runaway = rows.find((r) => r.kind === 'runaway_agent')!;
+    assert.equal(runaway.severity, 'high');
+    assert.equal(runaway.extraUsd, 2.8);
     const { comment, header } = csvParts(await captureStdout(() => listAnomalies('csv')));
     assertCsvComment(comment);
     assert.deepEqual(header.slice(0, 3), ['id', 'kind', 'date']);
+    for (const h of ['severity', 'state', 'extra_usd', 'muted', 'fix']) assert.ok(header.includes(h), `csv has ${h}`);
     // Text mode lists the same two, then the hidden note.
     const text = (await captureStdout(() => listAnomalies())).trimEnd().split('\n');
     assert.equal(text.filter((l) => l.startsWith('#')).length, 2);

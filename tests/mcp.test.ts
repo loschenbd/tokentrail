@@ -224,6 +224,20 @@ describe('tokentrail mcp', () => {
       assert.ok(!anomalies.text.includes('quiet'));
     });
 
+    test('active_anomalies carries severity, state, the extra and the fix for mechanical waste', () => {
+      const rows = call(server, 'active_anomalies', {}).data.anomalies as Array<Record<string, unknown>>;
+      const runaway = rows.find((r) => r.kind === 'runaway_agent')!;
+      assert.equal(runaway.severity, 'high');
+      assert.equal(runaway.state, 'new');
+      assert.equal(runaway.extraUsd, 2.8);
+      assert.match(String(runaway.fix), /narrower brief/);
+      assert.equal(runaway.muted, false);
+      const burning = rows.find((r) => r.kind === 'burning_feature')!;
+      assert.equal(burning.extraUsd, null, 'unusual spend is not priced as waste');
+      assert.equal(burning.fix, null);
+      assert.equal(burning.severity, 'low', 'rows from before severity read as low');
+    });
+
     test('no transcript text: no session titles, no anomaly reasons', () => {
       const outputs = [
         call(server, 'spend_summary', { days: 7, names: true }),

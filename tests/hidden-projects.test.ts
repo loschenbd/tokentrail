@@ -105,19 +105,21 @@ describe('anomaly visibility predicates', () => {
   });
 
   test('shownAnomalyPredicate pairs the dismissed + visibility clauses', () => {
-    // Active-only (default): both clauses, so a caller cannot keep one and
-    // silently drop the other — the bug that made the menubar disagree.
+    const notSnoozed = `(snoozed_until IS NULL OR snoozed_until <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`;
+    // Active-only (default): every clause, so a caller cannot keep one and
+    // silently drop another — the bug that made the menubar disagree.
     assert.equal(
       shownAnomalyPredicate(['h']),
-      `dismissed_at IS NULL AND COALESCE(feature_key, '') NOT IN ('h')`
+      `dismissed_at IS NULL AND ${notSnoozed} AND resolved_at IS NULL AND COALESCE(feature_key, '') NOT IN ('h')`
     );
-    // includeDismissed keeps dismissed rows but STILL applies visibility.
+    // includeDismissed keeps dismissed and snoozed rows but STILL drops
+    // settled ones and applies visibility.
     assert.equal(
       shownAnomalyPredicate(['h'], { includeDismissed: true }),
-      `COALESCE(feature_key, '') NOT IN ('h')`
+      `resolved_at IS NULL AND COALESCE(feature_key, '') NOT IN ('h')`
     );
-    // No hidden projects → dismissed clause only (visibility is a no-op).
-    assert.equal(shownAnomalyPredicate([]), 'dismissed_at IS NULL AND 1=1');
+    // No hidden projects → visibility is a no-op.
+    assert.equal(shownAnomalyPredicate([]), `dismissed_at IS NULL AND ${notSnoozed} AND resolved_at IS NULL AND 1=1`);
   });
 });
 
@@ -127,8 +129,8 @@ describe('anomaly visibility parity across surfaces', () => {
     o: { date: string; featureKey: string; amount: number; dismissed?: boolean }
   ): void {
     db.prepare(
-      `INSERT INTO anomalies (kind, date, feature_key, session_id, amount, baseline, multiplier, reason, dismissed_at)
-       VALUES ('feature_spike', @date, @key, NULL, @amount, 1, 10, '10x baseline', @dismissed)`
+      `INSERT INTO anomalies (kind, date, feature_key, session_id, amount, baseline, multiplier, reason, dismissed_at, severity)
+       VALUES ('feature_spike', @date, @key, NULL, @amount, 1, 10, '10x baseline', @dismissed, 'medium')`
     ).run({ date: o.date, key: o.featureKey, amount: o.amount, dismissed: o.dismissed ? '2026-06-15T00:00:00Z' : null });
   }
 

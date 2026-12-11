@@ -74,7 +74,8 @@ export async function runDemo(opts: DemoOptions = {}): Promise<void> {
   const { closeDb, getDb } = await import('../db/db.js');
   const { resetConfigCache } = await import('../lib/config.js');
   const { writeSettings, readSettings } = await import('../lib/settings.js');
-  const { DEMO_HIDDEN_PATTERN, DEMO_PLAN, demoCacheReports, demoLimits, seedDemoLedger, writeDemoTranscripts } = await import('../demo/ledger.js');
+  const { DEMO_HIDDEN_PATTERN, DEMO_PLAN, demoCacheReports, demoLimits, seedDemoFindingStates, seedDemoLedger, writeDemoTranscripts } =
+    await import('../demo/ledger.js');
   const { runRollup } = await import('./rollup.js');
 
   closeDb();
@@ -100,6 +101,7 @@ export async function runDemo(opts: DemoOptions = {}): Promise<void> {
   } finally {
     console.log = log;
   }
+  seedDemoFindingStates(db);
   console.log(`Demo ledger: ${summary.sessions} sessions, ${summary.events.toLocaleString('en-US')} calls, ~$${summary.usd.toFixed(2)} (estimated, all made up).`);
   console.log(`  ${dir}  (${transcripts} transcript files)`);
   if (opts.serve === false) return;

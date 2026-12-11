@@ -61,6 +61,24 @@ brew install loschenbd/tokentrail/tokentrail
 tokentrail dashboard               # first run opens the onboarding wizard at /welcome
 ```
 
+Homebrew 6 and later ask two questions in a terminal. Each takes a single `y`:
+
+1. **The trust change.** Tokentrail's formula lives in its own tap, outside
+   Homebrew's, so Homebrew asks before it loads it: *Homebrew will trust and
+   load this formula: loschenbd/tokentrail/tokentrail*. That trusts this one
+   formula, not the whole tap, for your macOS account; Homebrew keeps the list
+   in `~/.homebrew/trust.json` (or `$XDG_CONFIG_HOME/homebrew/trust.json`). To read the formula first, it's
+   [Formula/tokentrail.rb](https://github.com/loschenbd/homebrew-tokentrail/blob/main/Formula/tokentrail.rb).
+2. **The install plan.** Homebrew lists Tokentrail and what it needs, such
+   as Node 20 and its libraries if you don't have them yet.
+
+Without a terminal (a script, a CI job), Homebrew asks nothing; naming the
+formula in full trusts it. Use the full name: `brew tap loschenbd/tokentrail`
+followed by `brew install tokentrail` is refused, because the short name
+trusts nothing. Homebrew then prints the `brew trust` command that fixes it.
+This was checked on Homebrew 7.0.21 with a fresh account and prefix, and a
+weekly CI job re-runs the line above on a clean macOS runner.
+
 **From source:**
 
 ```bash
@@ -280,6 +298,7 @@ session's total. All figures are estimated.
 
 ```
 tokentrail init        # One-shot setup: daemon + Claude skills + hook + Tokentrail.app menu-bar app.
+tokentrail doctor      # Check the install, such as whether `brew upgrade` will update Tokentrail.
 tokentrail ingest      # Load new usage events into the local ledger.
 tokentrail cursor      # Track Cursor AI usage (local lines + cloud account spend).
 tokentrail copilot     # Ingest GitHub Copilot CLI usage into the ledger.
@@ -530,6 +549,11 @@ Pass `--dry-run` to preview, `--force` to replace existing files. The
 skill and slash commands work in any Claude Code session — they query
 the dashboard at `tokentrail dashboard-url`, so the dashboard server must be
 running for them to return data.
+
+On a Homebrew install the links go through `$(brew --prefix)/opt/tokentrail`,
+which every `brew upgrade` points at the new version. Links made by 0.23 and
+earlier point into the versioned Cellar folder, which the upgrade deletes. The
+daemon relinks those when it starts and leaves every other link and file alone.
 
 ### `tokentrail install-hook [--repo PATH]`
 
@@ -874,6 +898,16 @@ Upgrades reach every account. After `brew upgrade` (run from any account),
 each account's daemon restarts onto the new version within a minute and
 replaces that account's copy of the menu-bar app. An account that's logged
 out catches up at its next login.
+
+`brew upgrade` updates Tokentrail only while Homebrew trusts its formula, and
+Homebrew keeps that trust per macOS account. An install from before Homebrew 6
+may not be trusted. Then `brew outdated` and `brew upgrade` skip it without
+saying so, and Tokentrail stays on its old version. `tokentrail doctor`
+checks, and prints the fix:
+
+```bash
+brew trust --formula loschenbd/tokentrail/tokentrail
+```
 
 ### Reading the numbers
 

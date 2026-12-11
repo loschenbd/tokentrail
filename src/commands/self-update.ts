@@ -5,6 +5,7 @@ import { dirname, join, parse } from 'node:path';
 
 import { currentUid } from '../lib/daemon-identity.js';
 import { pkgRoot } from '../lib/pkg-root.js';
+import { runInstallSkills, stableInstallRoot } from './install-skills.js';
 import {
   APP_NAME,
   DAEMON_LABEL,
@@ -177,12 +178,41 @@ export async function refreshMenubarApp(opts: {
   return 'updated';
 }
 
-/** Daemon-only: bring this account's app up to the install, then restart when the install changes. */
-export async function followInstalledVersion(close: () => Promise<unknown>): Promise<void> {
-  const app = await refreshMenubarApp();
-  if (app === 'updated') console.log('[daemon] menu-bar app updated to the installed version.');
+/**
+ * Skill and command links made by `tokentrail init` before 0.24 point into
+ * the versioned Cellar folder, which `brew upgrade` deletes. Relink only
+ * those, through the stable opt path; never add a link the account lacks.
+ */
+export function relinkSkills(
+  run: typeof runInstallSkills = runInstallSkills,
+  root: string = pkgRoot(),
+  exists: (p: string) => boolean = existsSync
+): number {
+  // Only a Homebrew install has a stable path to relink through. A daemon run
+  // from a source checkout leaves the account's links alone.
+  if (stableInstallRoot(root, exists) === root) return 0;
+  try {
+    return run({ repairOnly: true }).replaced.length;
+  } catch (err) {
+    console.error('[daemon] skill relink failed:', err instanceof Error ? err.message : err);
+    return 0;
+  }
+}
 
-  watchForUpgrade(runningVersion(), (installed) => {
+/** Daemon-only: bring this account's app up to the install, then restart when the install changes. */
+export async function followInstalledVersion(
+  close: () => Promise<unknown>,
+  steps: {
+    refreshApp?: () => Promise<AppRefresh>;
+    relink?: () => number;
+    watch?: typeof watchForUpgrade;
+  } = {}
+): Promise<void> {
+  const app = await (steps.refreshApp ?? refreshMenubarApp)();
+  if (app === 'updated') console.log('[daemon] menu-bar app updated to the installed version.');
+  (steps.relink ?? relinkSkills)();
+
+  (steps.watch ?? watchForUpgrade)(runningVersion(), (installed) => {
     console.log(`[daemon] tokentrail ${installed} is installed; restarting onto it.`);
     const grace = new Promise((r) => setTimeout(r, CLOSE_GRACE_MS).unref());
     Promise.race([close().catch(() => {}), grace]).finally(() => process.exit(0));

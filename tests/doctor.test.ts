@@ -1,0 +1,142 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  FORMULA,
+  brewPrefixOf,
+  trustFromJson,
+  checkBrewTrust,
+  renderDoctor,
+  doctorExitCode,
+  type BrewRun,
+} from '../src/commands/doctor.js';
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const CELLAR_ENTRY = '/opt/homebrew/Cellar/tokentrail/0.23.0/libexec/dist/src/index.js';
+const trustJson = (o: Partial<Record<'taps' | 'formulae' | 'casks' | 'commands', string[]>>) =>
+  JSON.stringify({ taps: [], formulae: [], casks: [], commands: [], ...o });
+const runner = (r: Partial<ReturnType<BrewRun>>): BrewRun => () => ({ status: 0, stdout: '', stderr: '', ...r });
+
+describe('brewPrefixOf', () => {
+  test('a Cellar install names its prefix', () => {
+    assert.equal(brewPrefixOf(CELLAR_ENTRY), '/opt/homebrew');
+    assert.equal(
+      brewPrefixOf('/Users/x/brew/Cellar/tokentrail/0.23.0/libexec/dist/src/index.js'),
+      '/Users/x/brew'
+    );
+  });
+  test('a source checkout is not a Homebrew install', () => {
+    assert.equal(brewPrefixOf('/Users/x/Projects/tokentrail/dist/src/index.js'), null);
+    assert.equal(brewPrefixOf('/Users/x/Projects/tokentrail/src/index.ts'), null);
+    // Another formula's Cellar doesn't count.
+    assert.equal(brewPrefixOf('/opt/homebrew/Cellar/node@20/20.20.2/bin/node'), null);
+  });
+});
+
+describe('trustFromJson', () => {
+  test('the formula itself', () => {
+    assert.deepEqual(trustFromJson(trustJson({ formulae: [FORMULA] })), { kind: 'trusted', by: 'formula' });
+  });
+  test('the whole tap, by name or by remote', () => {
+    assert.deepEqual(trustFromJson(trustJson({ taps: ['loschenbd/tokentrail'] })), { kind: 'trusted', by: 'tap' });
+    assert.deepEqual(
+      trustFromJson(trustJson({ taps: ['https://github.com/loschenbd/homebrew-tokentrail.git'] })),
+      { kind: 'trusted', by: 'tap' }
+    );
+    assert.deepEqual(
+      trustFromJson(trustJson({ formulae: ['https://github.com/loschenbd/homebrew-tokentrail/tokentrail'] })),
+      { kind: 'trusted', by: 'formula' }
+    );
+  });
+  test('names are case-insensitive', () => {
+    assert.deepEqual(trustFromJson(trustJson({ formulae: ['Loschenbd/Tokentrail/Tokentrail'] })), { kind: 'trusted', by: 'formula' });
+  });
+  test("other taps' entries don't count", () => {
+    assert.deepEqual(
+      trustFromJson(trustJson({ taps: ['rjyo/moshi'], formulae: ['openclaw/tap/gogcli', 'someone/tokentrail/tokentrail'] })),
+      { kind: 'untrusted' }
+    );
+    assert.deepEqual(trustFromJson(trustJson({})), { kind: 'untrusted' });
+  });
+  test('output it can\'t read is unknown, not untrusted', () => {
+    assert.equal(trustFromJson('not json').kind, 'unknown');
+    assert.equal(trustFromJson('{"taps": "oops"}').kind, 'unknown');
+  });
+});
+
+describe('checkBrewTrust', () => {
+  test('a source checkout skips the check without running brew', () => {
+    let ran = false;
+    const r = checkBrewTrust({ entry: '/Users/x/Projects/tokentrail/dist/src/index.js', run: () => { ran = true; return { status: 0, stdout: '', stderr: '' }; } });
+    assert.equal(r.kind, 'not-brew');
+    assert.equal(ran, false);
+  });
+  test("asks the brew that installed it, not whichever is on PATH, and doesn't auto-update", () => {
+    let seen = null as { cmd: string; args: string[]; env: NodeJS.ProcessEnv } | null;
+    checkBrewTrust({
+      entry: '/Users/x/brew/Cellar/tokentrail/0.23.0/libexec/dist/src/index.js',
+      run: (cmd, args, env) => { seen = { cmd, args, env }; return { status: 0, stdout: trustJson({ formulae: [FORMULA] }), stderr: '' }; },
+    });
+    assert.ok(seen);
+    assert.equal(seen!.cmd, '/Users/x/brew/bin/brew');
+    assert.deepEqual(seen!.args, ['trust', '--json=v1']);
+    assert.equal(seen!.env.HOMEBREW_NO_AUTO_UPDATE, '1');
+  });
+  test('trusted and untrusted come from the JSON', () => {
+    assert.deepEqual(checkBrewTrust({ entry: CELLAR_ENTRY, run: runner({ stdout: trustJson({ formulae: [FORMULA] }) }) }), { kind: 'trusted', by: 'formula' });
+    assert.deepEqual(checkBrewTrust({ entry: CELLAR_ENTRY, run: runner({ stdout: trustJson({}) }) }), { kind: 'untrusted' });
+  });
+  test('a Homebrew from before tap trust has no `brew trust`', () => {
+    const r = checkBrewTrust({ entry: CELLAR_ENTRY, run: runner({ status: 1, stderr: 'Error: Unknown command: brew trust' }) });
+    assert.equal(r.kind, 'no-trust-support');
+  });
+  test('any other failure is unknown, with the reason', () => {
+    const r = checkBrewTrust({ entry: CELLAR_ENTRY, run: runner({ status: 1, stderr: 'Error: something broke' }) });
+    assert.equal(r.kind, 'unknown');
+    assert.match(r.kind === 'unknown' ? r.reason : '', /something broke/);
+    const thrown = checkBrewTrust({ entry: CELLAR_ENTRY, run: () => { throw new Error('spawn ENOENT'); } });
+    assert.equal(thrown.kind, 'unknown');
+  });
+});
+
+describe('renderDoctor', () => {
+  const fix = `brew trust --formula ${FORMULA}`;
+  test('untrusted: says upgrades are skipped silently, and gives the fix', () => {
+    const out = renderDoctor({ version: '0.23.0', brew: { kind: 'untrusted' } });
+    assert.match(out, /skips/);
+    assert.ok(out.includes(fix), out);
+    assert.equal(doctorExitCode({ kind: 'untrusted' }), 1);
+  });
+  test('trusted: no fix to run', () => {
+    for (const brew of [{ kind: 'trusted', by: 'formula' }, { kind: 'trusted', by: 'tap' }] as const) {
+      const out = renderDoctor({ version: '0.23.0', brew });
+      assert.ok(!out.includes(fix), out);
+      assert.match(out, /brew upgrade/);
+      assert.equal(doctorExitCode(brew), 0);
+    }
+  });
+  test('not a Homebrew install, an old Homebrew, or unknown: no fix, exit 0', () => {
+    for (const brew of [{ kind: 'not-brew' }, { kind: 'no-trust-support' }, { kind: 'unknown', reason: 'x' }] as const) {
+      assert.ok(!renderDoctor({ version: '0.23.0', brew }).includes(fix));
+      assert.equal(doctorExitCode(brew), 0);
+    }
+  });
+});
+
+describe('tokentrail doctor (CLI)', () => {
+  test('from a source checkout: --json says it is not a Homebrew install, exit 0', () => {
+    const r = spawnSync(process.execPath, ['--import', 'tsx', join(repoRoot, 'src', 'index.ts'), 'doctor', '--json'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.schema, 'tokentrail.doctor.v1');
+    const check = j.checks.find((c: { id: string }) => c.id === 'brew-trust');
+    assert.equal(check.status, 'skip');
+    assert.equal(check.result.kind, 'not-brew');
+  });
+});

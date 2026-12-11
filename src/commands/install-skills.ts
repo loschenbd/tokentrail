@@ -19,7 +19,27 @@ export type InstallSkillsOptions = {
   claudeHome?: string;
   /** Override templates source (for tests). */
   templatesDir?: string;
+  /** Only relink our own links that point into an old Homebrew Cellar
+   *  version; create nothing else. The daemon runs this at start. */
+  repairOnly?: boolean;
 };
+
+// On a Homebrew install pkgRoot() is the versioned Cellar libexec, which the
+// next `brew upgrade` deletes. A link made through it dangles after that.
+const VERSIONED_CELLAR_LIBEXEC = /^(.*)\/Cellar\/tokentrail\/[^/]+\/libexec\/?$/;
+// A link into a versioned tokentrail Cellar can only have come from us.
+const OUR_CELLAR_LINK = /\/Cellar\/tokentrail\/[^/]+\/libexec\/templates\//;
+
+/**
+ * The install root to link through: on Homebrew, the prefix's
+ * `opt/tokentrail/libexec`, which every upgrade repoints at the new version.
+ */
+export function stableInstallRoot(root: string, exists: (p: string) => boolean = existsSync): string {
+  const m = root.match(VERSIONED_CELLAR_LIBEXEC);
+  if (!m) return root;
+  const opt = join(m[1]!, 'opt', 'tokentrail', 'libexec');
+  return exists(opt) ? opt : root;
+}
 
 export type InstallSkillsResult = {
   linked: string[];
@@ -28,9 +48,14 @@ export type InstallSkillsResult = {
   replaced: string[];
 };
 
+/** Where links point by default: the templates under the stable install root. */
+export function defaultTemplatesDir(root: string = pkgRoot(), exists: (p: string) => boolean = existsSync): string {
+  return join(stableInstallRoot(root, exists), 'templates');
+}
+
 export function runInstallSkills(opts: InstallSkillsOptions = {}): InstallSkillsResult {
   const claudeHome = opts.claudeHome ?? join(homedir(), '.claude');
-  const templatesDir = opts.templatesDir ?? join(pkgRoot(), 'templates');
+  const templatesDir = opts.templatesDir ?? defaultTemplatesDir();
 
   const result: InstallSkillsResult = {
     linked: [],
@@ -68,7 +93,8 @@ function installFromDir(
     console.warn(`[tokentrail] templates dir missing: ${srcRoot}`);
     return;
   }
-  if (!opts.dryRun) mkdirSync(dstRoot, { recursive: true });
+  if (!opts.dryRun && !opts.repairOnly) mkdirSync(dstRoot, { recursive: true });
+  if (opts.repairOnly && !existsSync(dstRoot)) return;
 
   for (const name of readdirSync(srcRoot)) {
     const src = join(srcRoot, name);
@@ -92,19 +118,26 @@ function installSymlink(
     /* no entry — proceed to create */
   }
 
-  if (existing) {
-    if (existing.isSymbolicLink()) {
-      try {
-        if (readlinkSync(dst) === src) {
-          console.log(`[ok] ${label} already linked: ${dst}`);
-          result.alreadyLinked.push(dst);
-          return;
-        }
-      } catch {
-        /* unreadable symlink — fall through to replace */
+  let ours = false;
+  if (existing?.isSymbolicLink()) {
+    try {
+      const target = readlinkSync(dst);
+      if (target === src) {
+        if (!opts.repairOnly) console.log(`[ok] ${label} already linked: ${dst}`);
+        result.alreadyLinked.push(dst);
+        return;
       }
+      ours = OUR_CELLAR_LINK.test(target);
+    } catch {
+      /* unreadable symlink — fall through to replace */
     }
-    if (!opts.force) {
+  }
+  if (opts.repairOnly && !ours) return;
+
+  if (existing) {
+    if (ours) {
+      console.log(`[fix] ${dst} pointed into a Homebrew folder that \`brew upgrade\` deletes; relinking.`);
+    } else if (!opts.force) {
       console.log(`[skip] ${dst} exists — pass --force to replace.`);
       result.skipped.push(dst);
       return;

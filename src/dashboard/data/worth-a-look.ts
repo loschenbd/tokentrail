@@ -30,12 +30,16 @@ export type WorthALookVM = {
     fix: string | null;
     // The sessions behind a finding that spans several (cache rebuilds), costliest first.
     sessions: string[];
+    // Its kind is muted: the menu bar and Today leave it out.
+    muted: boolean;
   }>;
 };
 
 export type BuildWorthALookOptions = {
   showDismissed: boolean;
   hidden?: string[];
+  // settings.json mutedAnomalyKinds.
+  muted?: string[];
   now?: Date;
 };
 
@@ -66,6 +70,7 @@ export function buildWorthALook(
   const hiddenKeys = hiddenFeatureKeys(db, opts.hidden ?? []);
   const visibleSql = anomalyVisiblePredicate(hiddenKeys);
   const now = opts.now ?? new Date();
+  const muted = new Set(opts.muted ?? []);
 
   const dismissedCount = (db
     .prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE ${SET_ASIDE_ANOMALY} AND resolved_at IS NULL AND ${visibleSql}`)
@@ -121,6 +126,7 @@ export function buildWorthALook(
       extraUsd: r.extraUsd,
       fix: fixFor(r.kind, evidenceOf(r)),
       sessions: sessionsOf(evidenceOf(r)),
+      muted: muted.has(r.kind),
     })),
   };
 }

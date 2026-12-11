@@ -540,6 +540,10 @@ export function seedDemoFindingStates(db: DatabaseType.Database, now: Date = new
     // The retry loop, first seen the evening it ran.
     const loopEvening = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2, 20).getTime();
     db.prepare(`UPDATE anomalies SET first_seen_at = ? WHERE kind = 'retry_loop'`).run(iso(loopEvening));
+    // One fresh change for the menu bar to notify about: a feature whose
+    // burn grew three hours ago.
+    db.prepare(`UPDATE anomalies SET raised_at = ? WHERE kind = 'burning_feature' AND feature_key = 'offline-maps'`)
+      .run(iso(nowMs - 3 * 3_600_000));
   });
   tx();
 }

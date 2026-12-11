@@ -45,18 +45,32 @@ export function restoreAnomaly(id: number): void {
   console.log(`Restored anomaly ${id}.`);
 }
 
+/** A snooze length the CLI and the dashboard accept: whole days, 1 to 365. */
+export function validSnoozeDays(days: number): boolean {
+  return Number.isInteger(days) && days >= 1 && days <= 365;
+}
+
+/**
+ * Snooze an active anomaly (not dismissed or settled) until `days` from
+ * `now`. Returns when it comes back, or null when no active row has `id`.
+ */
+export function snoozeRow(db: DatabaseType.Database, id: number, days: number, now: Date): string | null {
+  const until = new Date(now.getTime() + days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const result = db
+    .prepare(`UPDATE anomalies SET snoozed_until = ? WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL`)
+    .run(until, id);
+  return result.changes === 0 ? null : until;
+}
+
 /** Hide an active anomaly for `days` days; it comes back on its own after. */
 export function snoozeAnomaly(id: number, days = 7, now: Date = new Date()): void {
-  if (!Number.isFinite(days) || days < 1 || days > 365) {
+  if (!validSnoozeDays(days)) {
     console.error('Snooze for 1 to 365 days.');
     process.exitCode = 1;
     return;
   }
-  const until = new Date(now.getTime() + days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const result = getDb()
-    .prepare(`UPDATE anomalies SET snoozed_until = ? WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL`)
-    .run(until, id);
-  if (result.changes === 0) {
+  const until = snoozeRow(getDb(), id, days, now);
+  if (until === null) {
     console.error(`No active anomaly with id ${id}.`);
     process.exitCode = 1;
     return;
@@ -64,18 +78,24 @@ export function snoozeAnomaly(id: number, days = 7, now: Date = new Date()): voi
   console.log(`Snoozed anomaly ${id} until ${until.slice(0, 10)}.`);
 }
 
-/** Leave a kind out of the menu bar and Today; Worth a look still lists it. */
-export function muteAnomalyKind(kind: string, mute = true): void {
-  if (!(ANOMALY_KINDS as readonly string[]).includes(kind)) {
-    console.error(`Unknown anomaly kind: ${kind}. Kinds: ${ANOMALY_KINDS.join(', ')}.`);
-    process.exitCode = 1;
-    return;
-  }
+/** Mute or unmute a kind in settings.json. False when the kind is unknown. */
+export function setKindMuted(kind: string, mute: boolean): boolean {
+  if (!(ANOMALY_KINDS as readonly string[]).includes(kind)) return false;
   const s = readSettings();
   const set = new Set(s.mutedAnomalyKinds ?? []);
   if (mute) set.add(kind);
   else set.delete(kind);
   writeSettings({ ...s, mutedAnomalyKinds: [...set].sort() });
+  return true;
+}
+
+/** Leave a kind out of the menu bar and Today; Findings still lists it. */
+export function muteAnomalyKind(kind: string, mute = true): void {
+  if (!setKindMuted(kind, mute)) {
+    console.error(`Unknown anomaly kind: ${kind}. Kinds: ${ANOMALY_KINDS.join(', ')}.`);
+    process.exitCode = 1;
+    return;
+  }
   console.log(mute ? `Muted ${kind}: the menu bar and Today leave it out.` : `Unmuted ${kind}.`);
 }
 

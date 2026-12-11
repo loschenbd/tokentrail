@@ -13,7 +13,12 @@ export type LLMBackend = 'openrouter' | 'ollama' | 'none' | 'auto';
 
 // Which Claude limit alerts the daemon raises (services/limit-alerts). Only
 // run-out is on by default: the others are useful to some and noise to most.
-export type AlertSettings = { runOut: boolean; useItOrLoseIt: boolean; reset: boolean };
+export type LimitAlertSettings = { runOut: boolean; useItOrLoseIt: boolean; reset: boolean };
+// Plus findings (services/finding-alerts): the menu-bar app notifies when a
+// finding it counts is new, grew more severe or came back, at most once an
+// hour. On by default.
+export type AlertSettings = LimitAlertSettings & { findings: boolean };
+export const ALERT_KEYS = ['runOut', 'useItOrLoseIt', 'reset', 'findings'] as const satisfies ReadonlyArray<keyof AlertSettings>;
 
 export type Settings = {
   llm: {
@@ -59,7 +64,7 @@ const DEFAULTS: Settings = {
   },
   hiddenProjects: [],
   pricing: { autoRefresh: true },
-  alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+  alerts: { runOut: true, useItOrLoseIt: false, reset: false, findings: true },
   mutedAnomalyKinds: [],
   network: { offline: false, claudeLimits: true, cursorCloud: false },
 };
@@ -144,7 +149,7 @@ function mergeWithDefaults(parsed: unknown): Settings {
   const alerts = (parsed as { alerts?: unknown }).alerts;
   if (alerts && typeof alerts === 'object') {
     const a = alerts as Record<string, unknown>;
-    for (const k of ['runOut', 'useItOrLoseIt', 'reset'] as const) {
+    for (const k of ALERT_KEYS) {
       if (typeof a[k] === 'boolean') merged.alerts[k] = a[k] as boolean;
     }
   }

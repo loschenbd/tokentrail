@@ -25,6 +25,8 @@ import { buildFeatureDetail } from '../src/dashboard/data/feature.js';
 import { sessionGitStates, shippedKnowledge } from '../src/dashboard/data/shipped-state.js';
 import { findCallLines, TranscriptLocator } from '../src/services/transcripts.js';
 import { buildSessionTrail } from '../src/dashboard/data/session-trail.js';
+import { findingAlerts } from '../src/services/finding-alerts.js';
+import { hiddenFeatureKeys } from '../src/dashboard/lib/hidden-projects.js';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3') as typeof DatabaseType;
@@ -123,6 +125,18 @@ describe('the demo ledger covers the edge states', () => {
     const loop = one<{ seen: string }>(`SELECT first_seen_at AS seen FROM anomalies WHERE kind = 'retry_loop'`);
     const ran = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() - 2, 20);
     assert.equal(Date.parse(loop.seen), ran.getTime());
+  });
+
+  test('one fresh change for the menu bar to notify about: a feature that grew three hours ago', () => {
+    seedDemoFindingStates(db, NOW);
+    const hiddenKeys = hiddenFeatureKeys(db, [DEMO_HIDDEN_PATTERN]);
+    const alerts = findingAlerts(db, { hiddenKeys, muted: [], now: NOW });
+    assert.deepEqual(alerts.map((a) => [a.event, a.severity, a.title, a.body]), [
+      ['raised', 'high', 'A finding grew', 'A fast-burning feature is now high severity.'],
+    ]);
+    const grew = buildWorthALook(db, { showDismissed: false, hidden: [DEMO_HIDDEN_PATTERN], now: NOW }).items
+      .find((i) => i.featureKey === 'offline-maps');
+    assert.equal(grew?.state, 'raised');
   });
 
   test('a feature last worked on before the 30-day window', () => {

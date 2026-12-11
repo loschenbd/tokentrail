@@ -41,10 +41,13 @@ describe('dashboard /api/settings', () => {
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: { useItOrLoseIt: true } } });
     assert.equal(r.statusCode, 200);
-    assert.deepEqual(readSettings().alerts, { runOut: true, useItOrLoseIt: true, reset: false });
+    assert.deepEqual(readSettings().alerts, { runOut: true, useItOrLoseIt: true, reset: false, findings: true });
     const off = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: { runOut: false } } });
     assert.equal(off.statusCode, 200);
-    assert.deepEqual(readSettings().alerts, { runOut: false, useItOrLoseIt: true, reset: false });
+    assert.deepEqual(readSettings().alerts, { runOut: false, useItOrLoseIt: true, reset: false, findings: true });
+    const quiet = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: { findings: false } } });
+    assert.equal(quiet.statusCode, 200);
+    assert.deepEqual(readSettings().alerts, { runOut: false, useItOrLoseIt: true, reset: false, findings: false });
   });
 
   test('rejects alert switches that are not booleans', async () => {
@@ -53,16 +56,19 @@ describe('dashboard /api/settings', () => {
     assert.equal(r.statusCode, 400);
     const r2 = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: 'all' } });
     assert.equal(r2.statusCode, 400);
-    assert.deepEqual(readSettings().alerts, { runOut: true, useItOrLoseIt: false, reset: false });
+    const r3 = await app.inject({ method: 'POST', url: '/api/settings', payload: { alerts: { findings: 1 } } });
+    assert.equal(r3.statusCode, 400);
+    assert.deepEqual(readSettings().alerts, { runOut: true, useItOrLoseIt: false, reset: false, findings: true });
   });
 
   test('the settings page shows the alert switches as saved', async () => {
-    writeSettings({ ...readSettings(), alerts: { runOut: false, useItOrLoseIt: true, reset: false } });
+    writeSettings({ ...readSettings(), alerts: { runOut: false, useItOrLoseIt: true, reset: false, findings: false } });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'GET', url: '/settings' });
     assert.equal(r.statusCode, 200);
     assert.match(r.body, /<input type="checkbox" name="runOut" >/);
     assert.match(r.body, /<input type="checkbox" name="useItOrLoseIt" checked>/);
+    assert.match(r.body, /<input type="checkbox" name="findings" > Findings/);
   });
 
   test('saving the settings form keeps settings it does not edit', async () => {
@@ -92,7 +98,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false, findings: true },
       network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
@@ -136,7 +142,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false, findings: true },
       network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
@@ -170,7 +176,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false, findings: true },
       network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
@@ -202,7 +208,7 @@ describe('dashboard /api/settings', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false, findings: true },
       network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
@@ -269,7 +275,7 @@ describe('dashboard /api/settings', () => {
           ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
         },
         hiddenProjects: [],
-        pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+        pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false, findings: true },
       network: { offline: false, claudeLimits: true, cursorCloud: false },
       });
       const app = buildServer({ defaultDays: 30, authToken: null });

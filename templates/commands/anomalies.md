@@ -6,7 +6,7 @@ Show me Tokentrail's currently-active anomalies.
    - `~/src/tokentrail`
    - `~/Documents/Code/tokentrail`
    If none exist, ask me where it's cloned and don't try to guess further. Then run `cd <repo-path> && npm run tokentrail -- anomaly list`.
-2. Each row looks like `#142  [spike_day · high · new]  2026-06-04  $920 — 3.1× the prior week's typical day.`: the kind, its severity, and its state when it isn't ongoing (`new`, `raised`, `reopened`), plus `muted` for a kind left out of the menu bar. Mechanical waste rows have an indented line under them with the fix.
+2. Each row looks like `#142  [spike_day · high · new]  2026-06-04  $920 — 3.1× the prior week's typical day.`: the kind, its severity, and its state when it isn't ongoing (`new`, `raised`, `reopened`), plus `muted` for a kind left out of the menu bar and its notifications. Mechanical waste rows have an indented line under them with the fix.
 3. If output is "No active anomalies.", say "Trail is calm — no active anomalies." and stop.
 4. Otherwise, parse the rows and group by kind. Show counts on the first line: `N total — high: X · medium: Y · low: Z`.
 5. Then list, in this order, at most 3 mechanical waste rows (`runaway_agent`, `cache_rebuild`, `retry_loop`) with their fix line, 5 spike_day, 3 burning_feature and 3 hot_session. Within each group, high before medium before low, then newest first. Show the id, date, severity, state and reason. Leave out low rows when there are more than 10 rows in all, and say how many you left out.

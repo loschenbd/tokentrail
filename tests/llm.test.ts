@@ -48,7 +48,7 @@ describe('getLLMClient()', () => {
         ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b' },
       },
       hiddenProjects: [],
-      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false, findings: true },
       network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const c = getLLMClient();

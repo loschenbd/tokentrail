@@ -92,8 +92,8 @@ export function renderSettings(vm: SettingsViewModel): string {
 
 function num(v: number | null): string { return v == null ? '' : String(v); }
 
-// Claude subscription alerts. Each fires once per window, as a notification
-// from the menu-bar app; changes apply at its next refresh.
+// Menu-bar notifications: Claude subscription alerts, each once per window,
+// and findings, once per change. Changes apply at the app's next refresh.
 function renderAlertsFieldset(vm: SettingsViewModel): string {
   const a = vm.alerts;
   const box = (name: keyof SettingsViewModel['alerts'], label: string, hint: string) =>
@@ -102,11 +102,12 @@ function renderAlertsFieldset(vm: SettingsViewModel): string {
   return `
   <form id="alerts-form">
     <fieldset id="alerts">
-      <legend>Limit alerts</legend>
-      <p class="hidden-projects-hint">Menu-bar notifications about your Claude subscription limits, at most once per window.</p>
+      <legend>Alerts</legend>
+      <p class="hidden-projects-hint">Menu-bar notifications. Limit alerts come at most once per window.</p>
       ${box('runOut', 'Running out', 'A window would reach 100% before it resets, at your current pace.')}
       ${box('useItOrLoseIt', 'Use it or lose it', 'The week resets within a day with half or more left.')}
       ${box('reset', 'Reset', 'A window you nearly used up has started over.')}
+      ${box('findings', 'Findings', 'A finding the menu bar counts is new, grew more severe or came back. High ones as a banner, medium ones quietly, at most one an hour, with no figures or project names.')}
       <button type="submit">Save alerts</button>
     </fieldset>
   </form>`;

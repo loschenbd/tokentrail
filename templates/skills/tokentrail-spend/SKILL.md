@@ -90,7 +90,8 @@ the numbers yourself. All commands accept `--help`.
   up to each merged PR, on commits outside merged PRs, and after its last commit
 - `tokentrail anomaly list` — currently-active anomalies (see kinds below)
 - `tokentrail anomaly dismiss <id>` — dismiss one; `snooze <id> --days 7` hides it for a while,
-  `mute <kind>` leaves a kind out of the menu bar (only when the user asks)
+  `mute <kind>` leaves a kind out of the menu bar and its notifications (only when the user asks;
+  the Findings page has the same buttons)
 - `tokentrail export --focus --days 30` — the ledger as a FinOps FOCUS 1.5 CSV, for FinOps tools
 
 `--json` and `--csv` leave out the projects the user has hidden. The text

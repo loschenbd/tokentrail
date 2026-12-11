@@ -2,9 +2,10 @@ import type DatabaseType from 'better-sqlite3';
 import type { LimitWindow } from './claude-limits.js';
 import type { LimitsWithForecast } from './limit-forecast.js';
 import { readingsSince, type LimitReading } from './limit-readings.js';
-import type { AlertSettings } from '../lib/settings.js';
+import type { LimitAlertSettings } from '../lib/settings.js';
 
-export type { AlertSettings };
+// Only the limit switches; `alerts.findings` belongs to services/finding-alerts.
+export type AlertSettings = LimitAlertSettings;
 
 // Alerts about the Claude subscription windows, worked out by the daemon so
 // the menu bar, the CLI and the statusline say the same thing. Each alert

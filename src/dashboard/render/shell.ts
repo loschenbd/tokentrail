@@ -11,6 +11,8 @@ export type ShellOptions = {
   // on the Overview, and only when more than one source exists.
   scope?: SourceScope;
   scopes?: SourceScope[];
+  // Page-only scripts from /static, loaded after dashboard.js.
+  scripts?: string[];
 };
 
 export function renderShell(opts: ShellOptions, body: string): string {
@@ -122,6 +124,7 @@ export function renderShell(opts: ShellOptions, body: string): string {
 ${bottomNav}
 <script src="/static/uPlot.iife.min.js"></script>
 <script src="/static/dashboard.js"></script>
+${(opts.scripts ?? []).map((name) => `<script src="/static/${escapeHtml(name)}"></script>`).join('\n')}
 <script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){});});}</script>
 </body>
 </html>`;

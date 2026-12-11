@@ -113,7 +113,7 @@ function head(kind: string, titleHtml: string, total: number, lines: string[]): 
 
 // --- Session ---------------------------------------------------------------------
 
-export function renderSessionReceipt(vm: SessionReceiptVM): string {
+export function renderSessionReceipt(vm: SessionReceiptVM, opts: { afterHead?: string } = {}): string {
   const span = `${when(vm.firstSeen)} → ${when(vm.lastSeen)}`;
   const lines = [
     `${plural(vm.sessionCalls, 'call')} · ${escapeHtml(span)}${vm.folder ? ` · <span class="rc-mono">${escapeHtml(vm.folder)}</span>` : ''}`,
@@ -129,6 +129,7 @@ export function renderSessionReceipt(vm: SessionReceiptVM): string {
   const total = vm.filter ? vm.shownUsd : vm.sessionUsd;
   return `<div class="rc-page">
     ${head('session', titleOf(vm.title, 140, vm.copilot), total, lines)}
+    ${opts.afterHead ?? ''}
     ${renderAttribution(vm)}
     ${renderSlices(vm)}
     ${renderCalls(vm)}

@@ -15,6 +15,7 @@ import { buildScopeReceipt } from '../src/dashboard/data/receipt.js';
 import { buildFeatureDetail } from '../src/dashboard/data/feature.js';
 import { sessionGitStates, shippedKnowledge } from '../src/dashboard/data/shipped-state.js';
 import { findCallLines, TranscriptLocator } from '../src/services/transcripts.js';
+import { buildSessionTrail } from '../src/dashboard/data/session-trail.js';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3') as typeof DatabaseType;
@@ -115,6 +116,26 @@ describe('the demo ledger covers the edge states', () => {
     assert.ok(l.forecast?.week?.runsOutAt);
     assert.ok(Date.parse(l.forecast!.week!.runsOutAt!) < Date.parse(l.weekly!.resetsAt!));
     assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM limit_weeks`).n >= 4);
+  });
+
+  test('session trails: an overnight gap and its rebuild, a short-pause rebuild, minute buckets and lanes', () => {
+    const id = (title: string) => (db.prepare(`SELECT session_id AS id FROM sessions WHERE title = ?`).get(title) as { id: string }).id;
+    const tiles = buildSessionTrail(db, id('Cache map tiles for offline use'))!;
+    assert.equal(tiles.mode, 'minute');
+    // The night off, and the merge days later, both collapse.
+    assert.ok(tiles.gaps.some((g) => g.ms > 14 * 3_600_000 && g.ms < 16 * 3_600_000), 'the overnight gap');
+    const overnight = tiles.rebuilds.find((r) => r.cause === 'idle_long' && r.thread === 'main thread');
+    assert.ok(overnight, 'a rebuild after the night');
+    assert.ok(tiles.gaps.some((g) => overnight!.c === g.at + g.width), 'placed right after its gap');
+    assert.equal(tiles.workflows.length, 1);
+    assert.equal(tiles.workflows[0]!.agents, 3);
+    assert.equal(tiles.commits.length, 2);
+    assert.ok(tiles.prs.length + tiles.openPrs.length >= 1);
+
+    const sidebar = buildSessionTrail(db, id('Wire saved searches into the sidebar'))!;
+    assert.equal(sidebar.mode, 'call');
+    assert.ok(sidebar.rebuilds.some((r) => r.cause === 'idle_short'));
+    assert.deepEqual(sidebar.agents.map((a) => a.label), ['Explore']);
   });
 
   test('every feature lists as many sessions as it counts', () => {

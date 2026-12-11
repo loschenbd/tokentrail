@@ -5,6 +5,7 @@ import { colorForProject } from '../lib/feature-colors.js';
 import { shownAnomalyPredicate } from '../lib/hidden-projects.js';
 import { attribute } from '../../lib/attribution.js';
 import { getConfig } from '../../lib/config.js';
+import { featureProvenance, type FeatureProvenance } from './feature-provenance.js';
 
 // A "project" is a higher-level grouping than a feature. There are three
 // kinds of project key:
@@ -54,6 +55,8 @@ export type ProjectDetailVM = {
     // activity age (stale past the cutoff, else opened — never closed).
     status: 'opened' | 'closed' | 'stale';
     daily: Array<{ date: string; totalUsd: number }>;
+    // How the feature got its name; inferred ones are marked on the page.
+    provenance?: FeatureProvenance | null;
   }>;
   sessions: Array<{
     sessionId: string;
@@ -223,10 +226,11 @@ export function buildProjectDetail(
     ? []
     : db
       .prepare(`
-        SELECT commit_sha AS sha, subject, repo, authored_at AS authoredAt
+        SELECT commit_sha AS sha, MAX(subject) AS subject, MAX(repo) AS repo, MIN(authored_at) AS authoredAt
         FROM session_commits
         WHERE session_id IN (SELECT value FROM json_each(?)) AND authored_at IS NOT NULL
-        ORDER BY authored_at DESC LIMIT 10
+        GROUP BY commit_sha
+        ORDER BY authoredAt DESC LIMIT 10
       `)
       .all(JSON.stringify(sessionIds)) as ProjectDetailVM['recentCommits'];
 
@@ -352,9 +356,11 @@ export function buildProjectDetail(
     if (inWindow === 'stale') return 'stale';
     return lastActive && lastActive < staleBefore ? 'stale' : 'opened';
   };
+  const provenance = featureProvenance(db, featuresWithSparkline.map((f) => f.featureKey), startExpr, { sessionIds });
   const featuresWithStatus = featuresWithSparkline.map((f) => ({
     ...f,
     status: featureStatus(f.featureKey, f.lastActive),
+    provenance: provenance.get(f.featureKey) ?? null,
   }));
 
   // SUM(sessions_count) double-counts sessions active on multiple days;

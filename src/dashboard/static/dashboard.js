@@ -1,4 +1,27 @@
 (function () {
+  // Keep the chosen window (?days=) when following a link to a feature or a
+  // project; without it a 90-day view's links opened 30-day pages, and an
+  // older feature looked missing. Rewritten at click time so links drawn
+  // later (chart tooltips) carry it too.
+  const windowDays = new URLSearchParams(location.search).get('days');
+  function withWindow(href) {
+    if (!windowDays || !href) return href;
+    let url;
+    try { url = new URL(href, location.origin); } catch (e) { return href; }
+    if (url.origin !== location.origin || !/^\/(feature|project)\//.test(url.pathname) || url.searchParams.has('days')) return href;
+    url.searchParams.set('days', windowDays);
+    return url.pathname + url.search + url.hash;
+  }
+  function carryWindow(e) {
+    const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    const href = a.getAttribute('href');
+    const next = withWindow(href);
+    if (next !== href) a.setAttribute('href', next);
+  }
+  document.addEventListener('click', carryWindow, true);
+  document.addEventListener('auxclick', carryWindow, true);
+
   // Resolve a themed CSS custom property to its current value, with a fallback
   // for the rare case the stylesheet hasn't applied yet. Read live (not cached)
   // so a theme toggle picks up the new value on re-render.
@@ -481,7 +504,7 @@
           if (clickable && key) {
             li.addEventListener('click', (e) => {
               if (e.target.closest('.legend-nav')) return;
-              window.location.href = '/project/' + encodeURIComponent(key);
+              window.location.href = withWindow('/project/' + encodeURIComponent(key));
             });
           }
         } else if (key && !expandable) {
@@ -514,7 +537,7 @@
         const key = li.getAttribute('data-project-key');
         if (!key) return;
         li.addEventListener('click', () => {
-          window.location.href = '/project/' + encodeURIComponent(key);
+          window.location.href = withWindow('/project/' + encodeURIComponent(key));
         });
       });
     }
@@ -528,7 +551,7 @@
       const yVal = cu.posToVal(cu.cursor.top, 'y');
       const active = hitBand(yVal, clickIdx);
       if (active && active.clickable !== false && active.key !== '__other__') {
-        window.location.href = '/project/' + encodeURIComponent(active.key);
+        window.location.href = withWindow('/project/' + encodeURIComponent(active.key));
       }
     });
 
@@ -757,6 +780,57 @@
       if (subbarTip) subbarTip.style.display = 'none';
     });
   }
+
+  // Honest-state reasons (render/honest.ts): one shared tip for every
+  // [data-why], on hover, keyboard focus, or a tap. A tap on a marker that
+  // isn't inside a link toggles its tip; inside a link the tap still follows
+  // the link (the page it opens explains in full).
+  let whyTip = null;
+  let whyOpen = null;
+  function showWhy(el) {
+    if (!whyTip) {
+      whyTip = document.createElement('div');
+      whyTip.className = 'chart-tooltip why-tip';
+      whyTip.setAttribute('role', 'tooltip');
+      whyTip.style.display = 'none';
+      document.body.appendChild(whyTip);
+    }
+    whyTip.textContent = el.getAttribute('data-why') || '';
+    whyTip.style.display = 'block';
+    positionChartTip(whyTip, el.getBoundingClientRect());
+    whyOpen = el;
+  }
+  function hideWhy() {
+    if (whyTip) whyTip.style.display = 'none';
+    whyOpen = null;
+  }
+  // Touch taps also fire mouseover and focus; let the tap alone decide there.
+  let whyTouch = false;
+  document.addEventListener('pointerdown', (e) => { whyTouch = e.pointerType !== 'mouse'; }, true);
+  document.addEventListener('keydown', () => { whyTouch = false; }, true);
+  const whyTarget = (e) => (e.target instanceof Element ? e.target.closest('[data-why]') : null);
+  document.addEventListener('mouseover', (e) => {
+    const el = whyTarget(e);
+    if (el && !whyTouch) showWhy(el);
+  });
+  document.addEventListener('mouseout', (e) => {
+    const el = whyTarget(e);
+    if (el && !whyTouch && !(e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) hideWhy();
+  });
+  document.addEventListener('focusin', (e) => {
+    if (whyTouch) return;
+    const el = whyTarget(e);
+    if (el) showWhy(el); else hideWhy();
+  });
+  document.addEventListener('focusout', () => { if (!whyTouch) hideWhy(); });
+  document.addEventListener('click', (e) => {
+    const el = whyTarget(e);
+    if (!el) { hideWhy(); return; }
+    if (!whyTouch || el.closest('a')) return;
+    e.preventDefault();
+    if (whyOpen === el) hideWhy(); else showWhy(el);
+  });
+  window.addEventListener('scroll', hideWhy, { passive: true });
 
   // Hour-bar tooltips (Today page). Payload: [{hour, usd, projects:[{name,usd,color}]}].
   // Same conventions as the subbar tip: shared body-level singleton,

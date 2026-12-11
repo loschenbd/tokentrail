@@ -4,6 +4,8 @@ import { escapeHtml } from './shell.js';
 import { shadeForFeature } from '../lib/feature-colors.js';
 import { renderSparkline } from './sparkline.js';
 import { renderVelocityChart } from './velocity.js';
+import { isGithubSlug } from '../data/shipped-state.js';
+import { inferred } from './honest.js';
 
 export function renderProject(vm: ProjectDetailVM): string {
   // Canonical color from the VM — never re-resolve locally, or this page
@@ -118,7 +120,7 @@ function renderActiveWork(vm: ProjectDetailVM): string {
          <div class="label subheader">Recent commits</div>
          ${vm.recentCommits.map((c) => {
            const shaShort = c.sha.slice(0, 8);
-           const url = c.repo ? `https://github.com/${c.repo}/commit/${c.sha}` : null;
+           const url = isGithubSlug(c.repo) ? `https://github.com/${c.repo}/commit/${c.sha}` : null;
            const sha = url
              ? `<a class="sha" href="${escapeHtml(url)}" target="_blank" rel="noopener">${shaShort}</a>`
              : `<span class="sha">${shaShort}</span>`;
@@ -283,9 +285,9 @@ function renderFeatures(vm: ProjectDetailVM, color: string): string {
     const displayName = rawName.length > 40 ? rawName.slice(0, 39) + '…' : rawName;
     const st = FEATURE_STATUS[f.status] ?? FEATURE_STATUS.opened;
     return `
-      <a class="pfeat-row" href="/feature/${encodeURIComponent(f.featureKey)}" title="${escapeHtml(rawName)}">
+      <a class="pfeat-row" href="/feature/${encodeURIComponent(f.featureKey)}"${f.provenance?.inferred ? '' : ` title="${escapeHtml(rawName)}"`}>
         <span class="pfeat-rank">${i + 1}</span>
-        <span class="pfeat-name"><span class="pfeat-status pfeat-status-${f.status}" title="${st.label}" aria-label="${st.label}">${st.glyph}</span>${escapeHtml(displayName)}</span>
+        <span class="pfeat-name"><span class="pfeat-status pfeat-status-${f.status}" title="${st.label}" aria-label="${st.label}">${st.glyph}</span>${f.provenance?.inferred ? inferred(escapeHtml(displayName), f.provenance.how, { inLink: true }) : escapeHtml(displayName)}</span>
         <span class="pfeat-meta"><span class="pfeat-sess">${f.sessionCount} sess</span> · <span class="pfeat-last">last ${formatMonDay(f.lastActive)}</span></span>
         <span class="pfeat-barline">
           <span class="pfeat-track"><span class="pfeat-fill" style="width:${barPct.toFixed(1)}%;background:${escapeHtml(shade)}"></span></span>

@@ -5,6 +5,7 @@ import { renderTrailMap } from './trail-map.js';
 import { colorFor, STRIPED_SENTINEL, OTHER_KEY } from '../lib/feature-colors.js';
 import { renderProjectRows } from './project-rows.js';
 import { renderBudgetCard } from './budget-card.js';
+import { isGithubSlug } from '../data/shipped-state.js';
 
 export function renderOverview(vm: OverviewVM): string {
   if (isEmpty(vm)) return renderEmptyState();
@@ -106,7 +107,7 @@ function renderCommits(items: OverviewVM['recentCommits']): string {
   return items
     .map((c) => {
       const shaShort = c.sha.slice(0, 8);
-      const url = c.repo ? `https://github.com/${c.repo}/commit/${c.sha}` : null;
+      const url = isGithubSlug(c.repo) ? `https://github.com/${c.repo}/commit/${c.sha}` : null;
       const sha = url
         ? `<a class="sha" href="${escapeHtml(url)}" target="_blank" rel="noopener">${shaShort}</a>`
         : `<span class="sha">${shaShort}</span>`;

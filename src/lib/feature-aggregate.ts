@@ -1,5 +1,5 @@
 import type DatabaseType from 'better-sqlite3';
-import { attribute } from './attribution.js';
+import { attribute, type Attribution } from './attribution.js';
 import { bucketFromProjectDir } from './project-dir.js';
 
 // A (date, feature) bucket aggregated from usage_events. This is the single
@@ -44,20 +44,35 @@ export type FeatureSignals = {
 
 /** One event's feature, by the precedence above. */
 export function resolveFeature(r: FeatureSignals): { key: string; name: string } {
+  const { key, name } = resolveFeatureWithLevel(r);
+  return { key, name };
+}
+
+/** Which level of the precedence named the feature. 'feature' is a stored
+ *  feature (a main-branch topic or a work unit); 'branch' carries the
+ *  attribute() step that matched. explainStep words them for the pages. */
+export type ResolvedFeature = {
+  key: string;
+  name: string;
+  level: 'session-label' | 'feature' | 'branch' | 'folder' | 'untracked';
+  source?: Attribution['source'];
+};
+
+export function resolveFeatureWithLevel(r: FeatureSignals): ResolvedFeature {
   // Per-session override beats everything else. This is how you label
   // sessions that don't map cleanly to repo+branch — e.g. exploratory
   // work outside any git repo, or a feature you didn't branch for.
-  if (r.override_key) return { key: r.override_key, name: r.override_name ?? r.override_key };
-  if (r.feature_key && r.feature_name) return { key: r.feature_key, name: r.feature_name };
+  if (r.override_key) return { key: r.override_key, name: r.override_name ?? r.override_key, level: 'session-label' };
+  if (r.feature_key && r.feature_name) return { key: r.feature_key, name: r.feature_name, level: 'feature' };
   if (r.branch && r.repo) {
     const a = attribute({ repo: r.repo, branch: r.branch });
-    return { key: a.featureKey, name: a.featureName };
+    return { key: a.featureKey, name: a.featureName, level: 'branch', source: a.source };
   }
   if (r.project_dir) {
     const b = bucketFromProjectDir(r.project_dir);
-    return { key: b.featureKey, name: b.featureName };
+    return { key: b.featureKey, name: b.featureName, level: 'folder' };
   }
-  return { key: 'untracked', name: 'Untracked sessions' };
+  return { key: 'untracked', name: 'Untracked sessions', level: 'untracked' };
 }
 
 // The priced events of these sessions that count toward one feature, by

@@ -1336,3 +1336,55 @@ a.fp-sha:hover { text-decoration: underline; }
 .plan-fit-stats { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
 .plan-fit-caveats { margin: 10px 0 0; padding-left: 16px; }
 .plan-fit-caveats li { margin: 2px 0; }
+
+/* ── Honest states (render/honest.ts) ──────────────────────────────────────
+   A real zero is a value. Not recorded is a muted dash. Not fetched is a
+   dashed pill. Inferred is a dotted underline. Each says why in data-why,
+   shown by the shared .why-tip on hover, focus or tap. */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.hv { cursor: help; }
+.hv:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 3px; }
+.hv-none { color: var(--color-ink-subtle); }
+.hv-unfetched {
+  display: inline-block;
+  font-size: 0.8em;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.3;
+  letter-spacing: 0;
+  color: var(--color-ink-muted);
+  border: 1px dashed var(--color-ink-subtle);
+  border-radius: 999px;
+  padding: 0 0.55em;
+  white-space: nowrap;
+  vertical-align: 0.1em;
+}
+.hv-partial {
+  font-size: 0.75em;
+  font-weight: 400;
+  color: var(--color-ink-muted);
+  margin-left: 0.15em;
+  vertical-align: 0.35em;
+}
+.hv-inferred {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--color-ink-subtle);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.2em;
+}
+a .hv-inferred { cursor: inherit; }
+.why-tip {
+  position: fixed;
+  z-index: 50;
+  max-width: min(320px, calc(100vw - 16px));
+  pointer-events: none;
+  line-height: 1.4;
+  white-space: normal;
+}
+/* A short line of context under the feature name: how it was named, or why
+   the window widened. */
+.fp-note { margin-top: 6px; color: var(--color-ink-muted); font-size: var(--size-small); }
+.fp-note .hv-inferred { cursor: help; }

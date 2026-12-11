@@ -8,6 +8,7 @@ import {
   round4,
   toCsv,
   type OutputFormat,
+  printHiddenNote,
 } from '../lib/output-format.js';
 
 const usd = (n: number): string =>
@@ -136,4 +137,5 @@ export function runAgents(opts: { days?: number; top?: number; format?: OutputFo
     console.log('');
     console.log('No subagent usage in this window. Runs from before ingest recorded agents show up after the next `tokentrail ingest`.');
   }
+  printHiddenNote(hidden.length);
 }

@@ -402,3 +402,58 @@ export function sliceSessionSpend(
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// How a feature was named
+//
+// The step of the chain that produced an event's feature, for the dashboard's
+// honest states: names you or GitHub gave are facts; names worked out from a
+// branch, a folder or a topic guess are inferred, and say how on hover.
+// Precedence lives in resolveFeatureStep (feature-aggregate.ts); the wording
+// lives here, with the rest of attribution.
+
+export type FeatureStep =
+  | 'session-label' // `tokentrail label` on the session
+  | 'topic' // main-branch work sorted by `tokentrail infer-mainline`
+  | Attribution['source']
+  | 'folder' // no git repo: the session's folder
+  | 'scratch' // Claude Code scratchpads and temp folders
+  | 'untracked';
+
+export type StepExplanation = { inferred: boolean; how: string };
+
+export function explainStep(
+  step: FeatureStep,
+  ctx: { branch?: string | null; folder?: string | null } = {}
+): StepExplanation {
+  const branch = ctx.branch ? `"${ctx.branch}"` : 'its branch';
+  switch (step) {
+    case 'session-label':
+      return { inferred: false, how: 'Labelled by you on the session.' };
+    case 'override':
+      return { inferred: false, how: 'Set by featureOverrides in your config.' };
+    case 'pr-label':
+      return { inferred: false, how: "Named from the PR's GitHub label." };
+    case 'pr-title':
+      return { inferred: false, how: "Named from the PR's title." };
+    case 'topic':
+      return {
+        inferred: true,
+        how: 'Inferred: main-branch work sorted into this feature by its commits and session title (infer-mainline).',
+      };
+    case 'branch-prefix':
+    case 'branch-slug':
+      return { inferred: true, how: `Inferred from the branch name ${branch}.` };
+    case 'mainline':
+      return { inferred: true, how: `Inferred: work on ${branch} with no feature branch, grouped as the repo's main line.` };
+    case 'folder':
+      return {
+        inferred: true,
+        how: `Inferred from the folder${ctx.folder ? ` ${ctx.folder}` : ''}: the session ran outside a git repo.`,
+      };
+    case 'scratch':
+      return { inferred: true, how: 'Grouped: sessions in Claude Code scratchpads and temp folders, which aren\'t projects.' };
+    case 'untracked':
+      return { inferred: true, how: 'No repo or folder was recorded for these sessions.' };
+  }
+}

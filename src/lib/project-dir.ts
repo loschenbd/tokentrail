@@ -30,13 +30,28 @@ export type ProjectDirBucket = {
   featureName: string;
 };
 
+// Throwaway folders: Claude Code's per-session scratchpads (any path with a
+// `scratchpad` segment) and the system temp folders. Sessions there park files;
+// they aren't projects, so they share one bucket instead of one "project" per
+// session id.
+const SCRATCH_BUCKET: ProjectDirBucket = { featureKey: 'outside:scratch', featureName: 'Scratch folders' };
+const TEMP_ROOT = /^\/(?:private\/)?(?:tmp|var\/folders)(?:\/|$)/;
+
+// Worktrees made inside a project (`.worktrees/<name>`, `.claude/worktrees/<name>`).
+// Without a repo to go on, they count toward the folder they were made from.
+const WORKTREE_MARKER = /\/(?:\.claude\/worktrees|\.worktrees)\/[^/]/;
+
 export function bucketFromProjectDir(
   projectDir: string,
   config: TokentrailConfig = getConfig()
 ): ProjectDirBucket {
   const home = homedir();
-  let path = projectDir.trim();
+  let path = projectDir.trim().replace(/(.)\/+$/, '$1');
   if (!path) return { featureKey: 'untracked', featureName: 'Untracked sessions' };
+
+  if (TEMP_ROOT.test(path) || path.split('/').includes('scratchpad')) return SCRATCH_BUCKET;
+  const worktree = WORKTREE_MARKER.exec(path);
+  if (worktree && worktree.index > 0) return bucketFromProjectDir(path.slice(0, worktree.index), config);
 
   // Strip the user's home prefix so paths read cleanly.
   if (path === home) {

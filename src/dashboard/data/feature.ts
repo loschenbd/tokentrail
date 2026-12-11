@@ -12,6 +12,8 @@ import {
 import { buildReceipts } from './pr-receipts.js';
 import { featureEventsBySession } from '../../lib/feature-aggregate.js';
 import { STALE_DAYS } from './branches.js';
+import { sessionGitStates, shippedKnowledge, type SessionGitState, type ShippedKnowledge } from './shipped-state.js';
+import { featureProvenance, type FeatureProvenance } from './feature-provenance.js';
 
 export type FeatureDetailVM = {
   featureKey: string;
@@ -39,6 +41,10 @@ export type FeatureDetailVM = {
   // before commits in no merged PR, and after a session's last commit or
   // merge. With the PR figures it adds up to totalUsd. Estimated.
   receipt: { otherCommitsUsd: number; notShippedUsd: number } | null;
+  // Whether the commit and PR counts are the whole story (honest states).
+  knowledge: ShippedKnowledge;
+  // How the feature got its name; inferred names are marked on the page.
+  provenance: FeatureProvenance | null;
   clusters: Array<{
     name: string;
     sessionIds: string[];
@@ -52,6 +58,7 @@ export type FeatureDetailVM = {
     cost: number;
     commits: Array<{ sha: string; subject: string; repo: string | null }>;
     prs: Array<{ repo: string; prNumber: number; title: string; url: string; state: string }>;
+    gitState: SessionGitState;
   }>;
 };
 
@@ -283,8 +290,10 @@ export function buildFeatureDetail(
   const scale = globalSum > 0 ? total / globalSum : 1;
   // Ledger commits: drop squash twins + release commits so the drill-down is the
   // real work, with the merged PRs shown separately on the row.
+  const gitStates = sessionGitStates(db, sessionIds);
   const ledgerSessions = sessionsWithDateFallback.map((s) => ({
     ...s,
+    gitState: gitStates.get(s.sessionId) ?? ('no-repo' as const),
     cost: round2(s.cost * scale),
     commits: dedupeCommits(
       s.commits.map((c) => ({ sha: c.sha, subject: c.subject, authoredAt: null, repo: c.repo }))
@@ -309,6 +318,8 @@ export function buildFeatureDetail(
     events,
     releases,
     receipt,
+    knowledge: shippedKnowledge(db, sessionIds, allCommits),
+    provenance: featureProvenance(db, [opts.featureKey], startExpr, { sessionIds }).get(opts.featureKey) ?? null,
     clusters,
     sessions: ledgerSessions,
   };
@@ -326,4 +337,26 @@ function uniqueSessionIds(csvOrNull: string | null): string[] {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+// The windows the dashboard offers, smallest first.
+const WINDOWS = [7, 30, 90, 365];
+
+/**
+ * A feature with spend, but none in the asked-for window (a link from a page
+ * with a wider window, or an old feature) shouldn't read "Not found". This is
+ * the smallest offered window that reaches its last day of spend, or the exact
+ * span when it's older than a year; null when the key has no spend at all.
+ */
+export function windowCoveringFeature(db: DatabaseType.Database, featureKey: string, days: number): number | null {
+  const row = db
+    .prepare(
+      `SELECT MAX(date) AS last, CAST(julianday(date('now', 'localtime')) - julianday(MAX(date)) AS INTEGER) AS ago
+         FROM feature_rollups WHERE feature_key = ? AND total_cost_usd > 0`
+    )
+    .get(featureKey) as { last: string | null; ago: number | null };
+  if (!row.last || row.ago === null) return null;
+  const need = row.ago + 1;
+  if (need <= days) return null;
+  return WINDOWS.find((w) => w >= need) ?? need;
 }

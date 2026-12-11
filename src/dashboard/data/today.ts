@@ -7,6 +7,7 @@ import {
   eventsVisiblePredicate,
   matchesHiddenPattern,
 } from '../lib/hidden-projects.js';
+import { shippedKnowledge, type ShippedKnowledge } from './shipped-state.js';
 
 const TOP_PROJECTS_LIMIT = 5;
 const PACE_MIN_HISTORY_DAYS = 7;
@@ -36,7 +37,7 @@ export type TodayVM = {
   projectFeatureMix: OverviewVM['projectFeatureMix'];
   paceUsd: number | null;
   usualDayUsd: number;
-  shipped: { prCount: number; commitCount: number; items: ShippedItem[] };
+  shipped: { prCount: number; commitCount: number; items: ShippedItem[]; knowledge?: ShippedKnowledge };
 };
 
 export function buildTodayVM(
@@ -175,7 +176,7 @@ export function buildTodayVM(
           WHERE date(timestamp, 'localtime') = date('now', 'localtime')
             AND ${eventsVisibleSql}
        )
-       SELECT sc.commit_sha AS sha, MAX(sc.subject) AS subject, MAX(sc.authored_at) AS at
+       SELECT sc.commit_sha AS sha, MAX(sc.subject) AS subject, MAX(sc.authored_at) AS at, MAX(sc.repo) AS repo
          FROM session_commits sc
          JOIN today_sessions ts ON ts.session_id = sc.session_id
         WHERE date(sc.authored_at, 'localtime') = date('now', 'localtime')
@@ -183,7 +184,7 @@ export function buildTodayVM(
         GROUP BY sc.commit_sha
         ORDER BY at DESC`
     )
-    .all() as { sha: string; subject: string | null; at: string }[];
+    .all() as { sha: string; subject: string | null; at: string; repo: string | null }[];
 
   const prRows = db
     .prepare(
@@ -204,9 +205,16 @@ export function buildTodayVM(
     )
     .all() as { repo: string; n: number; title: string | null; state: string | null; mergedAt: string | null }[];
 
+  const todaySessionIds = (db
+    .prepare(
+      `SELECT DISTINCT session_id AS id FROM usage_events
+        WHERE date(timestamp, 'localtime') = date('now', 'localtime') AND ${eventsVisibleSql}`
+    )
+    .all() as Array<{ id: string }>).map((r) => r.id);
   const shipped = {
     prCount: prRows.length,
     commitCount: commitRows.length,
+    knowledge: shippedKnowledge(db, todaySessionIds, commitRows.map((c) => ({ repo: c.repo, authoredAt: c.at }))),
     items: [
       ...prRows.map((p) => ({
         kind: 'pr' as const,

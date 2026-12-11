@@ -188,7 +188,7 @@ export function shellQuote(s: string): string {
   return /^[A-Za-z0-9_/.,:=@%+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-function onPath(name: string): string | null {
+export function onPath(name: string): string | null {
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     if (!dir) continue;
     const p = join(dir, name);
@@ -233,7 +233,7 @@ export function statuslineConfigHelp(
   const block = statuslineSettings(bin, existing);
   const chained = typeof block.command === 'string' && block.command.includes('--chain');
   return [
-    `Add this to ${settingsPath} (Tokentrail doesn't edit it for you):`,
+    `Add this to ${settingsPath}:`,
     '',
     JSON.stringify({ statusLine: block }, null, 2),
     '',
@@ -241,5 +241,6 @@ export function statuslineConfigHelp(
       ? 'Your current statusline keeps running: its output stays on top and the Tokentrail line goes under it.'
       : 'Claude Code shows it after the next response.',
     'It reads the running daemon, so start it first (the menu-bar app does, or `tokentrail dashboard`).',
+    'Or let Tokentrail add it, after a backup: tokentrail setup statusline --apply (undo: --undo).',
   ].join('\n');
 }

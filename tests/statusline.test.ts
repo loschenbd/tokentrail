@@ -490,6 +490,6 @@ describe('tokentrail statusline', () => {
     writeFileSync(settings, JSON.stringify({ statusLine: { type: 'command', command: 'mine' } }));
     const help = statuslineConfigHelp(settings, '/usr/local/bin/tokentrail');
     assert.match(help, /"command": "\/usr\/local\/bin\/tokentrail statusline --chain mine"/);
-    assert.match(help, /doesn't edit it for you/);
+    assert.match(help, /tokentrail setup statusline --apply \(undo: --undo\)/);
   });
 });

@@ -43,12 +43,23 @@ export function prepareDemoDir(dir: string | undefined, liveDbPath: string): Dem
   return { dir: abs, created: false };
 }
 
-export type DemoOptions = { port?: number; dir?: string; open?: boolean; serve?: boolean };
+export type FirstRunDemo = 'recent' | 'quiet' | 'empty';
+export const FIRST_RUN_DEMOS: readonly FirstRunDemo[] = ['recent', 'quiet', 'empty'];
+
+export type DemoOptions = { port?: number; dir?: string; open?: boolean; serve?: boolean; firstRun?: FirstRunDemo };
 
 export async function runDemo(opts: DemoOptions = {}): Promise<void> {
   const { resolveTrackerDbPath } = await import('../lib/tracker-db-path.js');
   const live = resolve(resolveTrackerDbPath());
   const { dir, created } = prepareDemoDir(opts.dir, live);
+  if (opts.firstRun) {
+    try {
+      await runFirstRunDemo(dir, live, opts.firstRun);
+    } finally {
+      if (created) rmSync(dir, { recursive: true, force: true });
+    }
+    return;
+  }
   const dbPath = join(dir, 'tracker.db');
   if (resolve(dbPath) === live) throw new Error('The demo would open your live ledger. Pick another folder.');
 
@@ -119,4 +130,61 @@ export async function runDemo(opts: DemoOptions = {}): Promise<void> {
   };
   process.on('SIGINT', () => void stop());
   process.on('SIGTERM', () => void stop());
+}
+
+/**
+ * The first run on made-up transcripts: an empty ledger, a Claude Code folder
+ * of demo transcripts and a pretend home folder, so every set-up step reads
+ * as it would on a new Mac. Steps are listed, never applied.
+ *   recent: sessions up to today.
+ *   quiet:  the last session three weeks ago, so the last 7 days are empty.
+ *   empty:  no transcripts at all.
+ */
+async function runFirstRunDemo(dir: string, live: string, state: FirstRunDemo): Promise<void> {
+  const dbPath = join(dir, 'tracker.db');
+  const seedPath = join(dir, 'seed.db');
+  if (resolve(dbPath) === live || resolve(seedPath) === live) throw new Error('The demo would open your live ledger. Pick another folder.');
+  process.env.TOKENTRAIL_CONFIG = join(dir, 'config.json');
+  process.env.TOKENTRAIL_SETTINGS_DIR = join(dir, 'settings');
+  process.env.CLAUDE_CONFIG_DIR = join(dir, 'claude');
+  delete process.env.GITHUB_TOKEN;
+  delete process.env.NOTION_TOKEN;
+  const { closeDb, getDb } = await import('../db/db.js');
+  const { resetConfigCache } = await import('../lib/config.js');
+  const { writeSettings, readSettings } = await import('../lib/settings.js');
+  const { DEMO_HIDDEN_PATTERN, seedDemoLedger, writeDemoTranscripts } = await import('../demo/ledger.js');
+  closeDb();
+  resetConfigCache();
+  writeSettings({
+    ...readSettings(),
+    hiddenProjects: [DEMO_HIDDEN_PATTERN],
+    llm: { ...readSettings().llm, backend: 'none' },
+    pricing: { autoRefresh: false },
+  });
+  writeFileSync(process.env.TOKENTRAIL_CONFIG, '{}\n');
+  mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
+  if (state !== 'empty') {
+    // The transcripts come from a seed ledger that's then thrown away, so the
+    // first run starts from nothing, as it would on a new Mac.
+    const at = new Date(Date.now() - (state === 'quiet' ? 21 : 0) * 86_400_000);
+    process.env.TRACKER_DB_PATH = seedPath;
+    seedDemoLedger(getDb(), { now: at });
+    writeDemoTranscripts(getDb(), process.env.CLAUDE_CONFIG_DIR, { now: at, mtimes: true });
+    closeDb();
+    for (const f of [seedPath, `${seedPath}-wal`, `${seedPath}-shm`]) rmSync(f, { force: true });
+  }
+  process.env.TRACKER_DB_PATH = dbPath;
+  const home = join(dir, 'home');
+  mkdirSync(home, { recursive: true });
+  const { runWelcome } = await import('./welcome.js');
+  const { realSetupContext, withInstallers } = await import('./setup.js');
+  console.log(`Made-up transcripts in ${dir} (${state}). The set-up steps describe a pretend home folder and are never applied.\n`);
+  await runWelcome(
+    { setup: 'list', backfill: 'foreground' },
+    {
+      sourceLabel: 'the demo folder',
+      setupContext: async () => withInstallers({ ...realSetupContext(), home, cwd: dir, settingsDir: process.env.TOKENTRAIL_SETTINGS_DIR! }),
+    }
+  );
+  closeDb();
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import type DatabaseType from 'better-sqlite3';
 import type { CacheReport } from '../dashboard/data/running.js';
@@ -529,7 +529,11 @@ export function demoLimits(db: DatabaseType.Database, nowMs: number = Date.now()
  * `<claudeDir>/projects`, the way Claude Code lays them out. Older sessions
  * get none, as if cleanup had removed them. Returns the files written.
  */
-export function writeDemoTranscripts(db: DatabaseType.Database, claudeDir: string, opts: { now?: Date } = {}): number {
+export function writeDemoTranscripts(
+  db: DatabaseType.Database,
+  claudeDir: string,
+  opts: { now?: Date; mtimes?: boolean } = {}
+): number {
   const now = opts.now ?? new Date();
   const since = new Date(now.getTime() - TRANSCRIPT_DAYS * 86_400_000).toISOString();
   const rows = db
@@ -549,6 +553,7 @@ export function writeDemoTranscripts(db: DatabaseType.Database, claudeDir: strin
   }>;
 
   const files = new Map<string, string[]>();
+  const lastAt = new Map<string, string>();
   const TOOLS = ['Read', 'Grep', 'Edit', 'Bash', 'Glob'];
   rows.forEach((r, i) => {
     const folder = join(claudeDir, 'projects', r.dir.replace(/[^A-Za-z0-9]/g, '-'));
@@ -563,6 +568,7 @@ export function writeDemoTranscripts(db: DatabaseType.Database, claudeDir: strin
         lines.push(JSON.stringify({ type: 'user', sessionId: r.sessionId, timestamp: r.timestamp, cwd: r.dir, gitBranch: r.branch ?? undefined, message: { role: 'user', content: r.title ?? 'Pick up where we left off.' } }));
       }
     }
+    lastAt.set(file, r.timestamp);
     const tool = TOOLS[i % TOOLS.length]!;
     const content = i % 4 === 0
       ? [{ type: 'text', text: 'Done. The change is in place and the tests pass.' }]
@@ -596,6 +602,10 @@ export function writeDemoTranscripts(db: DatabaseType.Database, claudeDir: strin
   for (const [file, lines] of files) {
     mkdirSync(join(file, '..'), { recursive: true });
     writeFileSync(file, lines.join('\n') + '\n');
+    // As if Claude Code wrote each file at its last call: the first run picks
+    // the last week's files by modification time.
+    const at = lastAt.get(file);
+    if (opts.mtimes && at) utimesSync(file, new Date(at), new Date(at));
   }
   return files.size;
 }

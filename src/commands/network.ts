@@ -1,5 +1,7 @@
 import { currentUid, dashboardBaseUrl } from '../lib/daemon-identity.js';
 import { envelope } from '../lib/output-format.js';
+import { recordLimitsChoice } from '../lib/setup-steps.js';
+import { settingsDir } from '../lib/settings.js';
 import {
   SURFACES,
   SWITCHES,
@@ -84,6 +86,8 @@ export async function runNetwork(name?: string, state?: string): Promise<number>
   }
   try {
     setSwitch(name as SwitchName, on);
+    // A deliberate choice: set-up won't turn plan limits off behind it.
+    if (name === 'claude-limits') recordLimitsChoice(settingsDir(), on);
   } catch (e) {
     console.error((e as Error).message);
     return 1;

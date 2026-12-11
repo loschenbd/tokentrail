@@ -1,0 +1,72 @@
+name: Homebrew install
+
+# Runs the README's install line on a fresh macOS runner, as a new user would:
+# no tap and no trust entry. Since Homebrew 6, a formula from a tap outside
+# Homebrew's own loads only once it's trusted, so a Homebrew change can break
+# the documented line without any change here. This catches that weekly.
+# It tests the published release, not this checkout.
+on:
+  schedule:
+    - cron: '17 14 * * 1' # Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_ANALYTICS: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - name: Start with no tap and no trust entry
+        run: |
+          brew untap loschenbd/tokentrail 2>/dev/null || true
+          rm -f "$HOME/.homebrew/trust.json"
+          brew --version
+
+      - name: The README's install line
+        # No terminal here, so Homebrew trusts the named formula without its
+        # y/n prompt; a person at a terminal answers it once.
+        run: brew install loschenbd/tokentrail/tokentrail
+
+      - name: Homebrew trusted this one formula, not the whole tap
+        run: |
+          brew trust --json=v1 | tee trust.json
+          python3 - <<'PY'
+          import json
+          t = json.load(open('trust.json'))
+          low = lambda xs: [x.lower() for x in xs]
+          assert 'loschenbd/tokentrail/tokentrail' in low(t['formulae']), 'formula not trusted'
+          assert 'loschenbd/tokentrail' not in low(t['taps']), 'the whole tap was trusted'
+          print('trusted: loschenbd/tokentrail/tokentrail (the formula only)')
+          PY
+
+      - name: tokentrail doctor agrees
+        # Releases before doctor existed skip this step.
+        run: |
+          # (`doctor --help` would exit 0 even there: it prints the program's help.)
+          if tokentrail --help | grep -qE '^  doctor '; then tokentrail doctor; else echo "this release has no doctor"; fi
+
+      - name: The installed version is the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          want="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          got="v$(tokentrail --version)"
+          echo "installed $got, latest release $want"
+          [ "$got" = "$want" ] || { echo "::error::installed $got but the latest release is $want"; exit 1; }
+
+      - name: init's plan, then the welcome page
+        run: |
+          tokentrail init --dry-run --skip-hook
+          export TRACKER_DB_PATH="$RUNNER_TEMP/tracker.db"
+          tokentrail dashboard --no-open --port 4999 > "$RUNNER_TEMP/dashboard.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:4999/welcome -o welcome.html && break
+            sleep 1
+          done
+          grep -qi 'tokentrail' welcome.html || { cat "$RUNNER_TEMP/dashboard.log"; exit 1; }
+          echo "/welcome rendered ($(wc -c < welcome.html) bytes)"

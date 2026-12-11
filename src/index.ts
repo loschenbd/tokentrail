@@ -295,6 +295,15 @@ program
   });
 
 program
+  .command('doctor')
+  .description('Check the install: whether `brew upgrade` will update Tokentrail. Exits 1 when a check fails.')
+  .option('--json', 'Print JSON')
+  .action(async (opts: { json?: boolean }) => {
+    const { runDoctor } = await import('./commands/doctor.js');
+    runDoctor({ json: opts.json });
+  });
+
+program
   .command('statusline')
   .description("A one-line Claude Code statusline: today, this session, the feature, the weekly pace, the cache. Reads Claude Code's JSON on stdin.")
   .option('--chain <command>', 'Also run your existing statusline command; its output stays on top.')

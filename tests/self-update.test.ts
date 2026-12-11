@@ -6,9 +6,11 @@ import { join } from 'node:path';
 import {
   bundleVersion,
   compareVersions,
+  followInstalledVersion,
   installedVersion,
   isLaunchdDaemon,
   refreshMenubarApp,
+  relinkSkills,
   runningVersion,
   watchForUpgrade,
   type Runner,
@@ -175,5 +177,34 @@ describe('refreshMenubarApp', () => {
     const p = fakeProcs(true);
     assert.equal(await refreshMenubarApp({ home: f.home, packagedApp: f.packagedApp, run: p.run }), 'no-build');
     assert.equal(bundleVersion(f.app), '0.18.0');
+  });
+});
+
+describe('daemon start: skill links', () => {
+  const BREW_ROOT = '/opt/homebrew/Cellar/tokentrail/0.24.0/libexec';
+  const yes = () => true;
+  test('relinkSkills asks for repairs only, and reports how many', () => {
+    let seen: unknown;
+    const n = relinkSkills(((o: unknown) => { seen = o; return { linked: [], alreadyLinked: [], skipped: [], replaced: ['a', 'b'] }; }) as never, BREW_ROOT, yes);
+    assert.deepEqual(seen, { repairOnly: true });
+    assert.equal(n, 2);
+  });
+  test('a daemon run from a source checkout leaves the links alone', () => {
+    let called = false;
+    const run = (() => { called = true; return { linked: [], alreadyLinked: [], skipped: [], replaced: [] }; }) as never;
+    assert.equal(relinkSkills(run, '/Users/x/Projects/tokentrail', yes), 0);
+    assert.equal(called, false);
+  });
+  test('a relink failure never stops the daemon', () => {
+    assert.equal(relinkSkills((() => { throw new Error('EACCES'); }) as never, BREW_ROOT, yes), 0);
+  });
+  test('followInstalledVersion relinks at start, after the app refresh', async () => {
+    const order: string[] = [];
+    await followInstalledVersion(async () => {}, {
+      refreshApp: async () => { order.push('app'); return 'current'; },
+      relink: () => { order.push('relink'); return 0; },
+      watch: (() => { order.push('watch'); return { check: () => false, stop: () => {} }; }) as never,
+    });
+    assert.deepEqual(order, ['app', 'relink', 'watch']);
   });
 });

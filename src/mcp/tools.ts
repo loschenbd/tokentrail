@@ -7,6 +7,7 @@ import {
 } from '../dashboard/lib/hidden-projects.js';
 import { bucketProject } from '../dashboard/lib/project-bucket.js';
 import { buildFeatureDetail } from '../dashboard/data/feature.js';
+import { costPerPrJson } from '../dashboard/data/pr-receipts.js';
 import { buildLimits, HIDDEN_PROJECTS_NAME } from '../commands/limits.js';
 import { buildAnomalyList } from '../commands/anomaly.js';
 import { ESTIMATE_NOTE } from '../lib/output-format.js';
@@ -76,7 +77,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     title: 'Feature detail',
     description:
       "One feature's estimated cost over the last N days: status, change against the prior window, daily spend, " +
-      'models, costliest sessions, and what shipped (merged PRs and commits, with cost per PR and per commit).',
+      'models, costliest sessions, and what shipped (merged PRs and commits, with cost per commit, and a cost per PR ' +
+      'stated with its method, price basis and coverage: the median of PRs merged N days ago with no revert seen).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -376,7 +378,7 @@ function featureDetail(ctx: ToolContext, namer: Namer, hidden: string[], args: R
   const days = intArg(args, 'days', 30, 1, 365);
   const found = resolveFeature(ctx.db, namer, hidden, ref);
   if (!found) throw new ArgError(`no feature matches "${ref}"; use an id from top_features`);
-  const vm = buildFeatureDetail(ctx.db, { featureKey: found.key, days });
+  const vm = buildFeatureDetail(ctx.db, { featureKey: found.key, days, now: ctx.now?.() });
   const f = namer.feature(found.key, found.name);
   const project = bucketProject({ featureKey: found.key, featureName: found.name, repo: found.repo });
   const base = {
@@ -405,7 +407,7 @@ function featureDetail(ctx: ToolContext, namer: Namer, hidden: string[], args: R
       mergedPrs: vm.mergedPrCount,
       commits: vm.commitCount,
       releases: vm.releaseCount,
-      usdPerMergedPr: vm.costPerPr,
+      costPerPr: vm.costPerPr && !vm.knowledge.prs ? costPerPrJson(vm.costPerPr) : null,
       usdPerCommit: vm.costPerCommit,
       // PR titles are repository data, shown only with names: true.
       ...(namer.reveal ? { mergedPrTitles: merged.map((e) => e.label) } : {}),

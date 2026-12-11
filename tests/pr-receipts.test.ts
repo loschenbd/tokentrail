@@ -157,8 +157,9 @@ describe('buildReceipts', () => {
     assert.match(lines[0]!, /estimated/);
     assert.match(lines[1]!, /o\/r#9 {2}The thing\s+\$11\.00$/);
     assert.match(lines.join('\n'), /Commits outside merged PRs\s+\$4\.00/);
-    assert.match(lines.join('\n'), /Not shipped \(after the last commit\)\s+\$13\.00/);
-    assert.match(lines.at(-1)!, /Session total\s+\$28\.00$/);
+    assert.match(lines.join('\n'), /After the last commit \(exploration, or work not committed yet\)\s+\$13\.00/);
+    assert.match(lines.join('\n'), /Session total\s+\$28\.00\n/);
+    assert.match(lines.join('\n'), /session-joined/);
     assert.deepEqual(receiptLines(buildReceipts(db, [])), []);
   });
 });
@@ -195,8 +196,8 @@ describe('feature page receipt', () => {
 
     const html = renderFeature(vm);
     assert.match(html, /fp-pr-cost[^>]*>~\$11</);
-    assert.match(html, /this feature&#39;s estimated spend up to each PR&#39;s commits and merge/);
+    assert.match(html, /PR figures are session-joined: this feature&#39;s estimated spend in the sessions that made each PR&#39;s commits, up to each commit and its merge/);
     assert.match(html, /Commits outside merged PRs: ~\$4\./);
-    assert.match(html, /Not shipped, after a session&#39;s last commit: ~\$13\./);
+    assert.match(html, /After a session&#39;s last commit \(exploration, review, or work not committed yet\): ~\$13\./);
   });
 });

@@ -372,7 +372,8 @@ export function prLinkStands(link: {
 
 export const NOT_SHIPPED = 'not-shipped';
 
-export type SpendEvent = { atMs: number; usd: number };
+// source: the usage source that priced it (jsonl, copilot, ...), for the price basis.
+export type SpendEvent = { atMs: number; usd: number; source?: string };
 // bucket: the shipped PR a commit or merge belongs to, or any other label
 // (commits outside a merged PR).
 export type SpendBoundary = { atMs: number; bucket: string };
@@ -410,6 +411,147 @@ export function spendBucketer(boundaries: readonly SpendBoundary[]): (atMs: numb
     }
     return lo < marks.length ? marks[lo]!.bucket : NOT_SHIPPED;
   };
+}
+
+// --- Cost per PR: which PRs count, and how each figure was made -------------
+//
+// Method (session-joined): a PR's figure is the spend of the sessions that
+// made its commits, cut by the rule above. A cost per PR counts only PRs that
+// have been merged for N calendar days (prSurvivalDays, default 14) with no
+// revert seen. A PR merged more recently is settling; one a later commit
+// reverted is reverted; a PR that is itself a revert is a revert. None of
+// them is a failure: they just aren't in the unit cost.
+
+export const DEFAULT_PR_SURVIVAL_DAYS = 14;
+export const PER_PR_METHOD = 'session-joined' as const;
+export const PER_PR_METHOD_TEXT =
+  'each PR gets the spend of the sessions that made its commits, up to each commit and its merge';
+
+// Claude Code calls are priced from Tokentrail's rate book at the API list
+// price in force on the day of the call; Copilot turns carry Copilot's own
+// recorded cost (AI credits).
+export type PriceBasis = 'list-price' | 'vendor-recorded' | 'mixed';
+export const PRICE_BASIS_TEXT: Record<PriceBasis, string> = {
+  'list-price': 'API list prices on the day of use',
+  'vendor-recorded': "the tool's own recorded cost",
+  mixed: "API list prices on the day of use, and the tool's own recorded cost where it keeps one",
+};
+
+export function priceBasisOf(sources: Iterable<string | null | undefined>): PriceBasis | null {
+  let list = false;
+  let vendor = false;
+  for (const s of sources) {
+    if (s === 'copilot') vendor = true;
+    else list = true;
+  }
+  return list && vendor ? 'mixed' : vendor ? 'vendor-recorded' : list ? 'list-price' : null;
+}
+
+// What a revert commit says it reverts: git's `Revert "<subject>"` with
+// "This reverts commit <sha>", a reverted merge's "Merge pull request #N",
+// or GitHub's revert PR ("Reverts owner/repo#N", or squashed with its own
+// "(#M)" after the quotes).
+export type RevertRef = { prNumber: number | null; sha: string | null; subject: string | null };
+
+const REVERT_SUBJECT_RE = /^Revert "(.+)"(?:\s\(#\d+\))?$/;
+const REVERTS_SHA_RE = /This reverts commit ([0-9a-f]{7,40})/;
+const REVERTS_PR_RE = /^Reverts [\w.-]+\/[\w.-]+#(\d+)\s*$/m;
+const SQUASH_TAIL_RE = /\s\(#(\d+)\)$/;
+const MERGE_PR_RE = /^Merge pull request #(\d+) /;
+
+export function parseRevert(subject: string, body?: string | null): RevertRef | null {
+  const inner = subject.match(REVERT_SUBJECT_RE)?.[1] ?? null;
+  const sha = body?.match(REVERTS_SHA_RE)?.[1] ?? null;
+  const fromBody = body?.match(REVERTS_PR_RE)?.[1];
+  if (inner === null && sha === null && fromBody === undefined) return null;
+  const fromSubject = inner?.match(SQUASH_TAIL_RE)?.[1] ?? inner?.match(MERGE_PR_RE)?.[1];
+  const n = fromSubject ?? fromBody;
+  return { prNumber: n === undefined ? null : Number(n), sha, subject: inner };
+}
+
+export function isRevertTitle(title: string): boolean {
+  return title.startsWith('Revert "');
+}
+
+export type RevertCommit = { sha: string; subject: string; body?: string | null; repo: string | null };
+
+export type PrForStanding = {
+  key: string;
+  repo: string;
+  prNumber: number;
+  title: string;
+  mergedAt: string | null;
+  // The PR's commits, for reverts that name a commit rather than the PR.
+  shas: string[];
+  subjects: string[];
+};
+
+export type PrOutcome = 'survived' | 'settling' | 'reverted' | 'revert';
+export type PrStanding = {
+  outcome: PrOutcome;
+  // Local date it merged, and whole days since.
+  mergedOn: string | null;
+  daysIn: number | null;
+  // The commit that reverted it.
+  revertedBy: string | null;
+};
+
+export function prStandings(
+  prs: readonly PrForStanding[],
+  reverts: readonly RevertCommit[],
+  opts: { today: string; survivalDays: number }
+): Map<string, PrStanding> {
+  const parsed = reverts
+    .map((c) => ({ c, ref: parseRevert(c.subject, c.body) }))
+    .filter((x): x is { c: RevertCommit; ref: RevertRef } => x.ref !== null);
+  const sameSha = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
+  // A revert that a later commit reverted (a reland) no longer counts.
+  const live = parsed.filter(
+    ({ c }) =>
+      !parsed.some(
+        (o) =>
+          o.c !== c &&
+          (o.c.repo ?? c.repo) === (c.repo ?? o.c.repo) &&
+          ((o.ref.sha !== null && sameSha(o.ref.sha, c.sha)) || o.ref.subject === c.subject)
+      )
+  );
+  // A revert that names a commit Tokentrail knows matches by that commit
+  // only; the subject is the fallback for one it doesn't ("wip" is in many PRs).
+  const known = prs.flatMap((p) => p.shas);
+  const out = new Map<string, PrStanding>();
+  for (const pr of prs) {
+    const mergedOn = pr.mergedAt ? localDay(pr.mergedAt) : null;
+    const daysIn = mergedOn ? daysBetween(mergedOn, opts.today) : null;
+    const hit = live.find(
+      ({ c, ref }) =>
+        (c.repo === null || c.repo === pr.repo) &&
+        (ref.prNumber === pr.prNumber ||
+          (ref.sha !== null && pr.shas.some((s) => sameSha(s, ref.sha!))) ||
+          (ref.subject !== null &&
+            !(ref.sha !== null && known.some((s) => sameSha(s, ref.sha!))) &&
+            (ref.subject === pr.title || pr.subjects.includes(ref.subject))))
+    );
+    const outcome: PrOutcome = isRevertTitle(pr.title)
+      ? 'revert'
+      : hit
+        ? 'reverted'
+        : daysIn !== null && daysIn >= opts.survivalDays
+          ? 'survived'
+          : 'settling';
+    out.set(pr.key, { outcome, mergedOn, daysIn, revertedBy: hit?.c.sha ?? null });
+  }
+  return out;
+}
+
+function localDay(iso: string): string | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 // ---------------------------------------------------------------------------

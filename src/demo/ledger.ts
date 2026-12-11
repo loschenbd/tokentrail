@@ -86,6 +86,9 @@ type Session = {
   agents?: Agent[];
   // Commit subjects, spread over the session.
   commits?: string[];
+  // A merged PR this session reverted, with a revert commit after its own.
+  // Fixed sha: it draws nothing from the seeded sequence, so no figure moves.
+  reverts?: number;
   label?: { key: string; name: string };
   // Not scanned for commits yet: the daemon hasn't reached it.
   unscanned?: boolean;
@@ -112,7 +115,7 @@ const SESSIONS: Session[] = [
   { title: 'Clean up old feature flags', project: P.atlas, branch: 'main', daysAgo: 52, hour: 11, calls: 70, commits: ['chore: remove dead feature flags'] },
   { title: 'Rank search results by recency', project: P.atlas, branch: 'feat/search-ranking', daysAgo: 33, hour: 9, calls: 220, commits: ['feat: recency ranking', 'test: ranking fixtures'] },
   { title: 'Tune the recency decay', project: P.atlas, branch: 'feat/search-ranking', daysAgo: 32, hour: 15, calls: 90, commits: ['tune: gentler decay curve'] },
-  { title: 'Bump dependencies and fix the build', project: P.atlas, branch: 'main', daysAgo: 20, hour: 9, calls: 60, model: SONNET, commits: ['chore: bump dependencies'] },
+  { title: 'Bump dependencies and fix the build', project: P.atlas, branch: 'main', daysAgo: 20, hour: 9, calls: 60, model: SONNET, commits: ['chore: bump dependencies'], reverts: 398 },
   { title: 'Sketch the saved-searches data model', project: P.atlas, branch: 'feat/saved-searches', daysAgo: 14, hour: 10, calls: 110, commits: ['feat: saved search table'] },
   {
     title: 'Wire saved searches into the sidebar', project: P.atlas, branch: 'feat/saved-searches', daysAgo: 12, hour: 14, calls: 240,
@@ -372,6 +375,17 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
         const at = mine[Math.floor((mine.length * (i + 1)) / ((s.commits?.length ?? 0) + 1))]!.timestamp;
         insertCommit.run(sessionId, hex(40), subject, new Date(Date.parse(at) + 40_000).toISOString(), s.branch, s.project.repo);
       });
+      const reverted = PRS.find((p) => p.project === s.project && p.number === s.reverts);
+      if (reverted && s.project.repo) {
+        insertCommit.run(
+          sessionId,
+          `5e7e47${String(reverted.number).padStart(34, '0')}`,
+          `Revert "Merge pull request #${reverted.number} from ${s.project.repo}/${reverted.branch}"`,
+          new Date(Date.parse(last) + 60_000).toISOString(),
+          s.branch,
+          s.project.repo
+        );
+      }
       if (!s.unscanned) insertScan.run(sessionId, new Date(Date.parse(last) + 10 * 60_000).toISOString(), last, COMMIT_SCAN_VERSION);
 
       const pr = prOf(s);

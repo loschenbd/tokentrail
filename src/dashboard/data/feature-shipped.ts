@@ -12,7 +12,7 @@
 //
 // Kept pure (no DB) so it unit-tests in isolation.
 
-import { isStashCommit } from '../../lib/attribution.js';
+import { isStashCommit, type PrStanding } from '../../lib/attribution.js';
 
 export type CommitInput = {
   sha: string;
@@ -30,6 +30,8 @@ export type ShippedPr = {
   url: string;
   // Estimated spend that led to this PR (see the receipt), when computed.
   estUsd?: number | null;
+  // Survived, settling, reverted or a revert (see lib/attribution.ts), when computed.
+  standing?: PrStanding | null;
 };
 
 // A PR from session_prs. Merged ones are shipped; one GitHub reports open or

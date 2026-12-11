@@ -1,6 +1,15 @@
 import type DatabaseType from 'better-sqlite3';
 import { copilotSessionIds } from './session-rows.js';
-import { explainStep, NOT_SHIPPED, spendBucketer, type FeatureStep } from '../../lib/attribution.js';
+import {
+  explainStep,
+  NOT_SHIPPED,
+  priceBasisOf,
+  spendBucketer,
+  type FeatureStep,
+  type PriceBasis,
+  type PrStanding,
+} from '../../lib/attribution.js';
+import { getConfig } from '../../lib/config.js';
 import { resolveFeatureWithLevel } from '../../lib/feature-aggregate.js';
 import type { CostParts } from '../../lib/cost.js';
 import type { ModelMatch } from '../../lib/rate-book.js';
@@ -11,7 +20,7 @@ import { TranscriptLocator } from '../../services/transcripts.js';
 import { SIGNAL_COLUMNS, SIGNAL_JOINS, parseLabels, stepOf, tildify, type SignalRow } from './feature-provenance.js';
 import { featureShipping } from './feature.js';
 import { prKey, type PrAssignment } from './feature-shipped.js';
-import { OTHER_COMMITS, spendBoundaries } from './pr-receipts.js';
+import { loadPrStandings, OTHER_COMMITS, spendBoundaries } from './pr-receipts.js';
 import { parseProjectKey, projectSpendFilter } from './project.js';
 
 // Receipts: the calls behind a cost on the dashboard, and how each was
@@ -118,12 +127,13 @@ type CallRow = SignalRow & {
   agent_id: string | null;
   agent_type: string | null;
   workflow_id: string | null;
+  source: string;
 };
 
 const CALL_COLUMNS = `e.id, e.session_id, e.timestamp, date(e.timestamp, 'localtime') AS local_date, e.model,
               e.input_tokens, e.output_tokens, e.cache_write_tokens, e.cache_write_1h_tokens, e.cache_read_tokens,
               e.estimated_cost_usd, e.speed, e.inference_geo, e.web_search_requests, e.refusal_category,
-              e.iterations_json, e.agent_id, e.agent_type, e.workflow_id`;
+              e.iterations_json, e.agent_id, e.agent_type, e.workflow_id, e.source`;
 
 /** First local day of a `days`-long window ending today, as the pages count it. */
 export function windowStart(db: DatabaseType.Database, days: number): string {
@@ -179,7 +189,7 @@ function assignmentFor(db: DatabaseType.Database, filter: ReceiptFilter): PrAssi
 }
 
 function sliceOf(bucket: string, assignment: PrAssignment): ReceiptCall['shipped'] {
-  if (bucket === NOT_SHIPPED) return { kind: 'not-shipped', key: bucket, label: 'After its last commit: not shipped yet' };
+  if (bucket === NOT_SHIPPED) return { kind: 'not-shipped', key: bucket, label: 'After its last commit: exploration, or work not committed yet' };
   if (bucket === OTHER_COMMITS) return { kind: 'other', key: bucket, label: 'Commits in no merged PR' };
   const pr = assignment.shipped.get(bucket)?.pr;
   return { kind: 'pr', key: bucket, label: pr ? `#${pr.prNumber} ${pr.title}` : bucket };
@@ -540,6 +550,13 @@ export type PrReceiptVM = {
   sessions: Array<ScopeSession>;
   // The commits that bound the slices, newest last.
   commits: Array<{ sha: string; subject: string | null; at: string | null }>;
+  // Whether a cost per PR counts it (lib/attribution.ts prStandings).
+  standing: PrStanding | null;
+  survivalDays: number;
+  // How its calls were priced, and what these sessions spent in all within
+  // the page's scope (this PR's figure is a share of it).
+  priceBasis: PriceBasis | null;
+  scopeUsd: number;
 };
 
 export function buildPrReceipt(
@@ -581,19 +598,23 @@ export function buildPrReceipt(
   const sessions = new Map<string, ScopeSession>();
   let featureName: string | null = null;
   let totalUsd = 0;
+  let scopeUsd = 0;
   let calls = 0;
+  const sources = new Set<string>();
   for (const r of rows) {
     if (opts.featureKey) {
       const res = resolve(r);
       if (res.key !== opts.featureKey || r.local_date < since!) continue;
       featureName = res.name;
     }
+    scopeUsd += r.estimated_cost_usd;
     let bucketOf = bucketers.get(r.session_id);
     if (!bucketOf) {
       bucketOf = spendBucketer(cut.boundaries.get(r.session_id) ?? []);
       bucketers.set(r.session_id, bucketOf);
     }
     if (bucketOf(Date.parse(r.timestamp)) !== key) continue;
+    sources.add(r.source);
     totalUsd += r.estimated_cost_usd;
     calls++;
     const s = sessions.get(r.session_id) ?? { sessionId: r.session_id, title: null, first: r.timestamp, last: r.timestamp, usd: 0, calls: 0 };
@@ -633,6 +654,10 @@ export function buildPrReceipt(
     calls,
     sessions: [...sessions.values()].sort((a, b) => b.usd - a.usd).map((s) => ({ ...s, usd: round2(s.usd) })),
     commits,
+    standing: loadPrStandings(db, cut.assignment).get(key) ?? null,
+    survivalDays: getConfig().prSurvivalDays,
+    priceBasis: priceBasisOf(sources),
+    scopeUsd: round2(scopeUsd),
   };
 }
 

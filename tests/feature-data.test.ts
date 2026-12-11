@@ -60,7 +60,11 @@ test('a feature with a merged PR is closed, and cost-per-PR / cost-per-commit ar
   // deduped work items: docs:notes (change) + PR #5 = 2 (raw twin + release excluded)
   assert.equal(vm.commitCount, 2);
   assert.equal(vm.releaseCount, 1);
-  assert.equal(vm.costPerPr, 100);
+  // None of the window's spend led up to PR #5 (it all came after the merge),
+  // so there is no cost per PR to state; total ÷ PR count would have said $100.
+  assert.equal(vm.costPerPr?.medianUsd, null);
+  assert.equal(vm.costPerPr?.prsCounted, 0);
+  assert.equal(vm.costPerPr?.method, 'session-joined');
   assert.equal(vm.costPerCommit, 50);
 });
 

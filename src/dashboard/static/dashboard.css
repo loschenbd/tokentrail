@@ -80,10 +80,50 @@ body::after {
 .brand { font-family: var(--font-serif); font-size: var(--size-h1); font-weight: 400; }
 .brand-tag { color: var(--color-ink-muted); font-style: italic; margin-left: var(--space-s); white-space: nowrap; }
 .header-left { display: flex; align-items: center; gap: var(--space-s); flex-shrink: 0; }
-.back { color: var(--color-ink-muted); text-decoration: none; margin-right: var(--space-m); border-bottom: 2px solid var(--color-border); }
-.back:hover { color: var(--color-ink); border-bottom-color: var(--color-accent); }
 .header-center { display: flex; justify-content: center; flex: 1 1 auto; min-width: 0; }
-.header-right { flex-shrink: 0; }
+.header-right { flex-shrink: 0; display: flex; align-items: center; }
+/* Settings behind a gear: 44px target, the same states as the tabs. */
+.nav-gear {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: 22px;
+  color: var(--color-ink-muted); text-decoration: none;
+}
+.nav-gear:hover { color: var(--color-accent-hover); background: var(--color-card-bg); }
+.nav-gear.active { color: var(--color-accent); }
+
+/* Keyboard users jump past the header. Hidden until it takes focus. */
+.skip-link {
+  position: absolute; left: var(--space-m); top: -100px; z-index: 50;
+  padding: 8px 12px; border-radius: 2px;
+  background: var(--color-card-bg); color: var(--color-ink);
+  border: 1px solid var(--color-card-border);
+}
+.skip-link:focus { top: var(--space-s); }
+
+/* Above the content: where this page sits, and what scopes it. */
+.page-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: var(--space-s) var(--space-m);
+  margin-bottom: var(--space-l);
+}
+.page-bar:has(> .page-filters:only-child) { justify-content: flex-end; }
+.crumbs ol { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.crumbs li { color: var(--color-ink-muted); min-width: 0; overflow-wrap: anywhere; }
+.crumbs li + li::before { content: '›'; margin-right: 4px; color: var(--color-ink-subtle); }
+.crumbs a { color: var(--color-ink-muted); text-decoration: none; border-bottom: 1px solid var(--color-border); }
+.crumbs a:hover { color: var(--color-ink); border-bottom-color: var(--color-accent); }
+.crumbs [aria-current="page"] { color: var(--color-ink); }
+.page-filters { display: flex; align-items: center; gap: var(--space-m); margin-left: auto; }
+/* The filters speak in the same quiet voice as the breadcrumb, not the
+   section titles' serif. */
+.page-filters .label { font-family: var(--font-sans); font-size: var(--size-meta); font-weight: 400; color: var(--color-ink-muted); margin: 0; }
+/* Line the bar up with pages that centre a narrower column. */
+main:has(> .pp-page, > .fp-page, > .rc-page) > .page-bar { max-width: 1180px; margin-inline: auto; }
+body:has(> main > .pp-page, > main > .fp-page, > main > .rc-page) > .site-footer { max-width: calc(1180px + 2 * var(--space-l)); }
+
+.site-footer { max-width: 1280px; margin: 0 auto; padding: 0 var(--space-l) var(--space-l); color: var(--color-ink-muted); }
+.site-footer a { color: var(--color-ink-muted); }
+.site-footer a:hover { color: var(--color-ink); }
 .nav-tabs { display: flex; gap: var(--space-m); align-items: center; flex-wrap: nowrap; }
 .nav-tab {
   /* Never break a tab mid-phrase — "Worth a look" stacking into two lines was
@@ -126,14 +166,6 @@ body::after {
 @media (min-width: 701px) and (max-width: 940px) {
   .nav-tabs { gap: var(--space-s); }
   .header { gap: var(--space-m); padding-inline: var(--space-m); }
-  /* Both selects name their own dimension ("All sources", "30d"), so the
-     labels go before the tabs do. The pickers keep stacking — side by side
-     they'd cost more width than the nav can spare — but they tighten up so
-     the bar doesn't grow tall to hold them. */
-  .header-right .label { display: none; }
-  .header-right { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-  .header-right .range-form { justify-content: flex-end; }  /* both pickers hug the edge */
-  .range-form select { padding: 3px 6px; font-size: var(--size-small); }
 }
 
 /* Theme control lives on the Settings page (Appearance fieldset), not here. */
@@ -1158,15 +1190,11 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   .header-center { display: none; }          /* top tabs — replaced by bottom bar */
   .brand-mark { width: 24px; height: 24px; }
   .brand { font-size: var(--size-h2); }
-  /* The key fix: make the right group a flex ROW. Without display:flex its
-     block children (Source form, Window form, theme button) stacked into
-     three separate lines. */
-  .header-right {
-    display: flex; align-items: center; margin-left: auto;
-    gap: 6px; flex-wrap: nowrap; min-width: 0;
-  }
+  /* Settings is the bottom bar's fifth item here, so the gear steps aside. */
+  .header-right { display: none; }
+  .page-bar { margin-bottom: var(--space-m); }
+  .page-filters { gap: var(--space-s); }
   .range-form { gap: 6px; min-width: 0; }
-  .range-form .label { display: none; }      /* compact: dropdowns speak for themselves */
   .range-form select { padding: 3px 6px; font-size: var(--size-small); }
   /* Source select truncates instead of forcing its own row. */
   .source-form { min-width: 0; }
@@ -1209,8 +1237,8 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
     border-top: 1px solid var(--color-card-border);
     padding-bottom: env(safe-area-inset-bottom);
   }
-  /* Content clears the fixed bar. */
-  main { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  /* The footer, last on the page, clears the fixed bar. */
+  .site-footer { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 }
 
 /* ============================================================

@@ -96,6 +96,22 @@ export function runMigrations(db: Database.Database): void {
     // How Claude Code was started: 'cli' (interactive) or 'sdk-cli'
     // (`claude -p`, the Agent SDK). Null on rows read before scan v5.
     addColumnIfMissing(db, 'usage_events', 'entrypoint', 'TEXT');
+    // How a commit was credited to its session: 'trailer' (a Claude-Session
+    // trailer naming the session) or 'activity' (made in the session's repo
+    // while it was working). NULL on rows from before this column.
+    addColumnIfMissing(db, 'session_commits', 'link_source', 'TEXT');
+    // git stash entries are commits too ("index on main: …", "untracked
+    // files on main: …"); older scans picked them up through refs/stash and
+    // their subjects could read as squash-merged PRs. GLOB is
+    // case-sensitive and the abbreviated sha git writes after the colon
+    // keeps real subjects ("Index on email: …") out. Idempotent.
+    const sha7 = '[0-9a-f]'.repeat(7);
+    db.exec(`
+      DELETE FROM session_commits
+      WHERE subject GLOB 'index on *: ${sha7}*'
+         OR subject GLOB 'untracked files on *: ${sha7}*'
+         OR subject GLOB 'WIP on *: ${sha7}*'
+    `);
   });
   tx();
   try {

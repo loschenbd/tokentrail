@@ -30,7 +30,8 @@ export const SOURCE_VALUES: Record<UsageSource, string[]> = {
   copilot: ['copilot'],
 };
 
-// The columns resolveFeature reads, as aggregateFeatureBuckets selects them.
+// The attribution inputs of a usage_events row, as aggregateFeatureBuckets
+// selects them (joined to work_units and sessions the same way everywhere).
 export type FeatureSignals = {
   repo: string | null;
   branch: string | null;
@@ -57,6 +58,55 @@ export function resolveFeature(r: FeatureSignals): { key: string; name: string }
     return { key: b.featureKey, name: b.featureName };
   }
   return { key: 'untracked', name: 'Untracked sessions' };
+}
+
+// The priced events of these sessions that count toward one feature, by
+// session, on or after `sinceDateSql` (a fixed SQL date expression, never user
+// input). Same attribution as the buckets, so they add up to the rollups.
+export function featureEventsBySession(
+  db: DatabaseType.Database,
+  sessionIds: readonly string[],
+  featureKey: string,
+  sinceDateSql: string
+): Map<string, Array<{ atMs: number; usd: number }>> {
+  const out = new Map<string, Array<{ atMs: number; usd: number }>>();
+  if (sessionIds.length === 0) return out;
+  const rows = db
+    .prepare(
+      `SELECT e.session_id                              AS session_id,
+              e.timestamp                               AS timestamp,
+              e.estimated_cost_usd                      AS usd,
+              COALESCE(e.repo, '')                      AS repo,
+              COALESCE(e.branch, '')                    AS branch,
+              COALESCE(e.project_dir, '')               AS project_dir,
+              COALESCE(e.inferred_feature_key, w.feature_key)   AS feature_key,
+              COALESCE(e.inferred_feature_name, w.feature_name) AS feature_name,
+              s.feature_override                        AS override_key,
+              s.feature_override_name                   AS override_name
+         FROM usage_events e
+         LEFT JOIN work_units w ON w.repo = e.repo AND w.branch = e.branch
+         LEFT JOIN sessions s ON s.session_id = e.session_id
+        WHERE e.session_id IN (SELECT value FROM json_each(?))
+          AND e.estimated_cost_usd > 0
+          AND date(e.timestamp, 'localtime') >= ${sinceDateSql}`
+    )
+    .all(JSON.stringify([...new Set(sessionIds)])) as Array<
+    FeatureSignals & { session_id: string; timestamp: string; usd: number }
+  >;
+  const memo = new Map<string, string>();
+  for (const r of rows) {
+    const k = [r.repo, r.branch, r.project_dir, r.feature_key, r.feature_name, r.override_key, r.override_name].join('\u0000');
+    let key = memo.get(k);
+    if (key === undefined) {
+      key = resolveFeature(r).key;
+      memo.set(k, key);
+    }
+    if (key !== featureKey) continue;
+    const list = out.get(r.session_id) ?? [];
+    list.push({ atMs: Date.parse(r.timestamp), usd: r.usd });
+    out.set(r.session_id, list);
+  }
+  return out;
 }
 
 // Aggregate usage_events into (date, feature_key) buckets. Pass `source` to

@@ -4,7 +4,7 @@ import {
   listSessionFiles,
   scanSessionFile,
 } from '../services/jsonl-reader.js';
-import type { AssistantUsage } from '../services/jsonl-reader.js';
+import type { AssistantUsage, GitSignal } from '../services/jsonl-reader.js';
 import { decodeProjectDir, repoContextFor } from '../services/git.js';
 import { knownSlugForDir } from '../db/repo-heal.js';
 import { estimateCostUsd } from '../lib/cost.js';
@@ -50,7 +50,12 @@ export type IngestSummary = {
 //
 // v5: events record entrypoint ('cli' or 'sdk-cli'), which the meter audit
 // splits by: headless use is reported to drain limits faster per token.
-const INGEST_SCAN_VERSION = 5;
+//
+// v6: each transcript line's cwd, gitBranch and remote_session_change
+// attachment land in session_git_signals, so commit linking can tell which
+// worktrees and branches a session (and its subagents) worked in and which
+// Claude-Session trailer id is its own.
+const INGEST_SCAN_VERSION = 6;
 
 export async function runIngest(): Promise<IngestSummary> {
   const allFiles = listSessionFiles();
@@ -351,13 +356,25 @@ export async function runIngest(): Promise<IngestSummary> {
       agent_type  = COALESCE(excluded.agent_type, agents.agent_type),
       description = COALESCE(excluded.description, agents.description)
   `);
+  // MIN/MAX keep re-reads (scan-version bumps, tail scans) idempotent.
+  const upsertSignal = db.prepare(`
+    INSERT INTO session_git_signals (session_id, kind, value, first_at, last_at)
+    VALUES (@sessionId, @kind, @value, @firstAt, @lastAt)
+    ON CONFLICT(session_id, kind, value) DO UPDATE SET
+      first_at = MIN(first_at, excluded.first_at),
+      last_at  = MAX(last_at, excluded.last_at)
+  `);
   let sessionsIndexed = 0;
   const sessionTx = db.transaction(
     (metas: Array<Record<string, unknown>>) => {
       for (const m of metas) {
-        const { agent, ...session } = m as Record<string, unknown> & { agent?: Record<string, unknown> | null };
+        const { agent, signals, ...session } = m as Record<string, unknown> & {
+          agent?: Record<string, unknown> | null;
+          signals?: GitSignal[];
+        };
         upsertSession.run(session);
         if (agent) upsertAgent.run(agent);
+        for (const sig of signals ?? []) upsertSignal.run(sig);
         sessionsIndexed++;
       }
     }
@@ -379,6 +396,7 @@ export async function runIngest(): Promise<IngestSummary> {
         : null,
       first_seen_at: m.firstSeenAt,
       last_seen_at: m.lastSeenAt,
+      signals: scan.signals,
       agent: scan.agent
         ? {
             agent_id: scan.agent.agentId,

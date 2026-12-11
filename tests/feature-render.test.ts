@@ -24,6 +24,7 @@ function baseVm(over: Partial<FeatureDetailVM> = {}): FeatureDetailVM {
       { version: 'v0.2.0', date: '2026-08-02T10:00:00Z', prs: [{ repo: 'o/r', prNumber: 71, title: 'Budgets everywhere', url: 'u71' }], changeCommitCount: 3 },
       { version: 'v0.1.0', date: '2026-08-01T10:00:00Z', prs: [{ repo: 'o/r', prNumber: 64, title: 'Copilot', url: 'u64' }], changeCommitCount: 0 },
     ],
+    receipt: null,
     clusters: [],
     sessions: [
       {

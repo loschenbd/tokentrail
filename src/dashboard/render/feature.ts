@@ -88,7 +88,10 @@ function renderShipped(vm: FeatureDetailVM): string {
       .join(' · ');
     const prs = r.prs
       .map((p) => {
-        const inner = `<span class="fp-pr-num">#${p.prNumber}</span><span class="fp-pr-title">${escapeHtml(p.title)}</span><span class="fp-badge-merged">merged</span>`;
+        const cost = p.estUsd != null && p.estUsd > 0
+          ? `<span class="fp-pr-cost" title="Estimated spend that led to this PR">${escapeHtml(receiptUsd(p.estUsd))}</span>`
+          : '';
+        const inner = `<span class="fp-pr-num">#${p.prNumber}</span><span class="fp-pr-title">${escapeHtml(p.title)}</span>${cost}<span class="fp-badge-merged">merged</span>`;
         return p.url
           ? `<a class="fp-pr-row" href="${escapeHtml(p.url)}" target="_blank" rel="noopener">${inner}</a>`
           : `<div class="fp-pr-row">${inner}</div>`;
@@ -107,7 +110,24 @@ function renderShipped(vm: FeatureDetailVM): string {
   <div class="card">
     <div class="label">What shipped${range ? ` <span class="fp-zone-note">${escapeHtml(range)}</span>` : ''}</div>
     ${groups.join('')}
+    ${renderReceiptNote(vm)}
   </div>`;
+}
+
+// How the per-PR figures were cut, and where the rest of the spend went.
+function renderReceiptNote(vm: FeatureDetailVM): string {
+  const r = vm.receipt;
+  const anyPrCost = vm.releases.some((g) => g.prs.some((p) => (p.estUsd ?? 0) > 0));
+  if (!r || (!anyPrCost && r.notShippedUsd <= 0 && r.otherCommitsUsd <= 0)) return '';
+  const parts: string[] = [];
+  if (anyPrCost) parts.push("PR figures are this feature's estimated spend up to each PR's commits and merge.");
+  if (r.otherCommitsUsd > 0) parts.push(`Commits outside merged PRs: ${receiptUsd(r.otherCommitsUsd)}.`);
+  if (r.notShippedUsd > 0) parts.push(`Not shipped, after a session's last commit: ${receiptUsd(r.notShippedUsd)}.`);
+  return `<div class="fp-receipt">${escapeHtml(parts.join(' '))}</div>`;
+}
+
+function receiptUsd(usd: number): string {
+  return usd < 1 ? '<$1' : `~$${Math.round(usd).toLocaleString('en-US')}`;
 }
 
 function shippedRange(vm: FeatureDetailVM): string {

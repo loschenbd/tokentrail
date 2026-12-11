@@ -192,3 +192,213 @@ function humanize(s: string): string {
   if (!cleaned) return 'Untitled';
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
+
+// ---------------------------------------------------------------------------
+// Commit ↔ session credit
+//
+// Which session made a commit. Two rules, strongest first:
+//   1. Trailer. Claude Code writes `Claude-Session: https://claude.ai/code/
+//      session_…` into its commits and records the same id in the session's
+//      transcript (a remote_session_change attachment, captured by ingest as
+//      a 'remote' git signal). A commit whose trailer names a known session
+//      belongs to that session (or sessions — a resumed session keeps the
+//      id), wherever it was made, subagents and worktrees included.
+//   2. Activity. Otherwise, a commit made in a session's repo (any worktree
+//      of it — repos are keyed by git's common dir) while the session was
+//      working: its events, subagents included, bracket the commit (see
+//      activeNear). When several sessions qualify and the commit's branch is
+//      known, the ones seen on that branch at the time win.
+// Stash entries are never credited.
+// ---------------------------------------------------------------------------
+
+// git stores a stash as commits: "WIP on <branch>: <sha> <subject>" (a merge)
+// with an "index on <branch>: …" parent and, with -u, an "untracked files on
+// <branch>: …" one.
+const STASH_SUBJECT_RE = /^(?:WIP on|index on|untracked files on) .*?: [0-9a-f]{7,40}(?: |$)/;
+
+export function isStashCommit(subject: string): boolean {
+  return STASH_SUBJECT_RE.test(subject);
+}
+
+// "https://claude.ai/code/session_01AbC" → "session_01AbC". null for
+// anything else.
+export function remoteSessionId(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const m = url.match(/claude\.ai\/code\/(session_[A-Za-z0-9]+)/);
+  return m ? m[1]! : null;
+}
+
+// The claude.ai session ids in a commit message's Claude-Session trailers. A
+// squash merge can carry several (one per squashed commit's session).
+export function claudeSessionTrailers(message: string | null | undefined): string[] {
+  if (!message) return [];
+  const out = new Set<string>();
+  for (const m of message.matchAll(/^Claude-Session:[ \t]*(\S+)[ \t]*$/gim)) {
+    const id = remoteSessionId(m[1]);
+    if (id) out.add(id);
+  }
+  return [...out];
+}
+
+export const COMMIT_ACTIVITY_BEFORE_MS = 20 * 60_000;
+export const COMMIT_ACTIVITY_AFTER_MS = 5 * 60_000;
+// Git's clock and the transcript's agree to within this.
+export const COMMIT_CLOCK_SKEW_MS = 60_000;
+// Slack around a git signal's first/last sighting (cwd or branch spans).
+export const SIGNAL_SPAN_PAD_MS = 10 * 60_000;
+
+export type TimeSpan = { fromMs: number; toMs: number };
+
+export type SessionGitActivity = {
+  sessionId: string;
+  firstMs: number;
+  lastMs: number;
+  // Every priced event's time, main thread and subagents, ascending.
+  eventTimesMs: number[];
+  // Repos (by git common dir) the session worked in, and when: its project
+  // dir's repo for the whole session, plus repos of the working directories
+  // its transcript lines recorded, for the span each was seen.
+  repoSpans: Map<string, TimeSpan[]>;
+  // Branches its transcript lines recorded (gitBranch), with spans.
+  branchSpans: Map<string, TimeSpan[]>;
+};
+
+export type CommitForCredit = {
+  subject: string;
+  authoredMs: number;
+  repoKey: string;
+  // Branch the commit was made on, or '' when unknown.
+  branch: string;
+  // claude.ai session ids from its Claude-Session trailers.
+  remoteIds: string[];
+};
+
+export type CommitCredit = {
+  sessionIds: string[];
+  source: 'trailer' | 'activity' | null;
+};
+
+// True when the session was working at tMs: it has an event shortly before
+// (the call that ran git) and shortly after (the reply to its result) —
+// within COMMIT_ACTIVITY_BEFORE_MS / COMMIT_ACTIVITY_AFTER_MS, give or take
+// COMMIT_CLOCK_SKEW_MS. A session that had already stopped, or hadn't yet
+// started, doesn't bracket the commit.
+export function activeNear(s: SessionGitActivity, tMs: number): boolean {
+  return (
+    hasEventIn(s.eventTimesMs, tMs - COMMIT_ACTIVITY_BEFORE_MS, tMs + COMMIT_CLOCK_SKEW_MS) &&
+    hasEventIn(s.eventTimesMs, tMs - COMMIT_CLOCK_SKEW_MS, tMs + COMMIT_ACTIVITY_AFTER_MS)
+  );
+}
+
+// Binary search: any value of the ascending array `a` in [lo, hi].
+function hasEventIn(a: number[], lo: number, hi: number): boolean {
+  let l = 0;
+  let r = a.length;
+  while (l < r) {
+    const mid = (l + r) >> 1;
+    if (a[mid]! < lo) l = mid + 1;
+    else r = mid;
+  }
+  return l < a.length && a[l]! <= hi;
+}
+
+function inSpans(spans: TimeSpan[] | undefined, tMs: number, padMs: number): boolean {
+  if (!spans) return false;
+  return spans.some((sp) => tMs >= sp.fromMs - padMs && tMs <= sp.toMs + padMs);
+}
+
+export function creditCommit(
+  commit: CommitForCredit,
+  repoSessions: ReadonlyArray<SessionGitActivity>,
+  ownersByRemoteId: ReadonlyMap<string, ReadonlyArray<SessionGitActivity>>
+): CommitCredit {
+  if (isStashCommit(commit.subject)) return { sessionIds: [], source: null };
+  const t = commit.authoredMs;
+
+  // 1. Trailer.
+  const owners = new Map<string, SessionGitActivity>();
+  for (const id of commit.remoteIds) {
+    for (const s of ownersByRemoteId.get(id) ?? []) owners.set(s.sessionId, s);
+  }
+  if (owners.size > 0) {
+    const all = [...owners.values()];
+    const active = all.filter((s) => activeNear(s, t));
+    const spanning = all.filter((s) => t >= s.firstMs - SIGNAL_SPAN_PAD_MS && t <= s.lastMs + SIGNAL_SPAN_PAD_MS);
+    const pick = active.length > 0 ? active : spanning.length > 0 ? spanning : all;
+    return { sessionIds: pick.map((s) => s.sessionId).sort(), source: 'trailer' };
+  }
+
+  // 2. Activity in the commit's repo.
+  let candidates = repoSessions.filter(
+    (s) => inSpans(s.repoSpans.get(commit.repoKey), t, SIGNAL_SPAN_PAD_MS) && activeNear(s, t)
+  );
+  if (candidates.length > 1 && commit.branch) {
+    const onBranch = candidates.filter((s) =>
+      inSpans(s.branchSpans.get(commit.branch), t, SIGNAL_SPAN_PAD_MS)
+    );
+    if (onBranch.length > 0) candidates = onBranch;
+  }
+  if (candidates.length === 0) return { sessionIds: [], source: null };
+  return { sessionIds: candidates.map((s) => s.sessionId).sort(), source: 'activity' };
+}
+
+// A session ↔ PR link stands when the PR was not already merged before the
+// session began (a session can't have shipped work merged before it
+// started), and its head branch is still one of the branches the session
+// is linked to (checked out during it, or holding its commits).
+export function prLinkStands(link: {
+  mergedAt: string | null;
+  sessionFirstSeenAt: string | null;
+  headBranch: string | null;
+  candidateBranches: ReadonlySet<string>;
+}): boolean {
+  if (link.mergedAt && link.sessionFirstSeenAt) {
+    const merged = Date.parse(link.mergedAt);
+    const began = Date.parse(link.sessionFirstSeenAt);
+    if (Number.isFinite(merged) && Number.isFinite(began) && merged < began) return false;
+  }
+  const head = (link.headBranch ?? '').replace(/^origin\//, '');
+  if (head && !link.candidateBranches.has(head)) return false;
+  return true;
+}
+
+// --- Per-PR receipts ---------------------------------------------------------
+//
+// A session's spend is sliced at its commit and merge boundaries: each priced
+// event goes to the first boundary at or after it, so a PR gets the spend that
+// led up to its commits and its merge. Spend after a session's last boundary
+// shipped nothing (yet). Every event lands in exactly one bucket, so a
+// session's buckets always add up to its total.
+
+export const NOT_SHIPPED = 'not-shipped';
+
+export type SpendEvent = { atMs: number; usd: number };
+// bucket: the shipped PR a commit or merge belongs to, or any other label
+// (commits outside a merged PR).
+export type SpendBoundary = { atMs: number; bucket: string };
+
+export function sliceSessionSpend(
+  events: readonly SpendEvent[],
+  boundaries: readonly SpendBoundary[]
+): Map<string, number> {
+  // Stable by time: of two boundaries at the same instant the first takes
+  // the spend before them.
+  const marks = boundaries
+    .map((b, i) => ({ ...b, i }))
+    .filter((b) => Number.isFinite(b.atMs))
+    .sort((a, b) => a.atMs - b.atMs || a.i - b.i);
+  const out = new Map<string, number>();
+  for (const e of events) {
+    if (!Number.isFinite(e.atMs) || !e.usd) continue;
+    let lo = 0;
+    let hi = marks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (marks[mid]!.atMs < e.atMs) lo = mid + 1;
+      else hi = mid;
+    }
+    const bucket = lo < marks.length ? marks[lo]!.bucket : NOT_SHIPPED;
+    out.set(bucket, (out.get(bucket) ?? 0) + e.usd);
+  }
+  return out;
+}

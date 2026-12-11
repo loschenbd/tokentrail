@@ -1252,6 +1252,11 @@ a.fp-pr-row:hover { background: var(--color-hover-bg); }
 .fp-badge-merged { font-size: 10px; letter-spacing: 0.03em; color: #fff; background: var(--color-accent);
   border-radius: 20px; padding: 2px 9px; flex: none; }
 .fp-rel-extra { font-size: 11px; color: var(--color-ink-subtle); padding: 2px 8px 8px 16px; font-style: italic; }
+/* Per-PR receipt: estimated spend that led to the PR, and how it was cut. */
+.fp-pr-cost { font-family: var(--font-mono); font-size: 12px; color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums; flex: none; }
+.fp-receipt { font-size: 11px; color: var(--color-ink-subtle); line-height: 1.5;
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-hairline); }
 
 /* ③ Cost & activity — chart legend (event strip retired for the per-day list). */
 .fp-strip-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 26px; font-size: 11px; color: var(--color-ink-muted); }

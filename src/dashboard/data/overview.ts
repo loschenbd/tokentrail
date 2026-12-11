@@ -270,12 +270,15 @@ export function buildOverview(
     `)
         .all() as OverviewVM['anomalies']);
 
+  // session_commits has a row per (session, commit): one commit credited to
+  // two sessions is still one commit.
   const recentCommits = db
     .prepare(`
-      SELECT commit_sha AS sha, subject, repo, authored_at AS authoredAt
+      SELECT commit_sha AS sha, MAX(subject) AS subject, MAX(repo) AS repo, MIN(authored_at) AS authoredAt
       FROM session_commits
       WHERE authored_at IS NOT NULL AND ${repoVisibleSql}
-      ORDER BY authored_at DESC
+      GROUP BY commit_sha
+      ORDER BY authoredAt DESC
       LIMIT 10
     `)
     .all() as OverviewVM['recentCommits'];

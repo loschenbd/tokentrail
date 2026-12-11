@@ -25,6 +25,8 @@ function baseVm(over: Partial<FeatureDetailVM> = {}): FeatureDetailVM {
       { version: 'v0.1.0', date: '2026-08-01T10:00:00Z', prs: [{ repo: 'o/r', prNumber: 64, title: 'Copilot', url: 'u64' }], changeCommitCount: 0 },
     ],
     receipt: null,
+    knowledge: { commits: null, prs: null },
+    provenance: null,
     clusters: [],
     sessions: [
       {
@@ -34,6 +36,7 @@ function baseVm(over: Partial<FeatureDetailVM> = {}): FeatureDetailVM {
         cost: 262,
         commits: [{ sha: 'deadbeef1234', subject: 'feat: work', repo: 'o/r' }],
         prs: [{ repo: 'o/r', prNumber: 71, title: 'Budgets', url: 'u71', state: 'merged' }],
+        gitState: 'scanned',
       },
     ],
     ...over,

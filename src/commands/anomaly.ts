@@ -10,6 +10,7 @@ import {
   round4,
   toCsv,
   type OutputFormat,
+  printHiddenNote,
 } from '../lib/output-format.js';
 
 export function dismissAnomaly(id: number): void {
@@ -109,11 +110,9 @@ export function listAnomalies(format: OutputFormat = 'text'): void {
     );
     return;
   }
-  if (rows.length === 0) {
-    console.log('No active anomalies.');
-    return;
-  }
+  if (rows.length === 0) console.log('No active anomalies.');
   for (const r of rows) {
     console.log(`#${r.id}  [${r.kind}]  ${r.date}  ${r.reason}`);
   }
+  printHiddenNote(hidden.length);
 }

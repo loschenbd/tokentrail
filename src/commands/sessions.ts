@@ -13,6 +13,7 @@ import {
   round4,
   toCsv,
   type OutputFormat,
+  printHiddenNote,
 } from '../lib/output-format.js';
 
 export type SessionsOptions = {
@@ -209,6 +210,7 @@ export async function runSessions(opts: SessionsOptions): Promise<void> {
     return;
   }
   renderSessions(rows);
+  printHiddenNote(hidden.length);
 }
 
 function renderSessions(rows: SessionRow[]): void {

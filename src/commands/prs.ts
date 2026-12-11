@@ -5,6 +5,7 @@ import { buildReceipts, type Receipt } from '../dashboard/data/pr-receipts.js';
 import { GitHubService, parseRepoOwnerName } from '../services/github.js';
 import { envelope, openDbFor, printCsv, printJson, round4, toCsv, type OutputFormat } from '../lib/output-format.js';
 import { matchSession, reportSessionMatchError } from './session-match.js';
+import { recordPrLookup } from '../lib/enrichment-state.js';
 
 export type PrsBackfillOptions = {
   force?: boolean;
@@ -135,6 +136,7 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
   }
   const token = process.env.GITHUB_TOKEN;
   if (!token) {
+    recordPrLookup(getDb(), { at: new Date().toISOString(), token: false });
     console.log(
       'GITHUB_TOKEN not set. Add it to .env to enrich sessions with PR data.'
     );
@@ -145,6 +147,7 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
   const deduped = findPrCandidateTuples(db, { force: opts.force });
 
   if (deduped.length === 0) {
+    recordPrLookup(db, { at: new Date().toISOString(), token: true });
     console.log('No session/repo/branch tuples need a PR lookup.');
     return;
   }
@@ -230,6 +233,7 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
     inserted++;
   }
 
+  recordPrLookup(db, { at: new Date().toISOString(), token: true });
   console.log(
     `PR backfill complete: ${inserted} session ↔ PR links written. ` +
       `${prFound} unique PRs found across ${apiCalls} GitHub call${apiCalls === 1 ? '' : 's'}.`

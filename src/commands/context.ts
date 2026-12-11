@@ -15,6 +15,7 @@ import {
   round4,
   toCsv,
   type OutputFormat,
+  printHiddenNote,
 } from '../lib/output-format.js';
 
 const usd = (n: number): string =>
@@ -136,6 +137,7 @@ export function runContext(opts: { days?: number; top?: number; format?: OutputF
   console.log(`Claude Code spend by context size, last ${days} days (estimated).`);
   if (s.calls === 0) {
     console.log('\nNo Claude Code calls in this window.');
+    printHiddenNote(hidden.length);
     return;
   }
 
@@ -192,4 +194,5 @@ export function runContext(opts: { days?: number; top?: number; format?: OutputF
       console.log(`               ${x.sessionId.slice(0, 8)}…  ${title}`.trimEnd());
     }
   }
+  printHiddenNote(hidden.length);
 }

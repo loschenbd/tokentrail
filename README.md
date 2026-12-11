@@ -262,11 +262,12 @@ and `prs`. Each one reads the same data as its text output.
 - **CSV** opens with a `# …` comment line that says the costs are
   estimated, then a header row. Skip the first line when you import it.
 
-JSON and CSV leave out the projects listed in `hiddenProjects` in
-`settings.json`, and `hiddenProjectPatterns` says how many patterns
-applied. The text output is unchanged: only `limits` hides them there.
-`budget` tracks total spend, so it never hides anything. The `commits`
-and `prs` session views show the session you asked for.
+Every output leaves out the projects listed in `hiddenProjects` in
+`settings.json`, as the dashboard does. JSON's `hiddenProjectPatterns` says
+how many patterns applied, and text output ends with a line saying hidden
+projects were left out. `limits` folds them into one "(hidden projects)" row.
+`budget` tracks total spend, so it never hides anything. The `commits` and
+`prs` session views show the session you asked for.
 
 ### FOCUS export
 
@@ -804,6 +805,27 @@ Upgrades reach every account. After `brew upgrade` (run from any account),
 each account's daemon restarts onto the new version within a minute and
 replaces that account's copy of the menu-bar app. An account that's logged
 out catches up at its next login.
+
+### Reading the numbers
+
+The dashboard never lets an unknown pass for a zero. Five kinds of value look
+different, and each mark explains itself on hover, keyboard focus or a tap:
+
+| Looks like | Means |
+|---|---|
+| `0`, `$0` | A real zero: Tokentrail looked and there was none. |
+| `—` | Not recorded: the data doesn't exist, such as commits for a session that ran outside a git repo, or a session Claude Code never titled. |
+| a dashed `not fetched` pill | Not fetched yet: the commit scan or the PR lookup hasn't reached it. Both run hourly from the daemon; `commits --backfill` and `prs --backfill` run them now. PRs need a `GITHUB_TOKEN`. |
+| `3 +?` | Some of it is still to fetch, so there may be more. |
+| a dotted underline | Inferred: a feature named from its branch, its folder, the repo's main line or a topic guess, rather than by you or a PR. |
+
+A link to a feature with no spend in the current window opens it in the
+smallest window that reaches its last spend, and says so. Links keep the
+window you picked.
+
+Sessions in Claude Code scratchpads and system temp folders count as one
+"Scratch folders" bucket rather than a project each. Worktree folders with no
+repo recorded count toward the project they were made in.
 
 ### Light / dark theme
 

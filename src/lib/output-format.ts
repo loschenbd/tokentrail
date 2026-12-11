@@ -99,9 +99,17 @@ export function hiddenPatternsSafe(): string[] {
   }
 }
 
-/** Patterns a command applies: structured output honors hiddenProjects; text keeps its old behavior. */
-export function patternsFor(format: OutputFormat, textHonorsHidden = false): string[] {
-  return format !== 'text' || textHonorsHidden ? hiddenPatternsSafe() : [];
+/** settings.hiddenProjects patterns a command applies. Every output honors them;
+ *  `format` stays in the signature so a command reads its patterns one way. */
+export function patternsFor(_format: OutputFormat): string[] {
+  return hiddenPatternsSafe();
+}
+
+/** Text output's last line when hidden projects were left out, so a total that
+ *  looks low says why. Nothing when no patterns applied. */
+export function printHiddenNote(patterns: number): void {
+  if (patterns <= 0) return;
+  console.log(`\nHidden projects left out (${patterns} pattern${patterns === 1 ? '' : 's'} in settings.json).`);
 }
 
 export function round4(n: number): number {

@@ -14,6 +14,7 @@ import {
   round4,
   toCsv,
   type OutputFormat,
+  printHiddenNote,
 } from '../lib/output-format.js';
 
 export type ReportOptions = {
@@ -199,7 +200,10 @@ export async function runReport(opts: ReportOptions): Promise<void> {
       return;
     }
     const data = buildSourceReport(db, { sourceLabel: opts.source, sources, days, repo: opts.repo, hidden });
-    if (format === 'text') renderSourceReport(data);
+    if (format === 'text') {
+      renderSourceReport(data);
+      printHiddenNote(hidden.length);
+    }
     else emitSourceReport(data, format, hidden.length);
     return;
   }
@@ -227,6 +231,7 @@ export async function runReport(opts: ReportOptions): Promise<void> {
     return;
   }
   renderFeatureReport(data);
+  printHiddenNote(hidden.length);
 }
 
 function serializeFeatureReport(d: FeatureReport) {

@@ -9,7 +9,7 @@ import { materializeScopedRollup, presentScopes, isSourceScope, type SourceScope
 import { renderOverview } from './render/overview.js';
 import { renderShell } from './render/shell.js';
 import { tokensCss } from './tokens.js';
-import { buildFeatureDetail } from './data/feature.js';
+import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
 import { renderFeature } from './render/feature.js';
 import { buildProjectDetail } from './data/project.js';
 import { renderProject } from './render/project.js';
@@ -158,13 +158,24 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   });
 
   app.get<{ Params: { key: string } }>('/feature/:key', async (req, reply) => {
-    const days = parseDays(req.query, opts.defaultDays);
-    const vm = buildFeatureDetail(getDb(), { featureKey: req.params.key, days });
+    const asked = parseDays(req.query, opts.defaultDays);
+    let days = asked;
+    let vm = buildFeatureDetail(getDb(), { featureKey: req.params.key, days });
+    // No spend in this window isn't "not found": widen to the window that
+    // reaches the feature's last spend, and say so on the page.
+    const wider = vm && vm.totalUsd > 0 ? null : windowCoveringFeature(getDb(), req.params.key, days);
+    if (wider) {
+      days = wider;
+      vm = buildFeatureDetail(getDb(), { featureKey: req.params.key, days });
+    }
     if (!vm) {
       reply.code(404).type('text/html; charset=utf-8');
-      return renderShell({ title: 'Feature not found', days, showBack: true }, '<div class="card"><div class="hero">Not found</div></div>');
+      return renderShell(
+        { title: 'Feature not found', days, showBack: true },
+        '<div class="card"><div class="hero">Not found</div><div class="muted">No feature with this key has any recorded spend.</div></div>'
+      );
     }
-    const body = renderFeature(vm);
+    const body = renderFeature(vm, wider ? { widenedFrom: asked, days } : {});
     reply.type('text/html; charset=utf-8');
     return renderShell({ title: `${vm.featureName} · Tokentrail`, activeTab: 'feature', days, showBack: true }, body);
   });

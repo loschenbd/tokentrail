@@ -1,6 +1,7 @@
 import type { TodayVM } from '../data/today.js';
 import { escapeHtml, jsonForScriptTag } from './shell.js';
 import { renderProjectRows } from './project-rows.js';
+import { honestCount, notFetched } from './honest.js';
 
 export function renderToday(vm: TodayVM): string {
   if (isEmpty(vm)) return renderEmptyState();
@@ -91,10 +92,15 @@ function renderSessions(items: TodayVM['sessions']): string {
 }
 
 function renderShipped(shipped: TodayVM['shipped']): string {
+  const k = shipped.knowledge ?? { commits: null, prs: null };
   if (shipped.prCount === 0 && shipped.commitCount === 0) {
+    if (k.commits?.kind === 'not-fetched') {
+      return `<div class="muted">Today's commits ${notFetched(k.commits.reason, 'not fetched yet')}</div>`;
+    }
+    if (k.commits?.kind === 'not-recorded') return `<div class="muted">${escapeHtml(`Not recorded: ${k.commits.reason}`)}</div>`;
     return '<div class="muted">Nothing shipped yet — the trail\'s still being walked.</div>';
   }
-  const head = `<div class="kicker">${shipped.prCount} PR${shipped.prCount === 1 ? '' : 's'} · ${shipped.commitCount} commit${shipped.commitCount === 1 ? '' : 's'}</div>`;
+  const head = `<div class="kicker">${honestCount(shipped.prCount, k.prs)} PR${shipped.prCount === 1 ? '' : 's'} · ${honestCount(shipped.commitCount, k.commits)} commit${shipped.commitCount === 1 ? '' : 's'}</div>`;
   const rows = shipped.items
     .map((i) =>
       i.kind === 'pr'

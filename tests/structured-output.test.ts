@@ -78,10 +78,24 @@ describe('--json / --csv on the reporting commands', () => {
     assert.equal((j.totals as { costUsd: number }).costUsd, 8.25);
   });
 
-  test('report text output keeps showing hidden projects, as before', async () => {
-    const out = await captureStdout(() => runReport({ days: 7 }));
-    assert.match(out, /Quiet feature/);
-    assert.match(out, /Alpha feature/);
+  test('text output leaves hidden projects out too, and says so', async () => {
+    const report = await captureStdout(() => runReport({ days: 7 }));
+    assert.match(report, /Alpha feature/);
+    assert.doesNotMatch(report, /Quiet feature/);
+    assert.match(report, /Hidden projects left out \(1 pattern in settings\.json\)\./);
+
+    const sessions = await captureStdout(() => runSessions({ top: 10 }));
+    assert.doesNotMatch(sessions, /sess-qui/);
+    assert.doesNotMatch(sessions, /quiet lab/);
+    assert.match(sessions, /Hidden projects left out/);
+
+    const anomalies = await captureStdout(() => listAnomalies());
+    assert.doesNotMatch(anomalies, /quiet —/);
+    assert.match(anomalies, /Hidden projects left out/);
+
+    for (const out of [await captureStdout(() => runAgents({ days: 7 })), await captureStdout(() => runContext({ days: 7 }))]) {
+      assert.match(out, /Hidden projects left out/);
+    }
   });
 
   test('report --csv: comment line, header row, one row per feature', async () => {
@@ -181,8 +195,9 @@ describe('--json / --csv on the reporting commands', () => {
     const { comment, header } = csvParts(await captureStdout(() => listAnomalies('csv')));
     assertCsvComment(comment);
     assert.deepEqual(header.slice(0, 3), ['id', 'kind', 'date']);
-    // Text mode is unchanged: it lists every active anomaly.
-    assert.equal((await captureStdout(() => listAnomalies())).trimEnd().split('\n').length, 3);
+    // Text mode lists the same two, then the hidden note.
+    const text = (await captureStdout(() => listAnomalies())).trimEnd().split('\n');
+    assert.equal(text.filter((l) => l.startsWith('#')).length, 2);
   });
 
   test('commits and prs session views --json / --csv', async () => {

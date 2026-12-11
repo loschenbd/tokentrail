@@ -213,7 +213,7 @@ export function runLimits(opts: { top?: number; format?: OutputFormat } = {}): v
   const db = openDbFor(format);
   const now = Date.now();
   // The text view has always folded hidden projects into one line.
-  const hidden = patternsFor(format, true);
+  const hidden = patternsFor(format);
   const report = buildLimits(db, { now, hidden });
   const top = Math.max(1, opts.top ?? 6);
 

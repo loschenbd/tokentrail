@@ -63,6 +63,8 @@ export type IngestOptions = {
   // Read only these transcripts (the daemon's live tick passes the active
   // ones); every other file waits for a full scan. Omitted: list them all.
   files?: string[];
+  // Called after each changed file is read: how many are done, of how many.
+  onProgress?: (done: number, total: number) => void;
 };
 
 // The hook log each database last had applied, by size and mtime.
@@ -405,9 +407,11 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
   // out of one read of (only) the bytes appended since the last scan.
   const metaBatch: Array<Record<string, unknown>> = [];
   const consumedBytes = new Map<string, number>();
+  let filesDone = 0;
   for (const { path: file, offset } of files) {
     const scan = await scanSessionFile(file, offset, onUsage);
     consumedBytes.set(file, scan.consumedBytes);
+    opts.onProgress?.(++filesDone, files.length);
     const m = scan.meta;
     metaBatch.push({
       session_id: m.sessionId,

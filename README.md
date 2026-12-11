@@ -17,7 +17,7 @@ sends no telemetry, and can contact only the hosts below:
 <!-- network-table:start -->
 | Host | What for, and what it sends | When | Default | Off switch |
 |---|---|---|---|---|
-| api.anthropic.com | Your Claude plan's 5-hour and weekly limits. Sends Claude Code's saved login token, read from the Keychain and never refreshed. | The daemon, every 3 minutes (every 15 while the statusline reports the limits) | On, when Claude Code is logged in on this Mac | `tokentrail network claude-limits off` |
+| api.anthropic.com | Your Claude plan's 5-hour and weekly limits. Sends Claude Code's saved login token, read from the Keychain and never refreshed. | The daemon, every 3 minutes (every 15 while the statusline reports the limits) | On, when Claude Code is logged in on this Mac. When `tokentrail setup` installs the daemon, off until you say yes | `tokentrail network claude-limits off` |
 | platform.claude.com | Anthropic's public pricing page, for new models and price changes. Sends nothing about you. | The daemon and `run-all`, at most once a day; `tokentrail pricing refresh` | On | `tokentrail network rates off` |
 | api.github.com | Pull requests for the branches in your ledger: titles, states, merge dates. Sends repo and branch names, with your token. | The daemon, hourly; `enrich`, `prs --backfill`, `run-all` | Off until you set `GITHUB_TOKEN` | Unset `GITHUB_TOKEN` |
 | api.notion.com | Writes each day's cost by feature to your Notion database. | `tokentrail sync`; `run-all` without `--skip-sync` | Off until you set `NOTION_TOKEN` and `NOTION_DATABASE_ID` | Unset `NOTION_TOKEN` |
@@ -72,10 +72,8 @@ and the dashboard will show a "no trail yet" hint instead of charts.
 **Via Homebrew (recommended):**
 
 ```bash
-brew install loschenbd/tokentrail/tokentrail && tokentrail init
-# Or run them separately and use the onboarding wizard:
 brew install loschenbd/tokentrail/tokentrail
-tokentrail dashboard               # first run opens the onboarding wizard at /welcome
+tokentrail                         # what the last 7 days cost; reads only, changes nothing
 ```
 
 Homebrew 6 and later ask two questions in a terminal. Each takes a single `y`:
@@ -103,8 +101,72 @@ git clone https://github.com/loschenbd/tokentrail
 cd tokentrail
 npm install
 npm run build
-node dist/src/index.js init        # daemon + Claude skills + hook + Tokentrail.app menu-bar app
+node dist/src/index.js             # the first run, as above
 ```
+
+### The first run
+
+`tokentrail` on its own, with nothing in the ledger yet, reads the last 7 days
+of your Claude Code transcripts and shows what they cost. It only reads them:
+the one thing it writes is its own ledger. On a Mac with about 2,500 transcript
+files (8.6 GB), the figure took 14 seconds; reading the whole history took 33.
+The rest of your history is read in the background, so the questions after it
+answer straight away. Made-up figures, from `tokentrail demo --first-run`:
+
+```
+Last 7 days (Dec 5 – Dec 11): $411.90 estimated
+17 sessions across 4 projects.
+
+  Projects
+    $358.44   87%  code/atlas
+     $40.43   10%  code/lanterns
+      $7.77    2%  Scratch folders
+
+  Worth knowing: 23% ($93.18) was spent by subagents your sessions started.
+
+Reading the other 26 transcript files in the background. The figures above won't change.
+```
+
+The line under "Worth knowing" is the first of these that applies: context
+rewritten after pauses of 5 to 60 minutes (from 5% of the spend), work on
+main or master (from 25%), subagents (from 20%), then cache reads.
+
+Then it offers each change it can make to your Mac, one at a time, each with
+what it writes, why, and the command that undoes it. Enter skips a step and
+`q` stops:
+
+```
+Step 1 of 6 · Background daemon
+  Why     Keeps the ledger current: reads new transcript lines every minute and serves the dashboard, menu-bar app and statusline on 127.0.0.1. Starts at login.
+  Writes  ~/Library/LaunchAgents/com.tokentrail.daemon.plist (a launchd agent)
+          ~/Library/Logs/tokentrail-daemon.log (its log)
+          ~/Library/Application Support/Tokentrail/settings.json: plan limits off (network.claudeLimits = false) until you turn them on
+  Runs    launchctl load ~/Library/LaunchAgents/com.tokentrail.daemon.plist
+  Undo    tokentrail setup daemon --undo: stops it and deletes the plist. The ledger stays.
+Install the daemon? [y/N, q to stop]
+```
+
+| Step | What it changes | Undo |
+|---|---|---|
+| `daemon` | A LaunchAgent that keeps the ledger current and serves the dashboard on 127.0.0.1 | `tokentrail setup daemon --undo` |
+| `app` | The menu-bar app in `~/Applications`, with its own LaunchAgent. Needs the build Homebrew makes when the Xcode Command Line Tools are present | `tokentrail setup app --undo` (moves it to the Trash) |
+| `limits` | Turns on plan limits: the daemon reads the `Claude Code-credentials` Keychain item and sends it to api.anthropic.com. macOS may ask once | `tokentrail setup limits --undo` |
+| `statusline` | The `statusLine` key in `~/.claude/settings.json`, after a backup. A statusline you already have keeps running, above Tokentrail's | `tokentrail setup statusline --undo` |
+| `skills` | Links to the `tokentrail-spend` skill and the `/today`, `/rollup` and `/anomalies` commands in `~/.claude` | `tokentrail setup skills --undo` |
+| `hook` | A Stop hook in this repo's `.claude/settings.json`, after a backup | `tokentrail setup hook --undo` |
+
+Undo puts a settings file back byte for byte when nothing else in it changed
+since, and otherwise changes only the key set-up wrote. Backups go to
+`~/Library/Application Support/Tokentrail/backups/`.
+
+Plan limits stay off until you say yes: installing the daemon from set-up
+switches them off before it starts, so the daemon never reads the Keychain
+unasked.
+
+`tokentrail setup` shows the steps again later (in a script, it lists them
+without asking), and `tokentrail setup <step>` shows one step and changes
+nothing without `--apply`. `tokentrail welcome` repeats the first run.
+`tokentrail init` does every step at once, with plan limits on.
 
 ### Try it on made-up data
 
@@ -112,7 +174,13 @@ node dist/src/index.js init        # daemon + Claude skills + hook + Tokentrail.
 tokentrail demo
 ```
 
-This builds a made-up ledger in a temp folder and opens it in the dashboard
+`tokentrail demo --first-run` shows the first run on made-up transcripts
+instead, in the terminal: `recent` (the default), `quiet` (nothing in the last
+7 days, so it reads everything and shows the latest active week) or `empty`
+(no transcripts yet). Its set-up steps describe a pretend home folder and are
+never applied.
+
+`tokentrail demo` builds a made-up ledger in a temp folder and opens it in the dashboard
 on its own port: your dashboard port plus 1000, so 5920 for most people. It
 covers what the dashboard has to draw honestly:
 
@@ -140,8 +208,8 @@ headless Chrome, at 1440 px and on a 390 px phone, light and dark, in UTC.
 `npm run capture -- --site` does the marketing site's set. It needs Chrome or
 Chromium; set `CHROME_PATH` to pick one.
 
-After `brew install` (or `npm install`) finishes, open the dashboard and
-walk through the onboarding checklist:
+Prefer a browser to the terminal? `tokentrail dashboard` serves the
+dashboard in the foreground until you stop it, and changes nothing either:
 
 ```bash
 tokentrail dashboard
@@ -149,10 +217,8 @@ tokentrail dashboard
 # other macOS users on the same Mac get their own port — see `tokentrail dashboard-url`
 ```
 
-The checklist installs the native menu-bar app, registers the launchd daemon,
-links the Claude Code skills, and shows you the per-repo session-end hook
-command to run. Power users can skip the wizard with `tokentrail init`,
-which does all of that non-interactively.
+Its first page is a checklist with buttons for the menu-bar app, the daemon
+and the Claude Code skills, and the per-repo hook command to run.
 
 `init` walks the full setup in one shot on macOS: writes a
 `com.tokentrail.daemon` launchd plist so the dashboard auto-starts at
@@ -211,10 +277,15 @@ It reads these and never changes them.
 
 - Its ledger, `tracker.db`, and `settings.json`, in `~/Library/Application Support/Tokentrail/`
   (`$TRACKER_DB_PATH` and `$TOKENTRAIL_SETTINGS_DIR` move them).
-- With `tokentrail init`: a LaunchAgent for the daemon, Claude Code skills in
-  `~/.claude/skills`, a session-end hook in the `.claude/settings.json` of the
-  repo you run it from, and the menu-bar app in `~/Applications` with its own
-  LaunchAgent.
+- The first run writes nothing else. Each set-up step writes only once you
+  say yes, and `tokentrail setup` lists the exact paths: a LaunchAgent for
+  the daemon, the menu-bar app in `~/Applications` with its own LaunchAgent,
+  the `statusLine` key in `~/.claude/settings.json`, links in
+  `~/.claude/skills` and `~/.claude/commands`, and a Stop hook in the
+  `.claude/settings.json` of the repo you run it from. Before changing a
+  settings file it saves a copy in `backups/`, and it keeps what an undo needs
+  in `setup-state.json`, both beside `settings.json`.
+- `tokentrail init` does every step at once.
 
 ### What it contacts
 
@@ -367,7 +438,10 @@ session's total. All figures are estimated.
 ## Commands
 
 ```
-tokentrail init        # One-shot setup: daemon + Claude skills + hook + Tokentrail.app menu-bar app.
+tokentrail             # The first time: what the last 7 days cost (read-only), then each set-up step.
+tokentrail welcome     # That first run again.
+tokentrail setup       # Each change to this Mac, one at a time: what it writes, why, and the undo.
+tokentrail init        # Every set-up step at once: daemon, Claude skills, hook, menu-bar app.
 tokentrail doctor      # Check the install, such as whether `brew upgrade` will update Tokentrail.
                        # --network lists every host Tokentrail can contact, and which are on.
 tokentrail network     # Turn a network switch on or off: offline, claude-limits, rates, cursor-cloud.
@@ -393,6 +467,7 @@ tokentrail sync        # Sync the latest ledger entries to Notion.
 tokentrail export      # Write the ledger as a FinOps FOCUS CSV (--focus).
 tokentrail mcp         # Serve read-only spend tools to an MCP client over stdio.
 tokentrail demo        # Serve a made-up ledger on its own port, to try it out or take screenshots.
+                       # --first-run shows the first run on made-up transcripts.
 tokentrail run-all     # Walk the full trail end-to-end.
 ```
 
@@ -675,7 +750,8 @@ an estimate. Narrow terminals get shorter forms first, then lose the
 feature, the cache, today and the session, in that order.
 
 `tokentrail statusline --print-config` prints the `statusLine` block for
-`~/.claude/settings.json`. Tokentrail doesn't edit the file. An existing
+`~/.claude/settings.json`, and `tokentrail setup statusline --apply` adds it
+for you after a backup (`--undo` puts back what was there). An existing
 statusline is kept with `--chain '<your command>'`: it runs on the same input,
 its output stays on top, and this line goes under it.
 

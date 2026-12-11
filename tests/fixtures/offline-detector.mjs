@@ -41,14 +41,24 @@ dns.lookup = function (hostname, ...rest) {
 };
 
 const KEYCHAIN = /(^|\/)security$/;
+// Optional: commands that change the system (the first-run test sets this).
+const EXEC = process.env.TT_DETECTOR_EXEC ? new RegExp(process.env.TT_DETECTOR_EXEC) : null;
 for (const name of ['execFile', 'execFileSync', 'spawn', 'spawnSync']) {
   const orig = cp[name];
   cp[name] = function (file, ...rest) {
+    const args = Array.isArray(rest[0]) ? rest[0].join(' ') : '';
     if (KEYCHAIN.test(String(file))) {
-      record('keychain', `${file} ${Array.isArray(rest[0]) ? rest[0].join(' ') : ''}`);
+      record('keychain', `${file} ${args}`);
       throw Object.assign(new Error('Keychain blocked by the offline test'), { code: 'ETTBLOCKED' });
+    }
+    if (EXEC && EXEC.test(String(file))) {
+      record('exec', `${file} ${args}`);
+      throw Object.assign(new Error('Command blocked by the test'), { code: 'ETTBLOCKED' });
     }
     return orig.call(this, file, ...rest);
   };
 }
 syncBuiltinESMExports();
+
+// Optional: note each process's exit, so a test can wait for a detached child.
+if (process.env.TT_DETECTOR_EXITS) process.on('exit', (code) => record('exit', String(code)));

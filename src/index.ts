@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, parse } from 'node:path';
@@ -625,13 +625,21 @@ program
   .option('--dir <path>', 'Build in this folder and keep it (default: a temp folder, deleted on exit)')
   .option('--no-open', "Don't launch the browser automatically.")
   .option('--no-serve', 'Build the ledger and stop.')
-  .action(async (opts: { port?: string; dir?: string; open?: boolean; serve?: boolean }) => {
-    const { runDemo } = await import('./commands/demo.js');
+  .option('--first-run [state]', 'Show the first run on made-up transcripts instead: recent (default), quiet or empty.')
+  .action(async (opts: { port?: string; dir?: string; open?: boolean; serve?: boolean; firstRun?: string | boolean }) => {
+    const { runDemo, FIRST_RUN_DEMOS } = await import('./commands/demo.js');
+    const firstRun = opts.firstRun === true ? 'recent' : opts.firstRun || undefined;
+    if (firstRun !== undefined && !(FIRST_RUN_DEMOS as readonly string[]).includes(firstRun)) {
+      console.error(`--first-run takes ${FIRST_RUN_DEMOS.join(', ')}.`);
+      process.exitCode = 1;
+      return;
+    }
     await runDemo({
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
       dir: opts.dir,
       open: opts.open !== false,
       serve: opts.serve !== false,
+      firstRun: firstRun as 'recent' | 'quiet' | 'empty' | undefined,
     });
   });
 
@@ -671,8 +679,36 @@ program
   });
 
 program
+  .command('welcome')
+  .description('The first run: what the last 7 days of Claude Code cost, read-only, then each set-up step one at a time.')
+  .option('--no-setup', "Show the figures only; don't list or offer the set-up steps.")
+  .addOption(new Option('--ask', 'Offer the steps even when input is not a terminal.').hideHelp())
+  .addOption(new Option('--backfill', 'Internal: read the rest of the history, for the first run.').hideHelp())
+  .action(async (opts: { setup?: boolean; ask?: boolean; backfill?: boolean }) => {
+    const { runBackfillChild, runWelcome } = await import('./commands/welcome.js');
+    if (opts.backfill) {
+      await runBackfillChild();
+      return;
+    }
+    const interactive = (process.stdin.isTTY && process.stdout.isTTY) || opts.ask;
+    await runWelcome({ setup: opts.setup === false ? 'none' : interactive ? 'ask' : 'list' });
+  });
+
+program
+  .command('setup [step]')
+  .description('Each change Tokentrail can make to this Mac, one at a time: what it writes, why, and the undo. Dry run unless --apply.')
+  .option('--apply', 'Do this step.')
+  .option('--undo', 'Reverse this step.')
+  .option('--list', 'Show every step without asking anything.')
+  .addOption(new Option('--ask', 'Ask even when input is not a terminal.').hideHelp())
+  .action(async (step: string | undefined, opts: { apply?: boolean; undo?: boolean; list?: boolean; ask?: boolean }) => {
+    const { runSetup } = await import('./commands/setup.js');
+    process.exitCode = await runSetup(step, opts);
+  });
+
+program
   .command('init')
-  .description('One-shot setup: menu-bar app, launchd daemon, Claude skills + hook.')
+  .description('Every set-up step at once: menu-bar app, launchd daemon, Claude skills + hook. `tokentrail setup` offers them one at a time.')
   .option('--dry-run', 'Print every step without writing anything.')
   .option('--force', 'Replace existing symlinks, plists, and skills.')
   .option('--skip-swiftbar', 'Back-compat alias for --skip-app.')
@@ -714,5 +750,11 @@ program
     const { runInstallHook } = await import('./commands/install-hook.js');
     runInstallHook({ repo: opts.repo, dryRun: opts.dryRun });
   });
+
+// Bare `tokentrail` on a ledger with nothing in it is the first run.
+if (process.argv.length === 2) {
+  const { ledgerIsEmpty } = await import('./commands/welcome.js');
+  if (await ledgerIsEmpty()) process.argv.push('welcome');
+}
 
 program.parseAsync(process.argv);

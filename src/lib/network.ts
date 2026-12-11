@@ -29,7 +29,7 @@ export const SURFACES: readonly Surface[] = [
     host: 'api.anthropic.com',
     purpose: "Your Claude plan's 5-hour and weekly limits. Sends Claude Code's saved login token, read from the Keychain and never refreshed.",
     when: 'The daemon, every 3 minutes (every 15 while the statusline reports the limits)',
-    byDefault: 'On, when Claude Code is logged in on this Mac',
+    byDefault: 'On, when Claude Code is logged in on this Mac. When `tokentrail setup` installs the daemon, off until you say yes',
     offSwitch: '`tokentrail network claude-limits off`',
   },
   {

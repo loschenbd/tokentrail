@@ -268,6 +268,8 @@ function printNextSteps(opts: InitOptions): void {
     console.log('(Dry run — nothing was written. Re-run without --dry-run to apply.)');
     return;
   }
+  console.log('  · Plan limits: the daemon reads the "Claude Code-credentials" item from your login Keychain');
+  console.log('    (macOS may ask once) and sends it to api.anthropic.com. Off: tokentrail network claude-limits off');
   console.log('  · Check your menu bar in the next ~60 seconds for the running total.');
   console.log('  · Open the dashboard:  tokentrail dashboard');
   console.log('  · See the trail:       tokentrail report');

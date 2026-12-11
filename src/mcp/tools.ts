@@ -195,10 +195,10 @@ const usd = (n: number): number => Math.round(n * 10_000) / 10_000;
 const share = (part: number, total: number): number => (total > 0 ? Math.round((part / total) * 1000) / 1000 : 0);
 const shortId = (sessionId: string): string => sessionId.slice(0, 8);
 
-type VisibleRow = UsageDetailRow & { projectKey: string; projectName: string };
+export type VisibleRow = UsageDetailRow & { projectKey: string; projectName: string };
 
 /** Usage rows in [from, to] (local days) with hidden projects removed and the project attached. */
-function visibleUsage(
+export function visibleUsage(
   db: DatabaseType.Database,
   hidden: string[],
   opts: { from: string; to: string; bySession?: boolean }

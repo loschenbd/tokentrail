@@ -1,0 +1,234 @@
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type DatabaseType from 'better-sqlite3';
+import { runMigrations } from '../src/db/migrations.js';
+import { _setDbForTest } from '../src/db/db.js';
+import { runRollup } from '../src/commands/rollup.js';
+import { DEMO_HIDDEN_PATTERN, demoLimits, seedDemoLedger, writeDemoTranscripts } from '../src/demo/ledger.js';
+import { DEMO_MARKER, prepareDemoDir, runDemo } from '../src/commands/demo.js';
+import { readFileSync } from 'node:fs';
+import { buildScopeReceipt } from '../src/dashboard/data/receipt.js';
+import { buildFeatureDetail } from '../src/dashboard/data/feature.js';
+import { sessionGitStates, shippedKnowledge } from '../src/dashboard/data/shipped-state.js';
+import { findCallLines, TranscriptLocator } from '../src/services/transcripts.js';
+
+const require = createRequire(import.meta.url);
+const Database = require('better-sqlite3') as typeof DatabaseType;
+
+// The dashboard's windows run off the real clock, so the shared ledger is
+// built for now. The determinism check uses a fixed afternoon.
+const NOW = new Date();
+const FIXED = new Date(2026, 11, 11, 15, 30);
+
+async function built(now: Date): Promise<DatabaseType.Database> {
+  const db = new Database(':memory:');
+  runMigrations(db);
+  seedDemoLedger(db, { now });
+  _setDbForTest(db);
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await runRollup({ cluster: false });
+  } finally {
+    console.log = log;
+  }
+  return db;
+}
+
+let db: DatabaseType.Database;
+before(async () => {
+  db = await built(NOW);
+});
+after(() => _setDbForTest(null));
+
+const one = <T>(sql: string, ...args: unknown[]) => db.prepare(sql).get(...args) as T;
+const ago = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString();
+
+describe('the demo ledger covers the edge states', () => {
+  test('every attribution step shows up, inferred ones marked', () => {
+    const steps = (featureKey: string) =>
+      buildScopeReceipt(db, { kind: 'feature', featureKey, days: 60 })!.attribution.map((a) => [a.label, a.inferred]);
+    assert.deepEqual(steps('onboarding-tour'), [['Your session label', false]]);
+    assert.deepEqual(steps('saved-searches'), [["The PR's title", false]]);
+    assert.deepEqual(steps('offline-maps'), [["The PR's label", false]]);
+    assert.deepEqual(steps('billing-export'), [['Branch name', true]]);
+    assert.deepEqual(steps('mainline-fernwood-atlas-main'), [["The repo's main line", true]]);
+  });
+
+  test('a session with no title, one not scanned yet, and Copilot calls', () => {
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM sessions WHERE title IS NULL`).n >= 1);
+    const today = (db.prepare(`SELECT session_id AS id FROM sessions WHERE last_seen_at >= ?`).all(ago(0.5)) as { id: string }[]).map((r) => r.id);
+    assert.ok([...sessionGitStates(db, today).values()].includes('unscanned'));
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM usage_events WHERE source = 'copilot'`).n > 0);
+  });
+
+  test('a repo with no GitHub remote, so its PRs are not recorded', () => {
+    const ids = (db.prepare(`SELECT DISTINCT session_id AS id FROM usage_events WHERE repo = 'local/field-notes'`).all() as { id: string }[]).map((r) => r.id);
+    const commits = db.prepare(`SELECT commit_sha AS sha, repo, authored_at AS authoredAt FROM session_commits WHERE session_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as Array<{ sha: string; repo: string; authoredAt: string }>;
+    assert.ok(commits.length > 0);
+    assert.equal(shippedKnowledge(db, ids, commits).prs?.kind, 'not-recorded');
+  });
+
+  test('scratch folders, a hidden project and a folder outside any repo', () => {
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM usage_events WHERE project_dir LIKE '%/scratchpad%' AND repo IS NULL`).n > 0);
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM usage_events WHERE repo LIKE ?`, `%${DEMO_HIDDEN_PATTERN}%`).n > 0);
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM usage_events WHERE repo IS NULL AND project_dir NOT LIKE '%scratchpad%'`).n > 0);
+  });
+
+  test('subagents, a Workflow run, and the rates worth explaining', () => {
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM agents WHERE workflow_id IS NULL`).n > 0);
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM agents WHERE workflow_id IS NOT NULL`).n > 0);
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM usage_events WHERE speed = 'fast'`).n > 0);
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM usage_events WHERE web_search_requests > 0`).n > 0);
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM usage_events WHERE cache_write_1h_tokens > 0`).n > 0);
+  });
+
+  test("the app's own rules find an anomaly", () => {
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM anomalies WHERE dismissed_at IS NULL`).n > 0);
+  });
+
+  test('a feature last worked on before the 30-day window', () => {
+    const old = one<{ key: string } | undefined>(
+      `SELECT feature_key AS key FROM feature_rollups GROUP BY feature_key HAVING MAX(date) < ? AND MAX(date) >= ?`,
+      ago(31).slice(0, 10), ago(60).slice(0, 10)
+    );
+    assert.ok(old);
+    assert.equal(buildFeatureDetail(db, { featureKey: old.key, days: 30 })?.totalUsd ?? 0, 0);
+  });
+
+  test('a merged PR, and an open one whose spend has not shipped yet', () => {
+    const merged = buildFeatureDetail(db, { featureKey: 'saved-searches', days: 30 })!;
+    assert.deepEqual(merged.releases.flatMap((g) => g.prs).map((p) => p.prNumber), [412]);
+    const open = buildFeatureDetail(db, { featureKey: 'offline-maps', days: 30 })!;
+    assert.equal(open.status, 'opened');
+    assert.equal(open.releases.flatMap((g) => g.prs).length, 0);
+    assert.ok(open.receipt!.otherCommitsUsd > 0 && open.receipt!.notShippedUsd > 0);
+  });
+
+  test('the weekly limit is forecast to run out before it resets', () => {
+    const l = demoLimits(db, NOW.getTime());
+    assert.ok(l.weekly && l.weekly.pct > 50 && l.weekly.pct < 100);
+    assert.ok(l.forecast?.week?.runsOutAt);
+    assert.ok(Date.parse(l.forecast!.week!.runsOutAt!) < Date.parse(l.weekly!.resetsAt!));
+    assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM limit_weeks`).n >= 4);
+  });
+
+  test('every feature lists as many sessions as it counts', () => {
+    const keys = (db.prepare(`SELECT DISTINCT feature_key AS k FROM feature_rollups WHERE date >= date('now', '-29 days', 'localtime')`).all() as Array<{ k: string }>).map((r) => r.k);
+    assert.ok(keys.length > 5);
+    for (const k of keys) {
+      const vm = buildFeatureDetail(db, { featureKey: k, days: 30 })!;
+      assert.equal(vm.sessions.length, vm.sessionCount, k);
+    }
+  });
+
+  test('the same moment builds the same ledger', async () => {
+    const sig = (d: DatabaseType.Database) =>
+      d.prepare(`SELECT COUNT(*) AS n, ROUND(SUM(estimated_cost_usd), 6) AS usd, MIN(id) AS a, MAX(id) AS b, MIN(timestamp) AS t0, MAX(timestamp) AS t1 FROM usage_events`).get();
+    const a = sig(await built(FIXED));
+    const b = sig(await built(FIXED));
+    assert.deepEqual(a, b);
+    _setDbForTest(db);
+  });
+});
+
+describe('demo transcripts', () => {
+  test('recent sessions have them; older ones are gone, as after cleanup', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'tt-demo-claude-'));
+    try {
+      const files = writeDemoTranscripts(db, root, { now: NOW });
+      assert.ok(files > 0);
+      const loc = new TranscriptLocator(join(root, 'projects'));
+      const recent = one<{ id: string; dir: string; ev: string }>(
+        `SELECT e.session_id AS id, e.project_dir AS dir, e.id AS ev FROM usage_events e
+          WHERE e.timestamp >= ? AND e.source = 'jsonl' AND e.agent_id IS NULL ORDER BY e.timestamp LIMIT 1`, ago(3)
+      );
+      const file = loc.file({ sessionId: recent.id, agentId: null, workflowId: null, projectDir: recent.dir });
+      assert.ok(file);
+      assert.equal((await findCallLines(file, recent.ev)).length, 1);
+      const old = one<{ id: string; dir: string }>(`SELECT session_id AS id, project_dir AS dir FROM usage_events WHERE timestamp < ? AND source = 'jsonl' LIMIT 1`, ago(40));
+      assert.equal(loc.file({ sessionId: old.id, agentId: null, workflowId: null, projectDir: old.dir }), null);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the demo never touches a real ledger', () => {
+  test('makes a fresh folder by default, and reuses only its own', () => {
+    const live = join(tmpdir(), 'not-the-demo', 'tracker.db');
+    const fresh = prepareDemoDir(undefined, live);
+    try {
+      assert.ok(fresh.created);
+      assert.ok(existsSync(join(fresh.dir, DEMO_MARKER)));
+      assert.equal(prepareDemoDir(fresh.dir, live).created, false);
+    } finally {
+      rmSync(fresh.dir, { recursive: true, force: true });
+    }
+  });
+
+  test('refuses a folder that holds anything but a demo', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tt-not-demo-'));
+    try {
+      writeFileSync(join(dir, 'tracker.db'), '');
+      assert.throws(() => prepareDemoDir(dir, join(tmpdir(), 'elsewhere.db')), /not a Tokentrail demo/);
+      // An empty folder is fine to take over.
+      const empty = join(dir, 'empty');
+      mkdirSync(empty);
+      assert.equal(prepareDemoDir(empty, join(tmpdir(), 'elsewhere.db')).created, false);
+      assert.ok(readdirSync(empty).includes(DEMO_MARKER));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses the live ledger's own folder", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tt-live-'));
+    try {
+      writeFileSync(join(dir, DEMO_MARKER), '');
+      assert.throws(() => prepareDemoDir(dir, join(dir, 'tracker.db')), /live ledger/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Last: it points this process at the demo folder and closes the test database.
+describe('tokentrail demo, end to end', () => {
+  test('builds in its own folder and leaves the live ledger alone', async () => {
+    const live = mkdtempSync(join(tmpdir(), 'tt-live-ledger-'));
+    const dir = join(mkdtempSync(join(tmpdir(), 'tt-demo-e2e-')), 'demo');
+    const env = { ...process.env };
+    process.env.TRACKER_DB_PATH = join(live, 'tracker.db');
+    const log = console.log;
+    console.log = () => {};
+    try {
+      await runDemo({ dir, serve: false });
+      assert.equal(existsSync(join(live, 'tracker.db')), false);
+      assert.equal(process.env.TRACKER_DB_PATH, join(dir, 'tracker.db'));
+      assert.ok(existsSync(join(dir, 'tracker.db')));
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, 'settings', 'settings.json'), 'utf8')).hiddenProjects, [DEMO_HIDDEN_PATTERN]);
+      assert.equal(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).monthlyBudgetUsd, 600);
+      assert.ok(readdirSync(join(dir, 'claude', 'projects')).length > 0);
+
+      // Pages don't refresh the ledger: a refresh would ingest the demo's
+      // transcript files and record each one.
+      const { buildServer } = await import('../src/dashboard/server.js');
+      const { getDb } = await import('../src/db/db.js');
+      const app = buildServer({ defaultDays: 30, authToken: null, freshen: false });
+      for (const url of ['/', '/today']) assert.equal((await app.inject({ url })).statusCode, 200);
+      await new Promise((r) => setTimeout(r, 800));
+      await app.close();
+      assert.equal((getDb().prepare(`SELECT COUNT(*) AS n FROM ingest_file_state`).get() as { n: number }).n, 0);
+    } finally {
+      console.log = log;
+      process.env = env;
+      rmSync(live, { recursive: true, force: true });
+      rmSync(join(dir, '..'), { recursive: true, force: true });
+    }
+  });
+});

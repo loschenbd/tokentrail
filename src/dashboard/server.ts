@@ -76,6 +76,12 @@ export type ServerOptions = {
   allowedHosts?: string[];
   /** Feeds the 5-hour and weekly windows a statusline run passed along. */
   observeLimits?: (windows: ObservedWindows, at: number) => void;
+  /**
+   * Ingest, roll up and enrich on page loads (default true). `tokentrail
+   * demo` turns it off: its ledger is made up, and refreshing would read the
+   * real transcripts and call GitHub.
+   */
+  freshen?: boolean;
 };
 
 const EDIT_DENIED =
@@ -199,14 +205,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const page = Number.parseInt(String((req.query as Record<string, unknown>).page ?? '1'), 10);
     const vm = buildSessionReceipt(getDb(), req.params.id, filter, { page: Number.isFinite(page) ? page : 1 });
     if (!vm) return notFound(reply, opts.defaultDays, 'No session with this id is in the ledger.');
-    return receiptPage(reply, vm.title ? shortTitle(vm.title, 60) : 'Session', renderSessionReceipt(vm));
+    return receiptPage(reply, vm.title ? shortTitle(vm.title, 60) : vm.copilot ? 'Copilot session' : 'Session', renderSessionReceipt(vm));
   });
 
   app.get<{ Params: { id: string; eventId: string } }>('/session/:id/call/:eventId', async (req, reply) => {
     const found = buildCall(getDb(), req.params.id, req.params.eventId);
     if (!found) return notFound(reply, opts.defaultDays, 'No call with this id is in this session.');
     const lines = found.file ? await findCallLines(found.file, req.params.eventId) : [];
-    return receiptPage(reply, 'Call', renderCallDetail({ sessionId: req.params.id, sessionTitle: found.sessionTitle, call: found.call, file: found.file, lines }));
+    return receiptPage(reply, 'Call', renderCallDetail({ sessionId: req.params.id, sessionTitle: found.sessionTitle, sessionCopilot: found.sessionCopilot, call: found.call, file: found.file, lines }));
   });
 
   app.get<{ Params: { key: string } }>('/receipt/feature/:key', async (req, reply) => {
@@ -253,7 +259,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   });
 
   app.get('/today', async (_req, reply) => {
-    freshenIfStale();
+    if (opts.freshen !== false) freshenIfStale();
     const vm = buildTodayVM(getDb(), { hidden: hiddenProjectPatterns() });
     reply.type('text/html; charset=utf-8');
     return renderShell(
@@ -293,7 +299,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.get('/api/plan-fit', async () => ({ schema: 'tokentrail.plan.v1', ...planFit(getDb()) }));
 
   app.get('/api/today', async (_req, reply) => {
-    freshenIfStale();
+    if (opts.freshen !== false) freshenIfStale();
     const today = buildToday(getDb(), { hidden: hiddenProjectPatterns(), baseUrl });
     const limits = opts.limits ? await opts.limits().catch(() => null) : null;
     const payload: TodayPayload = { ...today, limits };
@@ -310,7 +316,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     if (input.rateLimits && opts.observeLimits) {
       try { opts.observeLimits(input.rateLimits, now); } catch { /* the line still prints */ }
     }
-    freshenIfStale();
+    if (opts.freshen !== false) freshenIfStale();
     const limits = opts.limits ? ((await opts.limits().catch(() => null)) as TodayPayload['limits']) : null;
     reply.type('application/json; charset=utf-8');
     return buildStatusline(getDb(), input, { now, limits, hidden: hiddenProjectPatterns(), baseUrl });

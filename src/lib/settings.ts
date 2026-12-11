@@ -54,6 +54,9 @@ export function _setSettingsDirForTest(dir: string | null): void {
 
 export function settingsDir(): string {
   if (testDir) return testDir;
+  // `tokentrail demo` keeps its settings in the demo folder.
+  const override = process.env.TOKENTRAIL_SETTINGS_DIR;
+  if (override && override.trim()) return override;
   if (platform() === 'darwin') {
     return join(homedir(), 'Library', 'Application Support', 'Tokentrail');
   }

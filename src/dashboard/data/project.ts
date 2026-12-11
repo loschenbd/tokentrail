@@ -6,6 +6,7 @@ import { shownAnomalyPredicate } from '../lib/hidden-projects.js';
 import { attribute } from '../../lib/attribution.js';
 import { getConfig } from '../../lib/config.js';
 import { featureProvenance, type FeatureProvenance } from './feature-provenance.js';
+import { listSessionRows } from './session-rows.js';
 
 // A "project" is a higher-level grouping than a feature. There are three
 // kinds of project key:
@@ -371,23 +372,7 @@ export function buildProjectDetail(
   // upstream session list. NULL first_seen_at falls back to the earliest
   // feature_rollups.date where the session appears, so the chart doesn't
   // silently drop sessions with no datestamp.
-  const sessionRows = sessionIds.length === 0
-    ? []
-    : db
-      .prepare(`
-        SELECT s.session_id AS sessionId,
-               s.title       AS title,
-               date(s.first_seen_at, 'localtime') AS date,
-               COALESCE((SELECT SUM(e.estimated_cost_usd) FROM usage_events e WHERE e.session_id = s.session_id), 0) AS cost
-        FROM sessions s
-        WHERE s.session_id IN (SELECT value FROM json_each(?))
-      `)
-      .all(JSON.stringify(sessionIds)) as Array<{
-        sessionId: string;
-        title: string | null;
-        date: string | null;
-        cost: number;
-      }>;
+  const sessionRows = listSessionRows(db, sessionIds);
   const earliestDateBySession = new Map<string, string>();
   for (const r of db
     .prepare(`SELECT date, session_ids FROM feature_rollups WHERE ${filterSql} AND date >= ${startExpr} ORDER BY date`)

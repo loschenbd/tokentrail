@@ -87,8 +87,18 @@ export function shortTitle(title: string, max = 140): string {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
-function titleOf(title: string | null, max = 140): string {
-  return title ? escapeHtml(shortTitle(title, max)) : notRecorded('Claude Code wrote no title for this session.', '(no title)');
+const COPILOT_TRANSCRIPT_REASON = "Tokentrail reads Claude Code transcripts only. Copilot's stay in its own session store. The call's tokens and cost are in the ledger.";
+
+/** The marker for a call whose transcript can't be opened here, and why. */
+function noTranscript(copilot: boolean): string {
+  return copilot ? notRecorded(COPILOT_TRANSCRIPT_REASON, 'No transcript') : notRecorded(TRANSCRIPT_GONE_REASON, 'Transcript gone');
+}
+
+function titleOf(title: string | null, max = 140, copilot = false): string {
+  if (title) return escapeHtml(shortTitle(title, max));
+  return copilot
+    ? notRecorded('Copilot sessions come in without a title.', 'Copilot session')
+    : notRecorded('Claude Code wrote no title for this session.', '(no title)');
 }
 
 function head(kind: string, titleHtml: string, total: number, lines: string[]): string {
@@ -111,12 +121,14 @@ export function renderSessionReceipt(vm: SessionReceiptVM): string {
       ? `Showing the ${plural(vm.shownCalls, 'call')} ${escapeHtml(vm.filter.text)}: <b>${usd(vm.shownUsd)}</b> of this session's ${usd(vm.sessionUsd)}. <a href="${sessionReceiptHref(vm.sessionId)}">All its calls</a>`
       : '',
     vm.transcriptsGone > 0
-      ? `${notRecorded(TRANSCRIPT_GONE_REASON, 'Transcript gone')} for ${vm.transcriptsGone === vm.shownCalls ? 'every one of these calls' : plural(vm.transcriptsGone, 'of these calls', 'of these calls')}. Their tokens and cost are still here.`
+      ? vm.copilot
+        ? `${noTranscript(true)} for these calls: Tokentrail reads Claude Code transcripts only. Their tokens and cost are here.`
+        : `${noTranscript(false)} for ${vm.transcriptsGone === vm.shownCalls ? 'every one of these calls' : plural(vm.transcriptsGone, 'of these calls', 'of these calls')}. Their tokens and cost are still here.`
       : '',
   ];
   const total = vm.filter ? vm.shownUsd : vm.sessionUsd;
   return `<div class="rc-page">
-    ${head('session', titleOf(vm.title), total, lines)}
+    ${head('session', titleOf(vm.title, 140, vm.copilot), total, lines)}
     ${renderAttribution(vm)}
     ${renderSlices(vm)}
     ${renderCalls(vm)}
@@ -185,7 +197,7 @@ function renderCalls(vm: SessionReceiptVM): string {
     <div class="rc-call rc-call-headrow" aria-hidden="true">
       <div class="rc-call-sum"><span class="rc-c-time">Time</span><span class="rc-c-model">Model</span><span class="rc-c-num">Input</span><span class="rc-c-num">Output</span><span class="rc-c-num">Cache write</span><span class="rc-c-num">Cache read</span><span class="rc-c-usd">Cost</span></div>
     </div>
-    ${vm.calls.map((c) => renderCall(vm.sessionId, c, vm.filter?.query ?? {})).join('')}
+    ${vm.calls.map((c) => renderCall(vm.sessionId, c, vm.filter?.query ?? {}, vm.copilot)).join('')}
     ${pager}
   </div>`;
 }
@@ -221,7 +233,7 @@ function rateText(c: ReceiptCall): string {
   return `${escapeHtml(r.pricedAs)} · ${from}${src}${r.notes.length ? ` · ${escapeHtml(r.notes.join(' · '))}` : ''}`;
 }
 
-function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter): string {
+function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter, copilot = false): string {
   const feature = c.feature.inferred
     ? `<a href="/feature/${encodeURIComponent(c.feature.key)}">${escapeHtml(c.feature.name)}</a> <span class="muted">(inferred)</span>`
     : `<a href="/feature/${encodeURIComponent(c.feature.key)}">${escapeHtml(c.feature.name)}</a>`;
@@ -232,7 +244,7 @@ function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter): str
   }
   const transcript = c.transcript
     ? `<a href="/session/${encodeURIComponent(sessionId)}/call/${encodeURIComponent(c.id)}">Open its lines</a>`
-    : notRecorded(TRANSCRIPT_GONE_REASON, 'Transcript gone');
+    : noTranscript(copilot);
   return `<details class="rc-call">
     <summary class="rc-call-sum">${callSummary(c)}</summary>
     <dl class="rc-dl">
@@ -250,6 +262,7 @@ function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter): str
 export type CallDetail = {
   sessionId: string;
   sessionTitle: string | null;
+  sessionCopilot?: boolean;
   call: ReceiptCall;
   file: string | null;
   lines: TranscriptLine[];
@@ -258,7 +271,7 @@ export type CallDetail = {
 export function renderCallDetail(d: CallDetail): string {
   const c = d.call;
   const lines = [
-    `${escapeHtml(when(c.at))} · ${escapeHtml(c.model)}${c.agent ? ` · ${escapeHtml(c.agent)}` : ''} · from <a href="${sessionReceiptHref(d.sessionId)}">${titleOf(d.sessionTitle, 70)}</a>`,
+    `${escapeHtml(when(c.at))} · ${escapeHtml(c.model)}${c.agent ? ` · ${escapeHtml(c.agent)}` : ''} · from <a href="${sessionReceiptHref(d.sessionId)}">${titleOf(d.sessionTitle, 70, d.sessionCopilot)}</a>`,
     `Input ${tokens(c.tokens.input)} · output ${tokens(c.tokens.output)} · cache write ${tokens(c.tokens.cacheWrite)} · cache read ${tokens(c.tokens.cacheRead)}`,
     `Priced as ${rateText(c)}`,
     partsText(c.parts, c),
@@ -266,7 +279,7 @@ export function renderCallDetail(d: CallDetail): string {
   let body: string;
   if (!d.file) {
     body = `<div class="card"><div class="label">Transcript</div>
-      <p>${notRecorded(TRANSCRIPT_GONE_REASON, 'Transcript gone')}. ${escapeHtml(TRANSCRIPT_GONE_REASON)}</p></div>`;
+      <p>${noTranscript(!!d.sessionCopilot)}. ${escapeHtml(d.sessionCopilot ? COPILOT_TRANSCRIPT_REASON : TRANSCRIPT_GONE_REASON)}</p></div>`;
   } else if (d.lines.length === 0) {
     body = `<div class="card"><div class="label">Transcript</div>
       <p class="muted">The transcript is there, but no line in it carries this call's message id (<span class="rc-mono">${escapeHtml(c.id)}</span>). Claude Code may have rewritten the file.</p>
@@ -314,7 +327,7 @@ function sessionRows(rows: ScopeSession[], filter: ReceiptFilter): string {
   return rows
     .map(
       (s) => `<a class="rc-row rc-row-link" href="${escapeHtml(sessionReceiptHref(s.sessionId, filter))}">
-        <span class="rc-row-name">${titleOf(s.title, 90)}<span class="rc-row-meta">${escapeHtml(day(s.first))}${day(s.first) !== day(s.last) ? `–${escapeHtml(day(s.last))}` : ''} · ${plural(s.calls, 'call')}</span></span>
+        <span class="rc-row-name">${titleOf(s.title, 90, s.copilot)}<span class="rc-row-meta">${escapeHtml(day(s.first))}${day(s.first) !== day(s.last) ? `–${escapeHtml(day(s.last))}` : ''} · ${plural(s.calls, 'call')}</span></span>
         <span class="rc-amt">${usd(s.usd)}</span>
       </a>`
     )

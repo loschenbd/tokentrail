@@ -299,4 +299,18 @@ describe('buildProjectDetail', () => {
     const vm = buildProjectDetail(db, { projectKey: 'repo:loschenbd/archi', days: 7 })!;
     assert.equal(vm.unattributed, null);
   });
+
+  test('lists a Copilot session that has events but no sessions row', () => {
+    const db = makeDb();
+    const d = (db.prepare(`SELECT date('now','-1 day','localtime') AS d`).get() as { d: string }).d;
+    insertRollup(db, { date: d, featureKey: 'archi-x', featureName: 'X', repo: 'loschenbd/archi', cost: 30, sessionIds: 's1,c0ffee00-abcd', sessions: 2 });
+    db.prepare(`INSERT INTO sessions (session_id, title, first_seen_at, last_seen_at) VALUES ('s1', 'claude work', ?, ?)`).run(`${d}T10:00:00Z`, `${d}T10:00:00Z`);
+    const ev = db.prepare(`INSERT INTO usage_events (id, session_id, timestamp, model, input_tokens, output_tokens, estimated_cost_usd, source) VALUES (?, ?, ?, ?, 0, 0, ?, ?)`);
+    ev.run('e1', 's1', `${d}T10:00:00Z`, 'claude-opus', 20, 'claude');
+    ev.run('c1', 'c0ffee00-abcd', `${d}T12:00:00Z`, 'gpt-5.5', 10, 'copilot');
+
+    const vm = buildProjectDetail(db, { projectKey: 'repo:loschenbd/archi', days: 7 })!;
+    assert.deepEqual(vm.sessions.map((s) => [s.sessionId, s.cost]).sort(), [['c0ffee00-abcd', 10], ['s1', 20]]);
+    assert.equal(vm.sessions.find((s) => s.sessionId === 'c0ffee00-abcd')!.date, d);
+  });
 });

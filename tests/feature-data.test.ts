@@ -128,3 +128,28 @@ test("a session row shows what that session spent on this feature, not its whole
   assert.equal(vm.totalUsd, 60);
   assert.equal(vm.sessions[0]!.cost, 60);
 });
+
+// Copilot ingest writes usage events but no sessions row. The header counted
+// those sessions and the list dropped them, so "5 sessions" sat over three.
+test('a Copilot session with no sessions row still gets its row in the list', () => {
+  const db = makeDb();
+  const d = today(db);
+  seedRollup(db, { date: d, sessionIds: 's1,c0ffee00-abcd', cost: 30 });
+  seedSession(db, 's1', 'do the thing', `${d}T10:00:00Z`);
+  seedUsage(db, 'e1', 's1', 20);
+  db.prepare(
+    `INSERT INTO usage_events (id, session_id, timestamp, model, input_tokens, output_tokens, estimated_cost_usd, source, inferred_feature_key, inferred_feature_name)
+     VALUES ('c1', 'c0ffee00-abcd', ?, 'gpt-5.5', 0, 0, 10, 'copilot', 'feat-x', 'Feature X')`
+  ).run(`${d}T12:00:00Z`);
+  db.prepare(`UPDATE usage_events SET inferred_feature_key = 'feat-x', inferred_feature_name = 'Feature X', timestamp = ? WHERE id = 'e1'`).run(`${d}T10:00:00Z`);
+
+  const vm = buildFeatureDetail(db, { featureKey: 'feat-x', days: 30 })!;
+  assert.equal(vm.sessionCount, 2);
+  assert.deepEqual(vm.sessions.map((s) => s.sessionId).sort(), ['c0ffee00-abcd', 's1']);
+  const copilot = vm.sessions.find((s) => s.sessionId === 'c0ffee00-abcd')!;
+  assert.equal(copilot.title, null);
+  assert.equal(copilot.copilot, true);
+  assert.equal(copilot.date, d);
+  assert.equal(copilot.cost, 10);
+  assert.equal(vm.sessions.find((s) => s.sessionId === 's1')!.copilot, false);
+});

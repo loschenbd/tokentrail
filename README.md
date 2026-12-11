@@ -10,6 +10,38 @@ logs to feature-level cost rollups, then optionally syncs that ledger to Notion.
 
 Site: <https://tokentrail.benjaminloschen.com>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
+    <img src="docs/screenshots/overview-light.webp" alt="The overview: a 30-day cost trend by project, the top burn paths, a budget running over pace, and what's worth a look." width="900">
+  </picture>
+</p>
+
+<details>
+<summary>More screenshots: a feature, a receipt, and Today on a phone</summary>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/feature-dark.webp">
+    <img src="docs/screenshots/feature-light.webp" alt="A feature page: its estimated cost, the merged PR it led to, what has not shipped, and the sessions behind it." width="900">
+  </picture>
+</p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/receipt-dark.webp">
+    <img src="docs/screenshots/receipt-light.webp" alt="A session's receipt: how its spend was attributed, the PR it led to, and every call with its tokens and cost." width="900">
+  </picture>
+</p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/today-phone-dark.webp">
+    <img src="docs/screenshots/today-phone-light.webp" alt="Today on a phone: spend by hour, today's burn paths and sessions, and what shipped." width="320">
+  </picture>
+</p>
+</details>
+
+Every screenshot shows the made-up ledger from [`tokentrail demo`](#try-it-on-made-up-data).
+No real spend, projects or sessions.
+
 ## Quickstart
 
 Prerequisites: Node.js 20+ and an existing
@@ -38,6 +70,40 @@ npm install
 npm run build
 node dist/src/index.js init        # daemon + Claude skills + hook + Tokentrail.app menu-bar app
 ```
+
+### Try it on made-up data
+
+```bash
+tokentrail demo
+```
+
+This builds a made-up ledger in a temp folder and opens it in the dashboard
+on its own port: your dashboard port plus 1000, so 5920 for most people. It
+covers what the dashboard has to draw honestly:
+
+- a merged PR, an open one, and a branch with no PR
+- the repo's main line, and a session labelled by hand
+- a benchmark that runs away, which the anomaly rules catch
+- subagents and a Workflow run
+- Copilot calls, and a budget running over pace
+- a weekly limit on course to run out before it resets
+- a repo with no GitHub remote, scratch folders, and a hidden project
+- a session Claude Code never titled
+- today's session, not yet scanned for commits
+- calls whose transcripts are gone
+
+Ctrl-C stops it and deletes the folder.
+
+It never opens your own ledger, reads your transcripts, or calls GitHub or
+Anthropic. The database, config, settings and Claude Code folder all point
+into the demo folder, and the per-request refresh is off. `--dir <path>`
+builds in a folder you keep (empty, or an earlier demo's). `--no-serve` only
+builds. `--port` picks the port.
+
+`npm run capture` re-shoots this README's screenshots from a fresh demo in
+headless Chrome, at 1440 px and on a 390 px phone, light and dark, in UTC.
+`npm run capture -- --site` does the marketing site's set. It needs Chrome or
+Chromium; set `CHROME_PATH` to pick one.
 
 After `brew install` (or `npm install`) finishes, open the dashboard and
 walk through the onboarding checklist:
@@ -235,6 +301,7 @@ tokentrail attribute   # Show how attribution would bucket a given (repo, branch
 tokentrail sync        # Sync the latest ledger entries to Notion.
 tokentrail export      # Write the ledger as a FinOps FOCUS CSV (--focus).
 tokentrail mcp         # Serve read-only spend tools to an MCP client over stdio.
+tokentrail demo        # Serve a made-up ledger on its own port, to try it out or take screenshots.
 tokentrail run-all     # Walk the full trail end-to-end.
 ```
 
@@ -852,7 +919,8 @@ receipt:
 
 Claude Code deletes transcripts after `cleanupPeriodDays` (30 days by
 default). Older calls say **Transcript gone**. Their tokens and cost stay in
-the ledger. Receipts read the transcripts and never change them.
+the ledger. Receipts read the transcripts and never change them. Copilot
+calls say **No transcript**, because Tokentrail reads only Claude Code's.
 
 ### Light / dark theme
 

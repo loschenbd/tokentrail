@@ -6,6 +6,7 @@ import { renderSparkline } from './sparkline.js';
 import { renderVelocityChart } from './velocity.js';
 import { isGithubSlug } from '../data/shipped-state.js';
 import { inferred } from './honest.js';
+import { receiptLink } from './receipt.js';
 
 export function renderProject(vm: ProjectDetailVM): string {
   // Canonical color from the VM — never re-resolve locally, or this page
@@ -39,7 +40,7 @@ function renderHero(vm: ProjectDetailVM): string {
       <div class="label">${label}</div>
       <div class="hero">${escapeHtml(vm.projectName)}</div>
       <div class="pp-statstrip">
-        <div class="pp-stat"><div class="pp-stat-k">Total · ${win}d</div><div class="pp-stat-v pp-stat-total">$${formatUsdCommas(vm.totalUsd)}</div></div>
+        <div class="pp-stat"><div class="pp-stat-k">Total · ${win}d</div><div class="pp-stat-v pp-stat-total">${receiptLink(`/receipt/project/${encodeURIComponent(vm.projectKey)}?days=${win}`, `$${formatUsdCommas(vm.totalUsd)}`)}</div></div>
         ${renderDeltaCell(vm)}
         <div class="pp-stat"><div class="pp-stat-k">Sessions</div><div class="pp-stat-v">${vm.sessionCount}</div></div>
         <div class="pp-stat"><div class="pp-stat-k">Features</div><div class="pp-stat-v">${vm.featureCount}</div></div>
@@ -291,7 +292,7 @@ function renderFeatures(vm: ProjectDetailVM, color: string): string {
         <span class="pfeat-meta"><span class="pfeat-sess">${f.sessionCount} sess</span> · <span class="pfeat-last">last ${formatMonDay(f.lastActive)}</span></span>
         <span class="pfeat-barline">
           <span class="pfeat-track"><span class="pfeat-fill" style="width:${barPct.toFixed(1)}%;background:${escapeHtml(shade)}"></span></span>
-          <span class="pfeat-amt"><b>$${formatUsdCommas(f.totalUsd)}</b> · ${share}%</span>
+          <span class="pfeat-amt">${receiptLink(`/receipt/feature/${encodeURIComponent(f.featureKey)}?days=${vm.dailySeries.length}`, `<b>$${formatUsdCommas(f.totalUsd)}</b>`, { nested: true })} · ${share}%</span>
         </span>
       </a>`;
   };

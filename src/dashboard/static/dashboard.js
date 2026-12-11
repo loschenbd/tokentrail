@@ -22,6 +22,30 @@
   document.addEventListener('click', carryWindow, true);
   document.addEventListener('auxclick', carryWindow, true);
 
+  // Costs open their receipts. A cost inside a row that is itself a link is a
+  // span (links can't nest), routed here. Either way the row's own handlers
+  // (expand, legend focus) stay out of the click.
+  function openReceipt(e, el) {
+    const href = el.getAttribute('data-receipt');
+    if (!href) return;
+    e.preventDefault();
+    if (e.metaKey || e.ctrlKey) window.open(href, '_blank', 'noopener');
+    else window.location.href = href;
+  }
+  document.addEventListener('click', (e) => {
+    const el = e.target instanceof Element ? e.target.closest('[data-receipt]') : null;
+    if (!el) return;
+    e.stopPropagation();
+    if (el.tagName !== 'A') openReceipt(e, el);
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target instanceof Element && e.target.matches('span[data-receipt]') ? e.target : null;
+    if (!el) return;
+    e.stopPropagation();
+    openReceipt(e, el);
+  }, true);
+
   // Resolve a themed CSS custom property to its current value, with a fallback
   // for the rare case the stylesheet hasn't applied yet. Read live (not cached)
   // so a theme toggle picks up the new value on re-render.
@@ -936,7 +960,7 @@
   function setupRowExpanders() {
     document.querySelectorAll('[data-expand-target]').forEach((row) => {
       row.addEventListener('click', (e) => {
-        if ((e.target instanceof HTMLAnchorElement)) return;
+        if (e.target instanceof Element && e.target.closest('a, [data-receipt]')) return;
         const targetId = row.getAttribute('data-expand-target');
         if (!targetId) return;
         const target = document.getElementById(targetId);

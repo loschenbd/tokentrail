@@ -7,7 +7,7 @@ import { getDb } from '../db/db.js';
 import { buildOverview } from './data/overview.js';
 import { materializeScopedRollup, presentScopes, isSourceScope, type SourceScope } from './data/scoped-rollup.js';
 import { renderOverview } from './render/overview.js';
-import { renderShell } from './render/shell.js';
+import { escapeHtml, renderShell } from './render/shell.js';
 import { tokensCss } from './tokens.js';
 import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
 import { renderFeature } from './render/feature.js';
@@ -27,6 +27,9 @@ import { buildTodayVM } from './data/today.js';
 import { renderToday } from './render/today.js';
 import { renderTrailMap } from './render/trail-map.js';
 import { freshenIfStale } from './freshen.js';
+import { buildCall, buildPrReceipt, buildScopeReceipt, buildSessionReceipt, type ReceiptFilter } from './data/receipt.js';
+import { renderCallDetail, renderPrReceipt, renderScopeReceipt, renderSessionReceipt, shortTitle } from './render/receipt.js';
+import { findCallLines } from '../services/transcripts.js';
 import { readSetupStatus } from './data/setup-status.js';
 import { runInstallSkills } from '../commands/install-skills.js';
 import { installMenubarApp, installDaemon } from '../commands/init.js';
@@ -149,7 +152,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const scope: SourceScope = requested && scopes.includes(requested) ? requested : 'all';
     const rollupTable = materializeScopedRollup(db, scope);
     const vm = buildOverview({ db, days, hidden: hiddenProjectPatterns(), rollupTable });
-    const body = renderOverview(vm);
+    // Receipts are all-source, so a source-scoped total doesn't link to one.
+    const body = renderOverview(vm, { receiptDays: scope === 'all' ? days : undefined });
     reply.type('text/html; charset=utf-8');
     return renderShell(
       { title: 'Tokentrail · Overview', activeTab: 'overview', days, scope, scopes },
@@ -175,9 +179,65 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         '<div class="card"><div class="hero">Not found</div><div class="muted">No feature with this key has any recorded spend.</div></div>'
       );
     }
-    const body = renderFeature(vm, wider ? { widenedFrom: asked, days } : {});
+    const body = renderFeature(vm, wider ? { widenedFrom: asked, days } : { days });
     reply.type('text/html; charset=utf-8');
     return renderShell({ title: `${vm.featureName} · Tokentrail`, activeTab: 'feature', days, showBack: true }, body);
+  });
+
+  // Receipts: the calls behind a cost, and how they were attributed.
+  const notFound = (reply: FastifyReply, days: number, what: string) => {
+    reply.code(404).type('text/html; charset=utf-8');
+    return renderShell({ title: 'Not found', days, showBack: true, activeTab: 'receipt' }, `<div class="card"><div class="hero">Not found</div><div class="muted">${escapeHtml(what)}</div></div>`);
+  };
+  const receiptPage = (reply: FastifyReply, title: string, body: string) => {
+    reply.type('text/html; charset=utf-8');
+    return renderShell({ title: `${title} · Receipt · Tokentrail`, days: opts.defaultDays, showBack: true, activeTab: 'receipt' }, body);
+  };
+
+  app.get<{ Params: { id: string } }>('/session/:id', async (req, reply) => {
+    const filter = parseReceiptFilter(req.query);
+    const page = Number.parseInt(String((req.query as Record<string, unknown>).page ?? '1'), 10);
+    const vm = buildSessionReceipt(getDb(), req.params.id, filter, { page: Number.isFinite(page) ? page : 1 });
+    if (!vm) return notFound(reply, opts.defaultDays, 'No session with this id is in the ledger.');
+    return receiptPage(reply, vm.title ? shortTitle(vm.title, 60) : 'Session', renderSessionReceipt(vm));
+  });
+
+  app.get<{ Params: { id: string; eventId: string } }>('/session/:id/call/:eventId', async (req, reply) => {
+    const found = buildCall(getDb(), req.params.id, req.params.eventId);
+    if (!found) return notFound(reply, opts.defaultDays, 'No call with this id is in this session.');
+    const lines = found.file ? await findCallLines(found.file, req.params.eventId) : [];
+    return receiptPage(reply, 'Call', renderCallDetail({ sessionId: req.params.id, sessionTitle: found.sessionTitle, call: found.call, file: found.file, lines }));
+  });
+
+  app.get<{ Params: { key: string } }>('/receipt/feature/:key', async (req, reply) => {
+    const asked = parseDays(req.query, opts.defaultDays);
+    let days = asked;
+    let vm = buildScopeReceipt(getDb(), { kind: 'feature', featureKey: req.params.key, days });
+    const wider = vm ? null : windowCoveringFeature(getDb(), req.params.key, days);
+    if (wider) {
+      days = wider;
+      vm = buildScopeReceipt(getDb(), { kind: 'feature', featureKey: req.params.key, days });
+    }
+    if (!vm) return notFound(reply, asked, 'No feature with this key has any recorded spend.');
+    return receiptPage(reply, vm.name, renderScopeReceipt(vm, wider ? { widenedFrom: asked } : {}));
+  });
+
+  app.get<{ Params: { key: string } }>('/receipt/project/:key', async (req, reply) => {
+    const days = parseDays(req.query, opts.defaultDays);
+    const vm = buildScopeReceipt(getDb(), { kind: 'project', projectKey: req.params.key, days });
+    if (!vm) return notFound(reply, days, 'No project with this key.');
+    return receiptPage(reply, vm.name, renderScopeReceipt(vm));
+  });
+
+  app.get('/receipt/pr', async (req, reply) => {
+    const q = req.query as Record<string, unknown>;
+    const repo = typeof q.repo === 'string' ? q.repo : '';
+    const n = Number.parseInt(String(q.n ?? ''), 10);
+    const feature = typeof q.feature === 'string' && q.feature ? q.feature : undefined;
+    const days = typeof q.days === 'string' ? parseDays(q, opts.defaultDays) : undefined;
+    const vm = repo && Number.isInteger(n) && n > 0 ? buildPrReceipt(getDb(), { repo, number: n, featureKey: feature, days }) : null;
+    if (!vm) return notFound(reply, opts.defaultDays, 'No sessions led to this PR.');
+    return receiptPage(reply, `#${vm.number}`, renderPrReceipt(vm));
   });
 
   app.get<{ Params: { key: string } }>('/project/:key', async (req, reply) => {
@@ -617,6 +677,25 @@ function safeUsername(): string | null {
   } catch {
     return null;
   }
+}
+
+// A receipt's filters from its query string. Each part is optional; a
+// malformed one is dropped rather than guessed at.
+function parseReceiptFilter(query: unknown): ReceiptFilter {
+  const q = (typeof query === 'object' && query !== null ? query : {}) as Record<string, unknown>;
+  const out: ReceiptFilter = {};
+  if (typeof q.feature === 'string' && q.feature) out.featureKey = q.feature;
+  if (typeof q.project === 'string' && q.project) out.projectKey = q.project;
+  if (typeof q.days === 'string') {
+    const d = parseDays(q, 0);
+    if (d > 0) out.days = d;
+  }
+  if (typeof q.pr === 'string') {
+    const at = q.pr.lastIndexOf('#');
+    const n = Number.parseInt(q.pr.slice(at + 1), 10);
+    if (at > 0 && Number.isInteger(n) && n > 0) out.pr = { repo: q.pr.slice(0, at), number: n };
+  }
+  return out;
 }
 
 function parseDays(query: unknown, fallback: number): number {

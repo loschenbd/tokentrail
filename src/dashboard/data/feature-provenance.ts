@@ -10,12 +10,31 @@ import { resolveFeatureWithLevel, type FeatureSignals } from '../../lib/feature-
 
 export type FeatureProvenance = StepExplanation & { step: FeatureStep };
 
-type Row = FeatureSignals & {
+/** An event's attribution inputs, plus what the step logic needs to tell a
+ *  topic from a work unit and a PR title from a branch guess. */
+export type SignalRow = FeatureSignals & {
   topic_key: string | null;
   wu_pr_title: string | null;
   wu_pr_labels: string | null;
-  usd: number;
 };
+type Row = SignalRow & { usd: number };
+
+// The columns and joins that give an event its feature, as the rollup reads
+// them (aggregateFeatureBuckets). Receipts select the same, so a receipt's
+// attribution is the one the totals used.
+export const SIGNAL_COLUMNS = `COALESCE(e.repo, '')                              AS repo,
+              COALESCE(e.branch, '')                            AS branch,
+              COALESCE(e.project_dir, '')                       AS project_dir,
+              COALESCE(e.inferred_feature_key, w.feature_key)   AS feature_key,
+              COALESCE(e.inferred_feature_name, w.feature_name) AS feature_name,
+              s.feature_override                                AS override_key,
+              s.feature_override_name                           AS override_name,
+              e.inferred_feature_key                            AS topic_key,
+              w.pr_title                                        AS wu_pr_title,
+              w.pr_labels                                       AS wu_pr_labels`;
+export const SIGNAL_JOINS = `FROM usage_events e
+         LEFT JOIN work_units w ON w.repo = e.repo AND w.branch = e.branch
+         LEFT JOIN sessions s ON s.session_id = e.session_id`;
 
 /** `sinceDateSql` is a fixed SQL date expression, never user input. */
 export function featureProvenance(
@@ -29,20 +48,9 @@ export function featureProvenance(
   const wanted = new Set(featureKeys);
   const rows = db
     .prepare(
-      `SELECT COALESCE(e.repo, '')                              AS repo,
-              COALESCE(e.branch, '')                            AS branch,
-              COALESCE(e.project_dir, '')                       AS project_dir,
-              COALESCE(e.inferred_feature_key, w.feature_key)   AS feature_key,
-              COALESCE(e.inferred_feature_name, w.feature_name) AS feature_name,
-              s.feature_override                                AS override_key,
-              s.feature_override_name                           AS override_name,
-              e.inferred_feature_key                            AS topic_key,
-              w.pr_title                                        AS wu_pr_title,
-              w.pr_labels                                       AS wu_pr_labels,
+      `SELECT ${SIGNAL_COLUMNS},
               SUM(e.estimated_cost_usd)                         AS usd
-         FROM usage_events e
-         LEFT JOIN work_units w ON w.repo = e.repo AND w.branch = e.branch
-         LEFT JOIN sessions s ON s.session_id = e.session_id
+         ${SIGNAL_JOINS}
         WHERE date(e.timestamp, 'localtime') >= ${sinceDateSql}
           ${opts.sessionIds ? 'AND e.session_id IN (SELECT value FROM json_each(?))' : ''}
         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`
@@ -67,8 +75,8 @@ export function featureProvenance(
   return out;
 }
 
-function stepOf(
-  r: Row,
+export function stepOf(
+  r: SignalRow,
   level: ReturnType<typeof resolveFeatureWithLevel>['level'],
   source: ReturnType<typeof resolveFeatureWithLevel>['source'],
   key: string
@@ -91,7 +99,7 @@ function stepOf(
   }
 }
 
-function parseLabels(json: string | null): string[] {
+export function parseLabels(json: string | null): string[] {
   if (!json) return [];
   try {
     const v = JSON.parse(json) as unknown;
@@ -101,7 +109,7 @@ function parseLabels(json: string | null): string[] {
   }
 }
 
-function tildify(dir: string): string {
+export function tildify(dir: string): string {
   const home = homedir();
   return dir === home || dir.startsWith(home + '/') ? '~' + dir.slice(home.length) : dir;
 }

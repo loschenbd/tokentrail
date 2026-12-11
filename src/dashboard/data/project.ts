@@ -89,7 +89,7 @@ type ProjectFilter = {
   featureKey?: string;
 };
 
-function parseProjectKey(projectKey: string): ProjectFilter | null {
+export function parseProjectKey(projectKey: string): ProjectFilter | null {
   if (projectKey.startsWith('repo:')) {
     return { kind: 'repo', repo: projectKey.slice(5) };
   }

@@ -381,26 +381,35 @@ export function sliceSessionSpend(
   events: readonly SpendEvent[],
   boundaries: readonly SpendBoundary[]
 ): Map<string, number> {
+  const bucketOf = spendBucketer(boundaries);
+  const out = new Map<string, number>();
+  for (const e of events) {
+    if (!Number.isFinite(e.atMs) || !e.usd) continue;
+    const bucket = bucketOf(e.atMs);
+    out.set(bucket, (out.get(bucket) ?? 0) + e.usd);
+  }
+  return out;
+}
+
+/** The bucket one event's spend goes to, by the rule above. Receipts use it
+ *  to label each call with the PR it led to. */
+export function spendBucketer(boundaries: readonly SpendBoundary[]): (atMs: number) => string {
   // Stable by time: of two boundaries at the same instant the first takes
   // the spend before them.
   const marks = boundaries
     .map((b, i) => ({ ...b, i }))
     .filter((b) => Number.isFinite(b.atMs))
     .sort((a, b) => a.atMs - b.atMs || a.i - b.i);
-  const out = new Map<string, number>();
-  for (const e of events) {
-    if (!Number.isFinite(e.atMs) || !e.usd) continue;
+  return (atMs) => {
     let lo = 0;
     let hi = marks.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (marks[mid]!.atMs < e.atMs) lo = mid + 1;
+      if (marks[mid]!.atMs < atMs) lo = mid + 1;
       else hi = mid;
     }
-    const bucket = lo < marks.length ? marks[lo]!.bucket : NOT_SHIPPED;
-    out.set(bucket, (out.get(bucket) ?? 0) + e.usd);
-  }
-  return out;
+    return lo < marks.length ? marks[lo]!.bucket : NOT_SHIPPED;
+  };
 }
 
 // ---------------------------------------------------------------------------

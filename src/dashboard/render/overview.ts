@@ -6,8 +6,9 @@ import { colorFor, STRIPED_SENTINEL, OTHER_KEY } from '../lib/feature-colors.js'
 import { renderProjectRows } from './project-rows.js';
 import { renderBudgetCard } from './budget-card.js';
 import { isGithubSlug } from '../data/shipped-state.js';
+import { receiptLink } from './receipt.js';
 
-export function renderOverview(vm: OverviewVM): string {
+export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number } = {}): string {
   if (isEmpty(vm)) return renderEmptyState();
   return `
 <div class="layout">
@@ -17,7 +18,7 @@ export function renderOverview(vm: OverviewVM): string {
       <div class="trend-layout">
         <div id="trend-chart" style="width:100%;height:280px"></div>
         <ul id="trend-legend" class="trend-legend">
-          ${renderTrendLegend(vm.projects, vm.otherProjects)}
+          ${renderTrendLegend(vm.projects, vm.otherProjects, opts.receiptDays)}
         </ul>
       </div>
       <script type="application/json" id="trend-data">${jsonForScriptTag({ days: vm.days, projects: vm.projects, unattributed: vm.unattributed, projectColors: vm.projectColors })}</script>
@@ -26,7 +27,7 @@ export function renderOverview(vm: OverviewVM): string {
     <div class="card burn-card">
       <div class="label">Top burn paths</div>
       <script type="application/json" id="burn-paths-data">${jsonForScriptTag(vm.projectFeatureMix)}</script>
-      ${renderTopProjects(vm.topProjects)}
+      ${renderTopProjects(vm.topProjects, opts.receiptDays)}
     </div>
   </section>
 
@@ -91,8 +92,8 @@ ${renderTrailMap({ mode: 'onboarding' })}
   `;
 }
 
-function renderTopProjects(items: OverviewVM['topProjects']): string {
-  return renderProjectRows(items);
+function renderTopProjects(items: OverviewVM['topProjects'], days?: number): string {
+  return renderProjectRows(items, { days });
 }
 
 function renderAnomalies(items: OverviewVM['anomalies']): string {
@@ -118,8 +119,13 @@ function renderCommits(items: OverviewVM['recentCommits']): string {
 
 function renderTrendLegend(
   projects: OverviewVM['projects'],
-  otherProjects: OverviewVM['otherProjects']
+  otherProjects: OverviewVM['otherProjects'],
+  receiptDays?: number
 ): string {
+  const amt = (key: string, usd: number, clickable: boolean) =>
+    receiptDays && clickable && key !== OTHER_KEY
+      ? receiptLink(`/receipt/project/${encodeURIComponent(key)}?days=${receiptDays}`, `$${usd.toFixed(0)}`, { cls: 'amt' })
+      : `<span class="amt">$${usd.toFixed(0)}</span>`;
   // Sort descending by stackPosition: top-of-legend mirrors top-of-stack.
   // __other__ (highest stackPosition) appears first; largest real project appears last.
   const rows = [...projects].sort((a, b) => b.stackPosition - a.stackPosition);
@@ -135,7 +141,7 @@ function renderTrendLegend(
     const row = `<li class="trend-legend-row" data-project-key="${escapeHtml(p.key)}" data-project-color="${escapeHtml(p.color)}" data-clickable="${clickable}"${expandable ? ' data-expandable="1" role="button" tabindex="0" aria-expanded="false"' : ''}>
       <span class="swatch" style="background:${escapeHtml(p.color)}"></span>
       <span class="name">${escapeHtml(p.name)}${expandable ? ' <span class="chevron">&#9656;</span>' : ''}</span>
-      <span class="amt">$${p.totalUsd.toFixed(0)}</span>
+      ${amt(p.key, p.totalUsd, !!p.clickable && !expandable)}
       ${nav}
     </li>`;
     if (!expandable) return row;
@@ -143,7 +149,7 @@ function renderTrendLegend(
     // flex column and each row is its own grid, so nesting would fight both.
     const subRows = otherProjects.map((o) => `<li class="trend-legend-subrow" data-project-key="${escapeHtml(o.key)}">
       <span class="name">${escapeHtml(o.name)}</span>
-      <span class="amt">$${o.totalUsd.toFixed(0)}</span>
+      ${amt(o.key, o.totalUsd, true)}
     </li>`).join('');
     return row + subRows;
   }).join('');

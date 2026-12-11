@@ -32,6 +32,20 @@ const pkg = JSON.parse(
 // the statusline command it chains.
 if (process.argv[2] !== 'statusline') await import('dotenv/config');
 
+// --json / --csv on the reporting commands. Null (with an error printed)
+// when both are passed.
+type Format = 'text' | 'json' | 'csv';
+function pickFormat(opts: { json?: boolean; csv?: boolean }): Format | null {
+  if (opts.json && opts.csv) {
+    console.error('Choose one of --json or --csv.');
+    process.exitCode = 1;
+    return null;
+  }
+  return opts.json ? 'json' : opts.csv ? 'csv' : 'text';
+}
+const JSON_HELP = 'Print JSON (a versioned envelope; costs marked estimated).';
+const CSV_HELP = 'Print CSV (a "# ... estimated" comment line, then a header row).';
+
 const program = new Command();
 
 program
@@ -68,10 +82,28 @@ program
 program
   .command('budget')
   .description('Show cycle-to-date spend vs your monthly budget, with a burn-rate forecast.')
-  .action(async () => {
+  .option('--json', JSON_HELP)
+  .option('--csv', CSV_HELP)
+  .action(async (opts: { json?: boolean; csv?: boolean }) => {
+    const format = pickFormat(opts);
+    if (!format) return;
     const { runBudget } = await import('./commands/budget.js');
-    await runBudget();
+    await runBudget({ format });
   });
+
+type ReportCliOpts = { days?: string; repo?: string; feature?: string; source?: string; json?: boolean; csv?: boolean };
+async function reportAction(opts: ReportCliOpts): Promise<void> {
+  const format = pickFormat(opts);
+  if (!format) return;
+  const { runReport } = await import('./commands/report.js');
+  await runReport({
+    days: Number.parseInt(opts.days ?? '30', 10),
+    repo: opts.repo,
+    feature: opts.feature,
+    source: opts.source,
+    format,
+  });
+}
 
 program
   .command('report')
@@ -80,15 +112,9 @@ program
   .option('--repo <slug>', 'Filter to a specific repo (substring match).')
   .option('--feature <key>', 'Filter to a specific feature (substring match).')
   .option('--source <name>', 'Scope to one source: copilot | claude.')
-  .action(async (opts: { days?: string; repo?: string; feature?: string; source?: string }) => {
-    const { runReport } = await import('./commands/report.js');
-    await runReport({
-      days: Number.parseInt(opts.days ?? '30', 10),
-      repo: opts.repo,
-      feature: opts.feature,
-      source: opts.source,
-    });
-  });
+  .option('--json', JSON_HELP)
+  .option('--csv', CSV_HELP)
+  .action(reportAction);
 
 program
   .command('trail')
@@ -97,15 +123,9 @@ program
   .option('--repo <slug>', 'Filter to a specific repo (substring match).')
   .option('--feature <key>', 'Filter to a specific feature (substring match).')
   .option('--source <name>', 'Scope to one source: copilot | claude.')
-  .action(async (opts: { days?: string; repo?: string; feature?: string; source?: string }) => {
-    const { runReport } = await import('./commands/report.js');
-    await runReport({
-      days: Number.parseInt(opts.days ?? '30', 10),
-      repo: opts.repo,
-      feature: opts.feature,
-      source: opts.source,
-    });
-  });
+  .option('--json', JSON_HELP)
+  .option('--csv', CSV_HELP)
+  .action(reportAction);
 
 program
   .command('commits')
@@ -114,12 +134,21 @@ program
   .option('--backfill', 'Walk all sessions and populate session_commits.')
   .option('--force', 'With --backfill, re-scan every session, not only those with new activity.')
   .option('--author <email>', 'Only this author (default: every identity this machine has committed with). Empty disables.')
+  .option('--json', `${JSON_HELP} Session view only.`)
+  .option('--csv', `${CSV_HELP} Session view only.`)
   .action(
     async (
       session: string | undefined,
-      opts: { backfill?: boolean; force?: boolean; author?: string }
+      opts: { backfill?: boolean; force?: boolean; author?: string; json?: boolean; csv?: boolean }
     ) => {
+      const format = pickFormat(opts);
+      if (!format) return;
       const { backfillCommits, showCommits } = await import('./commands/commits.js');
+      if (opts.backfill && format !== 'text') {
+        console.error('--json and --csv apply to the session view, not --backfill.');
+        process.exitCode = 1;
+        return;
+      }
       if (opts.backfill) {
         await backfillCommits({ force: opts.force, author: opts.author });
         return;
@@ -130,7 +159,7 @@ program
         process.exitCode = 1;
         return;
       }
-      await showCommits(session);
+      await showCommits(session, format);
     }
   );
 
@@ -141,12 +170,21 @@ program
   .option('--backfill', 'Walk all sessions and populate session_prs.')
   .option('--force', 'With --backfill, re-scan sessions already covered.')
   .option('--delay <ms>', 'Sleep between GitHub requests (default 200)', '200')
+  .option('--json', `${JSON_HELP} Session view only.`)
+  .option('--csv', `${CSV_HELP} Session view only.`)
   .action(
     async (
       session: string | undefined,
-      opts: { backfill?: boolean; force?: boolean; delay?: string }
+      opts: { backfill?: boolean; force?: boolean; delay?: string; json?: boolean; csv?: boolean }
     ) => {
+      const format = pickFormat(opts);
+      if (!format) return;
       const { backfillPrs, showPrs } = await import('./commands/prs.js');
+      if (opts.backfill && format !== 'text') {
+        console.error('--json and --csv apply to the session view, not --backfill.');
+        process.exitCode = 1;
+        return;
+      }
       if (opts.backfill) {
         await backfillPrs({
           force: opts.force,
@@ -160,7 +198,7 @@ program
         process.exitCode = 1;
         return;
       }
-      await showPrs(session);
+      await showPrs(session, format);
     }
   );
 
@@ -224,9 +262,13 @@ program
   .command('limits')
   .description('Show your Claude subscription windows, where the weekly one is heading, and which projects used it.')
   .option('--top <n>', 'How many projects to list (default 6)', '6')
-  .action(async (opts: { top?: string }) => {
+  .option('--json', JSON_HELP)
+  .option('--csv', CSV_HELP)
+  .action(async (opts: { top?: string; json?: boolean; csv?: boolean }) => {
+    const format = pickFormat(opts);
+    if (!format) return;
     const { runLimits } = await import('./commands/limits.js');
-    runLimits({ top: Number.parseInt(opts.top ?? '6', 10) });
+    runLimits({ top: Number.parseInt(opts.top ?? '6', 10), format });
   });
 
 program
@@ -268,11 +310,16 @@ program
   .description('Show what carrying context costs: cache reads, rebuilds, and cost by context size.')
   .option('--days <n>', 'Window in days (default 30)', '30')
   .option('--top <n>', 'How many sessions to list (default 5)', '5')
-  .action(async (opts: { days?: string; top?: string }) => {
+  .option('--json', JSON_HELP)
+  .option('--csv', CSV_HELP)
+  .action(async (opts: { days?: string; top?: string; json?: boolean; csv?: boolean }) => {
+    const format = pickFormat(opts);
+    if (!format) return;
     const { runContext } = await import('./commands/context.js');
     runContext({
       days: Number.parseInt(opts.days ?? '30', 10),
       top: Number.parseInt(opts.top ?? '5', 10),
+      format,
     });
   });
 
@@ -281,11 +328,16 @@ program
   .description('Show what subagents and Workflow runs cost beside the main thread.')
   .option('--days <n>', 'Window in days (default 30)', '30')
   .option('--top <n>', 'How many of the costliest runs to list (default 5)', '5')
-  .action(async (opts: { days?: string; top?: string }) => {
+  .option('--json', JSON_HELP)
+  .option('--csv', CSV_HELP)
+  .action(async (opts: { days?: string; top?: string; json?: boolean; csv?: boolean }) => {
+    const format = pickFormat(opts);
+    if (!format) return;
     const { runAgents } = await import('./commands/agents.js');
     runAgents({
       days: Number.parseInt(opts.days ?? '30', 10),
       top: Number.parseInt(opts.top ?? '5', 10),
+      format,
     });
   });
 
@@ -340,12 +392,17 @@ program
   .option('--top <n>', 'How many sessions to show (default 20)', '20')
   .option('--outside-only', 'Show only sessions with no detected repo.')
   .option('--feature <key>', 'Filter to a specific feature key (substring).')
-  .action(async (opts: { top?: string; outsideOnly?: boolean; feature?: string }) => {
+  .option('--json', JSON_HELP)
+  .option('--csv', CSV_HELP)
+  .action(async (opts: { top?: string; outsideOnly?: boolean; feature?: string; json?: boolean; csv?: boolean }) => {
+    const format = pickFormat(opts);
+    if (!format) return;
     const { runSessions } = await import('./commands/sessions.js');
     await runSessions({
       top: Number.parseInt(opts.top ?? '20', 10),
       outsideOnly: opts.outsideOnly ?? false,
       feature: opts.feature,
+      format,
     });
   });
 
@@ -449,10 +506,19 @@ program
   .description('List, dismiss, or restore anomalies.')
   .argument('[action]', '"list" (default), "dismiss", or "restore".')
   .argument('[id]', 'Anomaly id when dismissing or restoring.')
-  .action(async (action: string | undefined, id: string | undefined) => {
+  .option('--json', `${JSON_HELP} With list.`)
+  .option('--csv', `${CSV_HELP} With list.`)
+  .action(async (action: string | undefined, id: string | undefined, opts: { json?: boolean; csv?: boolean }) => {
+    const format = pickFormat(opts);
+    if (!format) return;
     const { dismissAnomaly, listAnomalies, restoreAnomaly } = await import('./commands/anomaly.js');
     if (!action || action === 'list') {
-      listAnomalies();
+      listAnomalies(format);
+      return;
+    }
+    if (format !== 'text') {
+      console.error('--json and --csv apply to `tokentrail anomaly list`.');
+      process.exitCode = 1;
       return;
     }
     if (action === 'dismiss' || action === 'restore') {
@@ -468,6 +534,29 @@ program
     }
     console.error(`Unknown anomaly action: ${action}`);
     process.exitCode = 1;
+  });
+
+program
+  .command('export')
+  .description('Export the ledger for other tools. --focus writes a FinOps FOCUS 1.5 CSV to stdout.')
+  .option('--focus', 'FOCUS cost-and-usage CSV: one row per day, source, model and feature.')
+  .option('--days <n>', 'Days to include, counting today (default 30)', '30')
+  .option('--no-comment', 'Leave out the leading "# ... estimated" line, for tools that reject comments.')
+  .action(async (opts: { focus?: boolean; days?: string; comment?: boolean }) => {
+    const { runExport } = await import('./commands/export.js');
+    await runExport({
+      focus: opts.focus,
+      days: Number.parseInt(opts.days ?? '30', 10),
+      comment: opts.comment !== false,
+    });
+  });
+
+program
+  .command('mcp')
+  .description('Serve read-only spend tools to an MCP client (Claude Code, Claude Desktop) over stdio.')
+  .action(async () => {
+    const { runMcp } = await import('./commands/mcp.js');
+    await runMcp({ version: pkg.version });
   });
 
 program

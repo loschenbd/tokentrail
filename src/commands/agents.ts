@@ -1,5 +1,14 @@
-import { getDb } from '../db/db.js';
-import { agentCostSummary, type AgentRun, type RunStats } from '../services/agent-costs.js';
+import { agentCostSummary, type AgentCostSummary, type AgentRun, type RunStats } from '../services/agent-costs.js';
+import {
+  envelope,
+  openDbFor,
+  patternsFor,
+  printCsv,
+  printJson,
+  round4,
+  toCsv,
+  type OutputFormat,
+} from '../lib/output-format.js';
 
 const usd = (n: number): string =>
   `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -26,14 +35,72 @@ function project(dir: string | null): string {
   return name ? `  ${name}` : '';
 }
 
+// One row per cost group for the CSV: who made the calls, then agent types.
+type AgentCsvRow = { group: 'thread' | 'agent_type'; name: string; cost: number; runs: number | null; median: number | null; p99: number | null };
+
+function csvRows(s: AgentCostSummary): AgentCsvRow[] {
+  return [
+    { group: 'thread', name: 'main', cost: s.mainThread, runs: null, median: null, p99: null },
+    { group: 'thread', name: 'subagents', cost: s.subagents.cost, runs: s.subagents.runs, median: s.subagents.median, p99: s.subagents.p99 },
+    { group: 'thread', name: 'workflows', cost: s.workflows.cost, runs: s.workflows.runs, median: s.workflows.median, p99: s.workflows.p99 },
+    ...s.byType.map((t) => ({ group: 'agent_type' as const, name: t.agentType, cost: t.cost, runs: t.runs, median: null, p99: null })),
+  ];
+}
+
+const stats4 = (r: RunStats) => ({ cost: round4(r.cost), runs: r.runs, median: round4(r.median), p99: round4(r.p99) });
+const run4 = (r: AgentRun) => ({ ...r, cost: round4(r.cost) });
+
 /**
  * `tokentrail agents`: what subagents and Workflow runs cost, beside the
  * main conversation thread, over the last N days.
  */
-export function runAgents(opts: { days?: number; top?: number }): void {
+export function runAgents(opts: { days?: number; top?: number; format?: OutputFormat }): void {
+  const format = opts.format ?? 'text';
+  const db = openDbFor(format);
   const days = Math.max(1, opts.days ?? 30);
   const top = Math.max(1, opts.top ?? 5);
-  const s = agentCostSummary(getDb(), { days, top });
+  const hidden = patternsFor(format);
+  const s = agentCostSummary(db, { days, top, hidden });
+
+  if (format === 'json') {
+    printJson(
+      envelope(
+        'agents',
+        {
+          command: 'agents',
+          days,
+          top,
+          totalUsd: round4(s.total),
+          mainThreadUsd: round4(s.mainThread),
+          subagents: stats4(s.subagents),
+          workflows: stats4(s.workflows),
+          byType: s.byType.map((t) => ({ ...t, cost: round4(t.cost) })),
+          topSubagents: s.topSubagents.map(run4),
+          topWorkflows: s.topWorkflows.map(run4),
+        },
+        { hiddenPatterns: hidden.length }
+      )
+    );
+    return;
+  }
+  if (format === 'csv') {
+    printCsv(
+      toCsv(
+        `# tokentrail agents · last ${days} days · Claude Code spend by thread and agent type · costs are estimated`,
+        [
+          { header: 'group', value: (r: AgentCsvRow) => r.group },
+          { header: 'name', value: (r) => r.name },
+          { header: 'cost_usd', value: (r) => round4(r.cost) },
+          { header: 'share_pct', value: (r) => (s.total > 0 ? Math.round((r.cost / s.total) * 1000) / 10 : null) },
+          { header: 'runs', value: (r) => r.runs },
+          { header: 'median_run_usd', value: (r) => (r.median === null ? null : round4(r.median)) },
+          { header: 'p99_run_usd', value: (r) => (r.p99 === null ? null : round4(r.p99)) },
+        ],
+        csvRows(s)
+      )
+    );
+    return;
+  }
 
   console.log(`Claude Code spend by who made the calls, last ${days} days (estimated).`);
   console.log('');

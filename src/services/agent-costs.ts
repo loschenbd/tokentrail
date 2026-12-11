@@ -1,5 +1,6 @@
 import type DatabaseType from 'better-sqlite3';
 import { median, percentile } from '../lib/stats.js';
+import { eventsVisiblePredicate, hiddenFeatureKeys } from '../dashboard/lib/hidden-projects.js';
 
 // What Claude Code subagents and Workflow runs cost. Their usage is stored
 // under the parent session with agent_id set (and workflow_id for agents a
@@ -36,8 +37,11 @@ export type AgentCostSummary = {
   topWorkflows: AgentRun[];
 };
 
-/** Every subagent and Workflow run with a call on or after `sinceIso`. */
-export function agentRuns(db: DatabaseType.Database, sinceIso: string): AgentRun[] {
+/**
+ * Every subagent and Workflow run with a call on or after `sinceIso`.
+ * `visibleSql` is an extra usage_events filter over alias `e` (hidden projects).
+ */
+export function agentRuns(db: DatabaseType.Database, sinceIso: string, visibleSql = '1=1'): AgentRun[] {
   const subagents = db
     .prepare(
       `SELECT 'subagent' AS kind, e.agent_id AS id, MIN(e.session_id) AS sessionId,
@@ -47,7 +51,7 @@ export function agentRuns(db: DatabaseType.Database, sinceIso: string): AgentRun
        FROM usage_events e
        LEFT JOIN agents a ON a.agent_id = e.agent_id
        WHERE e.source = 'jsonl' AND e.agent_id IS NOT NULL AND e.workflow_id IS NULL
-         AND e.timestamp >= @since
+         AND e.timestamp >= @since AND ${visibleSql}
        GROUP BY e.agent_id`
     )
     .all({ since: sinceIso }) as AgentRun[];
@@ -63,6 +67,7 @@ export function agentRuns(db: DatabaseType.Database, sinceIso: string): AgentRun
               MIN(e.project_dir) AS projectDir
        FROM usage_events e
        WHERE e.source = 'jsonl' AND e.workflow_id IS NOT NULL AND e.timestamp >= @since
+         AND ${visibleSql}
        GROUP BY e.workflow_id`
     )
     .all({ since: sinceIso }) as AgentRun[];
@@ -79,23 +84,29 @@ function runStats(runs: AgentRun[]): RunStats {
   };
 }
 
-/** Claude Code spend over the last `days` days, split by who made the calls. */
+/**
+ * Claude Code spend over the last `days` days, split by who made the calls.
+ * `hidden` (settings.hiddenProjects patterns) leaves those projects out.
+ */
 export function agentCostSummary(
   db: DatabaseType.Database,
-  opts: { days: number; top: number; now?: Date }
+  opts: { days: number; top: number; now?: Date; hidden?: string[] }
 ): AgentCostSummary {
   const now = opts.now ?? new Date();
   const since = new Date(now.getTime() - opts.days * 86_400_000).toISOString();
+  const hidden = opts.hidden ?? [];
+  const keys = hidden.length > 0 ? hiddenFeatureKeys(db, hidden) : [];
+  const visible = eventsVisiblePredicate(hidden, keys);
   const total =
     (
       db
         .prepare(
           `SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total FROM usage_events
-           WHERE source = 'jsonl' AND timestamp >= ?`
+           WHERE source = 'jsonl' AND timestamp >= ? AND ${visible}`
         )
         .get(since) as { total: number }
     ).total;
-  const runs = agentRuns(db, since);
+  const runs = agentRuns(db, since, eventsVisiblePredicate(hidden, keys, 'e'));
   const subagentRuns = runs.filter((r) => r.kind === 'subagent');
   const workflowRuns = runs.filter((r) => r.kind === 'workflow');
   const subagents = runStats(subagentRuns);
@@ -105,7 +116,7 @@ export function agentCostSummary(
       `SELECT COALESCE(agent_type, 'unknown') AS agentType, SUM(estimated_cost_usd) AS cost,
               COUNT(DISTINCT agent_id) AS runs
        FROM usage_events
-       WHERE source = 'jsonl' AND agent_id IS NOT NULL AND timestamp >= ?
+       WHERE source = 'jsonl' AND agent_id IS NOT NULL AND timestamp >= ? AND ${visible}
        GROUP BY 1 ORDER BY cost DESC`
     )
     .all(since) as AgentCostSummary['byType'];

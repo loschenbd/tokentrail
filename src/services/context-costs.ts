@@ -3,6 +3,7 @@ import type { CostParts } from '../lib/cost.js';
 import type { RateBook } from '../lib/rate-book.js';
 import { loadRateBook } from '../db/model-rates.js';
 import { costPartsOfRow, type CostedRow } from '../db/reprice.js';
+import { eventsVisiblePredicate, hiddenFeatureKeys } from '../dashboard/lib/hidden-projects.js';
 
 // What context size costs in Claude Code. Every call re-sends the whole
 // conversation: a cache hit bills it as cache reads, and a miss writes it to
@@ -95,22 +96,27 @@ export function rebuildCause(
   return 'other';
 }
 
-/** Claude Code spend over the last `days` days, by how much context each call carried. */
+/**
+ * Claude Code spend over the last `days` days, by how much context each call
+ * carried. `hidden` (settings.hiddenProjects patterns) leaves those projects out.
+ */
 export function contextCostSummary(
   db: DatabaseType.Database,
-  opts: { days: number; top: number; now?: Date; book?: RateBook }
+  opts: { days: number; top: number; now?: Date; book?: RateBook; hidden?: string[] }
 ): ContextCostSummary {
   const now = opts.now ?? new Date();
   const sinceMs = now.getTime() - opts.days * 86_400_000;
   const since = new Date(sinceMs).toISOString();
   const book = opts.book ?? loadRateBook(db);
+  const hidden = opts.hidden ?? [];
+  const visible = hidden.length > 0 ? eventsVisiblePredicate(hidden, hiddenFeatureKeys(db, hidden)) : '1=1';
   const rows = db
     .prepare(
       `SELECT session_id, agent_id, timestamp, model, input_tokens, output_tokens, cache_write_tokens,
               cache_write_1h_tokens, cache_read_tokens, speed, inference_geo, web_search_requests,
               refusal_category, iterations_json, estimated_cost_usd
        FROM usage_events
-       WHERE source = 'jsonl' AND timestamp >= ?
+       WHERE source = 'jsonl' AND timestamp >= ? AND ${visible}
        ORDER BY session_id, COALESCE(agent_id, ''), timestamp`
     )
     .all(new Date(sinceMs - LOOKBACK_MS).toISOString()) as Row[];

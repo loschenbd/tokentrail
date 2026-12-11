@@ -3,6 +3,8 @@ import { getDb } from '../db/db.js';
 import { prLinkStands } from '../lib/attribution.js';
 import { buildReceipts, type Receipt } from '../dashboard/data/pr-receipts.js';
 import { GitHubService, parseRepoOwnerName } from '../services/github.js';
+import { envelope, openDbFor, printCsv, printJson, round4, toCsv, type OutputFormat } from '../lib/output-format.js';
+import { matchSession, reportSessionMatchError } from './session-match.js';
 
 export type PrsBackfillOptions = {
   force?: boolean;
@@ -234,64 +236,106 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
   );
 }
 
-export async function showPrs(sessionPrefix: string): Promise<void> {
-  const db = getDb();
-  if (sessionPrefix.length < 4) {
-    console.error('Session prefix must be at least 4 characters.');
-    return;
-  }
-  const matches = db
+export type SessionPr = {
+  repo: string;
+  prNumber: number;
+  title: string;
+  url: string;
+  state: string;
+  mergedAt: string | null;
+};
+
+export function buildSessionPrs(db: DatabaseType.Database, sessionId: string): SessionPr[] {
+  return db
     .prepare(
-      `SELECT session_id, title FROM sessions WHERE session_id LIKE @p LIMIT 5`
-    )
-    .all({ p: `${sessionPrefix}%` }) as Array<{
-    session_id: string;
-    title: string | null;
-  }>;
-  if (matches.length === 0) {
-    console.error(`No session matches prefix "${sessionPrefix}".`);
-    return;
-  }
-  if (matches.length > 1) {
-    console.error(
-      `Prefix "${sessionPrefix}" matches ${matches.length} sessions:`
-    );
-    for (const m of matches) {
-      console.error(`  ${m.session_id.slice(0, 8)}  ${m.title ?? '(no title)'}`);
-    }
-    return;
-  }
-  const session = matches[0]!;
-  const prs = db
-    .prepare(
-      `SELECT repo, pr_number, pr_title, pr_url, pr_state, merged_at
+      `SELECT repo, pr_number AS prNumber, pr_title AS title, pr_url AS url, pr_state AS state, merged_at AS mergedAt
        FROM session_prs WHERE session_id = ?
        ORDER BY repo, pr_number`
     )
-    .all(session.session_id) as Array<{
-    repo: string;
-    pr_number: number;
-    pr_title: string;
-    pr_url: string;
-    pr_state: string;
-    merged_at: string | null;
-  }>;
+    .all(sessionId) as SessionPr[];
+}
 
-  console.log(`Session ${session.session_id.slice(0, 8)} — ${session.title ?? '(no title)'}`);
+export async function showPrs(sessionPrefix: string, format: OutputFormat = 'text'): Promise<void> {
+  const db = openDbFor(format);
+  const match = matchSession(db, sessionPrefix);
+  if (!match.ok) {
+    reportSessionMatchError(match, format);
+    return;
+  }
+  const session = match.session;
+  const prs = buildSessionPrs(db, session.sessionId);
+  const receipt = buildReceipts(db, [session.sessionId]);
+  const shipped = receiptShipped(receipt);
+
+  if (format === 'json') {
+    printJson(
+      envelope('prs', {
+        command: 'prs',
+        session,
+        prs,
+        receipt:
+          receipt.totalUsd > 0
+            ? {
+                totalUsd: round4(receipt.totalUsd),
+                shipped: shipped.map((s) => ({ ...s, usd: round4(s.usd) })),
+                otherCommitsUsd: round4(receipt.otherCommitsUsd),
+                notShippedUsd: round4(receipt.notShippedUsd),
+              }
+            : null,
+      })
+    );
+    return;
+  }
+  if (format === 'csv') {
+    printCsv(
+      toCsv(
+        `# tokentrail prs · session ${session.sessionId} · PRs linked to the session · receipt_usd is the session's estimated spend up to each merged PR`,
+        [
+          { header: 'repo', value: (p: SessionPr) => p.repo },
+          { header: 'pr_number', value: (p) => p.prNumber },
+          { header: 'state', value: (p) => p.state },
+          { header: 'merged_at', value: (p) => p.mergedAt },
+          { header: 'title', value: (p) => p.title },
+          { header: 'url', value: (p) => p.url },
+          {
+            header: 'receipt_usd',
+            value: (p) => {
+              const s = shipped.find((x) => x.repo === p.repo && x.prNumber === p.prNumber);
+              return s ? round4(s.usd) : null;
+            },
+          },
+        ],
+        prs
+      )
+    );
+    return;
+  }
+
+  console.log(`Session ${session.sessionId.slice(0, 8)} — ${session.title ?? '(no title)'}`);
   console.log('─'.repeat(96));
   if (prs.length === 0) {
     console.log('No PRs found for this session.');
     console.log('Run `tokentrail prs --backfill` first.');
   }
   for (const p of prs) {
-    console.log(`[${p.pr_state.padEnd(6)}]  ${p.repo}#${p.pr_number}  ${p.pr_title}`);
-    console.log(`            ${p.pr_url}`);
+    console.log(`[${p.state.padEnd(6)}]  ${p.repo}#${p.prNumber}  ${p.title}`);
+    console.log(`            ${p.url}`);
   }
-  const lines = receiptLines(buildReceipts(db, [session.session_id]));
+  const lines = receiptLines(receipt);
   if (lines.length > 0) {
     console.log('');
     for (const l of lines) console.log(l);
   }
+}
+
+// A receipt's shipped PRs in the order they shipped, with what each took.
+export function receiptShipped(
+  r: Receipt
+): Array<{ repo: string | null; prNumber: number | null; title: string | null; usd: number }> {
+  return [...r.byPr.entries()]
+    .map(([key, usd]) => ({ usd, at: r.assignment.shipped.get(key)?.at ?? '', pr: r.assignment.shipped.get(key)?.pr }))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .map((s) => ({ repo: s.pr?.repo ?? null, prNumber: s.pr?.prNumber ?? null, title: s.pr?.title ?? null, usd: s.usd }));
 }
 
 // The session's spend sliced at its commits and merges: what each shipped PR

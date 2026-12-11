@@ -1,18 +1,58 @@
-import { getDb } from '../db/db.js';
 import { getConfig } from '../lib/config.js';
-import { buildBudget } from '../dashboard/data/budget.js';
+import { buildBudget, type BudgetStatus, type SourceBudgetStatus } from '../dashboard/data/budget.js';
+import { envelope, openDbFor, printCsv, printJson, toCsv, type OutputFormat } from '../lib/output-format.js';
 
 // `tokentrail budget` — cycle-to-date spend vs the configured monthly budget,
 // with a run-rate forecast to cycle end. Opt-in: prints setup help when no
 // budget is set. All figures estimated (constitution rule 3).
-export async function runBudget(): Promise<void> {
-  const db = getDb();
+//
+// Budgets track total spend, so hiddenProjects never applies here (the
+// dashboard's budget card works the same way).
+export async function runBudget(opts: { format?: OutputFormat } = {}): Promise<void> {
+  const format = opts.format ?? 'text';
+  const db = openDbFor(format);
   const cfg = getConfig();
   const b = buildBudget(db, {
     budgetUsd: cfg.monthlyBudgetUsd,
     cycleStartDay: cfg.budgetCycleStartDay,
     sourceBudgets: cfg.sourceBudgets,
   });
+
+  if (format === 'json') {
+    printJson(envelope('budget', { command: 'budget', configured: b !== null, budget: b }));
+    return;
+  }
+  if (format === 'csv') {
+    type Row = BudgetStatus & { scope: string; label: string };
+    const rows: Row[] = b
+      ? [
+          ...(b.budgetUsd > 0 ? [{ ...b, scope: 'total', label: 'All sources' }] : []),
+          ...b.sources.map((s: SourceBudgetStatus) => ({ ...s, scope: s.key, label: s.label })),
+        ]
+      : [];
+    printCsv(
+      toCsv(
+        `# tokentrail budget · ${b ? `cycle ${b.cycleStart} to ${b.cycleEnd} (end exclusive)` : 'no budget configured'} · spend and projections are estimated`,
+        [
+          { header: 'scope', value: (r: Row) => r.scope },
+          { header: 'label', value: (r) => r.label },
+          { header: 'budget_usd', value: (r) => r.budgetUsd },
+          { header: 'spent_usd', value: (r) => r.spentUsd },
+          { header: 'pct_used', value: (r) => r.pctUsed },
+          { header: 'projected_usd', value: (r) => r.projectedUsd },
+          { header: 'projected_pct', value: (r) => r.projectedPct },
+          { header: 'projection_reliable', value: (r) => r.projectionReliable },
+          { header: 'state', value: (r) => r.state },
+          { header: 'cycle_start', value: (r) => r.cycleStart },
+          { header: 'cycle_end', value: (r) => r.cycleEnd },
+          { header: 'days_elapsed', value: (r) => r.daysElapsed },
+          { header: 'days_in_cycle', value: (r) => r.daysInCycle },
+        ],
+        rows
+      )
+    );
+    return;
+  }
 
   if (!b) {
     console.log('No budget set. Add a monthly budget to track burn rate:');

@@ -13,7 +13,7 @@ Site: <https://tokentrail.benjaminloschen.com>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
-    <img src="docs/screenshots/overview-light.webp" alt="The overview: a 30-day cost trend by project, the top burn paths, a budget running over pace, and what's worth a look." width="900">
+    <img src="docs/screenshots/overview-light.webp" alt="The overview: a 30-day cost trend by project, the top burn paths, the sessions running now with their prompt-cache countdowns, and a budget running over pace." width="900">
   </picture>
 </p>
 
@@ -886,7 +886,7 @@ different, and each mark explains itself on hover, keyboard focus or a tap:
 | `—` | Not recorded: the data doesn't exist, such as commits for a session that ran outside a git repo, or a session Claude Code never titled. |
 | a dashed `not fetched` pill | Not fetched yet: the commit scan or the PR lookup hasn't reached it. Both run hourly from the daemon; `commits --backfill` and `prs --backfill` run them now. PRs need a `GITHUB_TOKEN`. |
 | `3 +?` | Some of it is still to fetch, so there may be more. |
-| a dotted underline | Inferred: a feature named from its branch, its folder, the repo's main line or a topic guess, rather than by you or a PR. |
+| a dotted underline | Inferred: a feature named from its branch, its folder, the repo's main line or a topic guess, rather than by you or a PR; or a prompt cache's time left, worked out from the ledger. |
 
 A link to a feature with no spend in the current window opens it in the
 smallest window that reaches its last spend, and says so. Links keep the
@@ -929,6 +929,37 @@ Claude Code deletes transcripts after `cleanupPeriodDays` (30 days by
 default). Older calls say **Transcript gone**. Their tokens and cost stay in
 the ledger. Receipts read the transcripts and never change them. Copilot
 calls say **No transcript**, because Tokentrail reads only Claude Code's.
+
+### Running now
+
+The Overview opens with the Claude Code sessions running now: any with a
+call in the last half hour, or whose prompt cache is still warm. Each row
+shows the session's feature, its estimated cost so far and in the last hour,
+and how long its prompt cache has left. When a cache lapses, the next call
+writes the whole prompt again, so the row prices that rebuild: the write,
+less the read it replaces. The countdowns tick in the page, and the list
+refreshes every minute. The menu-bar app shows the first four.
+
+The time left is inferred, because transcripts don't record when a cache
+expires. Tokentrail counts from the session's last main-thread call (each
+subagent keeps a cache of its own). It takes the lifetime from the session's
+recent cache writes: an hour if any of them wrote a 1-hour cache, otherwise
+five minutes. Inferred countdowns carry the dotted underline. With
+[`tokentrail statusline`](#tokentrail-statusline) set up, Claude Code reports
+the real expiry at each redraw, and the row uses that instead, without the
+underline.
+
+To keep the list current, the daemon reads the active transcripts once a
+minute, whether or not anything is polling it. The active ones are those read
+in the last day, new ones in project folders that changed in the last day,
+and their subagents' transcripts. Every 10 minutes it scans every transcript,
+for anything the short list missed. Neither step rolls up the totals; a
+page or menu-bar poll still does that when spend has moved. A quiet ingest
+cycle now costs about a tenth of what it did, because it stats a few
+transcripts instead of all of them and re-reads the hook log only when the
+log has changed. With nothing running, the daemon uses about a third less CPU
+than before. While a session is running, the rollup does most of the work and
+the CPU cost is unchanged.
 
 ### Light / dark theme
 
@@ -981,6 +1012,9 @@ burn days. Click it for:
 - Today / Yesterday / Last 7d / Last 30d totals, a 30-day per-project
   breakdown with an expandable tail, and a `⚠ Worth a look` row that links
   to `/worth-a-look` when there are active anomalies.
+- **Running now**: the live Claude Code sessions, with their cost so far,
+  the last hour, and each prompt cache's countdown and rebuild cost (see
+  [Running now](#running-now)).
 - Today's top projects (features nested underneath), each clickable
   through to its dashboard page.
 - On a Claude subscription, your 5-hour and weekly limits, read from

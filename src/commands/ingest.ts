@@ -11,8 +11,10 @@ import { estimateCostUsd } from '../lib/cost.js';
 import { markCostsChanged, rowRepricer } from '../db/reprice.js';
 import { loadRateBook } from '../db/model-rates.js';
 import { refreshWorkUnits } from '../services/work-units.js';
+import type DatabaseType from 'better-sqlite3';
 import {
   applyHookSnapshots,
+  hookLogPath,
   loadLatestHookSnapshots,
 } from '../services/hook-snapshots.js';
 
@@ -57,9 +59,28 @@ export type IngestSummary = {
 // Claude-Session trailer id is its own.
 const INGEST_SCAN_VERSION = 6;
 
-export async function runIngest(): Promise<IngestSummary> {
-  const allFiles = listSessionFiles();
-  if (allFiles.length === 0) {
+export type IngestOptions = {
+  // Read only these transcripts (the daemon's live tick passes the active
+  // ones); every other file waits for a full scan. Omitted: list them all.
+  files?: string[];
+};
+
+// The hook log each database last had applied, by size and mtime.
+const appliedHookLog = new WeakMap<DatabaseType.Database, string>();
+
+function hookLogSignature(): string {
+  const path = hookLogPath();
+  try {
+    const st = statSync(path);
+    return `${path}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    return `${path}:none`;
+  }
+}
+
+export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary> {
+  const allFiles = opts.files ?? listSessionFiles();
+  if (allFiles.length === 0 && !opts.files) {
     console.log(
       'No Claude session logs found. Trail is empty — nothing to ingest.'
     );
@@ -437,8 +458,16 @@ export async function runIngest(): Promise<IngestSummary> {
 
   // Merge Stop-hook snapshots before computing work_units. Hook data is
   // a stronger branch signal than ingest-time HEAD, so apply it first.
-  const snapshots = await loadLatestHookSnapshots();
-  const hookResult = applyHookSnapshots(db, snapshots);
+  // The log is read whole (it costs more than the rest of a quiet cycle),
+  // and applying the same snapshots to the same rows changes nothing, so
+  // it's skipped unless the log changed or this cycle read transcript bytes
+  // (only scans write the rows a snapshot refines).
+  const hookSig = hookLogSignature();
+  let hookResult = { updated: 0, sessionsCovered: 0 };
+  if (files.length > 0 || appliedHookLog.get(db) !== hookSig) {
+    hookResult = applyHookSnapshots(db, await loadLatestHookSnapshots());
+    appliedHookLog.set(db, hookSig);
+  }
 
   // work_units are a deterministic function of usage_events (with hook-refined
   // branches applied above). If this cycle inserted no new events AND hook
@@ -451,7 +480,9 @@ export async function runIngest(): Promise<IngestSummary> {
     ({ inserted, updated } = refreshWorkUnits(db));
   }
 
-  console.log(
+  // The daemon's live tick reads the active transcripts each minute: it
+  // only logs when one moved.
+  if (!opts.files || files.length > 0) console.log(
     `Trail updated: ${newEvents} new usage event${newEvents === 1 ? '' : 's'} ` +
       `from ${sessions.size} session${sessions.size === 1 ? '' : 's'} ` +
       `across ${files.length} changed file${files.length === 1 ? '' : 's'}` +

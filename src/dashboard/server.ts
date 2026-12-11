@@ -12,6 +12,8 @@ import { tokensCss } from './tokens.js';
 import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
 import { renderFeature } from './render/feature.js';
 import { buildProjectDetail } from './data/project.js';
+import { buildRunning, observeCacheReport, type CacheReport } from './data/running.js';
+import { renderRunning } from './render/running.js';
 import { buildSessionTrail } from './data/session-trail.js';
 import { renderSessionTrail } from './render/session-trail.js';
 import { renderProject } from './render/project.js';
@@ -84,6 +86,10 @@ export type ServerOptions = {
    * real transcripts and call GitHub.
    */
   freshen?: boolean;
+  /** The clock for "Running now" and its cache countdowns (tests pin it). */
+  now?: () => number;
+  /** Statusline cache reports to start from (the demo seeds one). */
+  cacheReports?: Map<string, CacheReport>;
 };
 
 const EDIT_DENIED =
@@ -95,6 +101,11 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   const baseUrl = dashboardBaseUrl(port);
   const cookieName = tokenCookieName(port);
   const uid = currentUid();
+  const now = opts.now ?? Date.now;
+  // What each session's statusline last said about its prompt cache, kept in
+  // memory: "Running now" prefers it to the ledger's inference.
+  const cacheReports = opts.cacheReports ?? new Map<string, CacheReport>();
+  const running = () => buildRunning(getDb(), { now: now(), hidden: hiddenProjectPatterns(), baseUrl, reports: cacheReports });
 
   // Every response names the uid that owns this daemon, so the menu-bar app
   // can tell when it has reached another macOS user's server on loopback.
@@ -161,7 +172,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const rollupTable = materializeScopedRollup(db, scope);
     const vm = buildOverview({ db, days, hidden: hiddenProjectPatterns(), rollupTable });
     // Receipts are all-source, so a source-scoped total doesn't link to one.
-    const body = renderOverview(vm, { receiptDays: scope === 'all' ? days : undefined });
+    // "Running now" lists Claude Code sessions, so the Copilot and Cursor
+    // views leave it out (no slot, so no refresh either).
+    const live = scope === 'all' || scope === 'claude' ? renderRunning(running()) : undefined;
+    const body = renderOverview(vm, { receiptDays: scope === 'all' ? days : undefined, running: live });
     reply.type('text/html; charset=utf-8');
     return renderShell(
       { title: 'Tokentrail · Overview', activeTab: 'overview', days, scope, scopes },
@@ -311,9 +325,16 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     if (opts.freshen !== false) freshenIfStale();
     const today = buildToday(getDb(), { hidden: hiddenProjectPatterns(), baseUrl });
     const limits = opts.limits ? await opts.limits().catch(() => null) : null;
-    const payload: TodayPayload = { ...today, limits };
+    // Outside buildToday's cache: the countdowns move with the clock.
+    const payload: TodayPayload = { ...today, limits, running: running() };
     reply.type('application/json; charset=utf-8');
     return payload;
+  });
+
+  // The Overview fetches its "Running now" card again each minute.
+  app.get('/fragment/running', async (_req, reply) => {
+    reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store');
+    return renderRunning(running());
   });
 
   // `tokentrail statusline` posts what Claude Code handed it and prints a
@@ -324,6 +345,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const now = Date.now();
     if (input.rateLimits && opts.observeLimits) {
       try { opts.observeLimits(input.rateLimits, now); } catch { /* the line still prints */ }
+    }
+    if (input.sessionId && input.cache?.observed) {
+      const { ttl, warm, expiresAt, recacheTokens } = input.cache;
+      observeCacheReport(cacheReports, input.sessionId, { ttl, warm, expiresAt, recacheTokens }, (opts.now ?? Date.now)());
     }
     if (opts.freshen !== false) freshenIfStale();
     const limits = opts.limits ? ((await opts.limits().catch(() => null)) as TodayPayload['limits']) : null;

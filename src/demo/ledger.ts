@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type DatabaseType from 'better-sqlite3';
+import type { CacheReport } from '../dashboard/data/running.js';
 import { COMMIT_SCAN_VERSION } from '../commands/commits.js';
 import { costOfRow, type CostedRow } from '../db/reprice.js';
 import { copilotCostUsd } from '../lib/cost.js';
@@ -64,7 +65,9 @@ const PRS: Pr[] = [
   { project: P.lanterns, number: 91, title: 'Refresh the getting-started guide', branch: 'docs/getting-started', labels: ['bug'], mergedDaysAgo: 7 },
 ];
 
-type Agent = { type: string; calls: number; description: string; workflow?: string };
+// tail: runs after the main thread's last call, as a subagent still working
+// while its parent waits (and the parent's cache runs down).
+type Agent = { type: string; calls: number; description: string; workflow?: string; tail?: boolean };
 
 type Session = {
   title: string | null;
@@ -73,6 +76,9 @@ type Session = {
   daysAgo: number;
   // Local start time; today's sessions end a little before now instead.
   hour: number;
+  // Today only: the last call lands exactly this many minutes before now,
+  // so "Running now" shows each cache state (warm, lapsed, 1-hour).
+  endsAgoMin?: number;
   calls: number;
   model?: string;
   // Context already carried at the first call, in tokens.
@@ -133,7 +139,7 @@ const SESSIONS: Session[] = [
   { title: 'Export invoices as CSV', project: P.atlas, branch: 'feat/billing-export', daysAgo: 3, hour: 11, calls: 150, commits: ['feat: invoice CSV export'] },
   { title: 'Address review notes on the offline PR', project: P.atlas, branch: 'feat/offline-maps', daysAgo: 2, hour: 16, calls: 80, commits: ['fix: evict the oldest tiles first'] },
   { title: 'Add currency formatting to the invoice export', project: P.atlas, branch: 'feat/billing-export', daysAgo: 1, hour: 15, calls: 120, webSearch: 4, commits: ['feat: format amounts by currency'] },
-  { title: 'Tighten the offline tile eviction', project: P.atlas, branch: 'feat/offline-maps', daysAgo: 0, hour: 0, calls: 70, unscanned: true },
+  { title: 'Tighten the offline tile eviction', project: P.atlas, branch: 'feat/offline-maps', daysAgo: 0, hour: 0, calls: 70, unscanned: true, endsAgoMin: 1 },
 
   // fernwood/lanterns
   { title: 'Draft the config schema v2', project: P.lanterns, branch: 'feat/config-schema', daysAgo: 36, hour: 10, calls: 140, commits: ['feat: config schema v2', 'docs: migration notes'] },
@@ -172,6 +178,22 @@ for (let d = 58; d >= 1; d--) {
     calls: 45 + ((d * 7) % 41), model: d % 4 === 0 ? SONNET : OPUS,
   });
 }
+
+// Running now, appended last so the sessions above keep their random draws:
+// a statusline-reported cache, a parent whose cache lapsed while its subagent
+// works, a 1-hour cache keeping a quiet session warm, and a hidden project.
+SESSIONS.push(
+  { title: 'Draft the 2.4 release notes', project: P.lanterns, branch: 'main', daysAgo: 0, hour: 0, calls: 20, model: SONNET, endsAgoMin: 2 },
+  {
+    title: 'Trace the double sync retry', project: P.lanterns, branch: 'fix/sync-retry', daysAgo: 0, hour: 0, calls: 25, endsAgoMin: 1,
+    agents: [{ type: 'Explore', calls: 14, description: 'Find every caller of sync()', tail: true }],
+  },
+  { title: 'Profile the tile decoder', project: P.scratch, branch: null, daysAgo: 0, hour: 0, calls: 30, hourCache: true, endsAgoMin: 40 },
+  { title: 'Water the planner seedlings', project: P.garden, branch: 'feat/planner', daysAgo: 0, hour: 0, calls: 10, endsAgoMin: 1 },
+);
+
+/** The session the demo's statusline "reported" on: see demoCacheReports. */
+export const DEMO_REPORTED_SESSION_TITLE = 'Draft the 2.4 release notes';
 
 // Copilot CLI turns on atlas: [days ago, branch, turns].
 const COPILOT: Array<[number, string, number]> = [
@@ -254,7 +276,8 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
       let gap = 22;
       let start: number;
       if (s.daysAgo === 0) {
-        const end = nowMs - pick(2, 9) * 60_000;
+        const jitter = pick(2, 9); // drawn either way, to keep later draws stable
+        const end = nowMs - (s.endsAgoMin ?? jitter) * 60_000;
         const midnight = localAt(0, 0, 5).getTime();
         // 1.3: the random spacing below can run long.
         gap = Math.min(gap, Math.max(2, (end - midnight) / 1000 / total / 1.3));
@@ -267,7 +290,7 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
       type Slot = { agent: (typeof agents)[number] | null };
       const slots: Slot[] = Array.from({ length: calls }, () => ({ agent: null }));
       agents.forEach((a, i) => {
-        const at = Math.floor((calls * (i + 1)) / (agents.length + 2));
+        const at = a.tail ? slots.length : Math.floor((calls * (i + 1)) / (agents.length + 2));
         slots.splice(at, 0, ...Array.from({ length: a.calls }, () => ({ agent: a })));
       });
 
@@ -331,6 +354,11 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
         ev.estimated_cost_usd = costOfRow(ev, book);
         mine.push(ev);
       });
+      // Land the last call exactly where asked (the spacing above runs short).
+      if (s.endsAgoMin !== undefined) {
+        const shift = nowMs - s.endsAgoMin * 60_000 - Date.parse(mine[mine.length - 1]!.timestamp);
+        for (const ev of mine) ev.timestamp = new Date(Date.parse(ev.timestamp) + shift).toISOString();
+      }
       events.push(...mine);
 
       const first = mine[0]!.timestamp;
@@ -457,7 +485,12 @@ function seedLimitReadings(db: DatabaseType.Database, now: Date): void {
   for (let w = 5; w >= 0; w--) {
     const end = resets - w * WEEK_MS;
     const begin = end - WEEK_MS;
-    for (let t = begin + 2 * 3_600_000; t <= Math.min(end, now.getTime()); t += 2 * 3_600_000) {
+    const times: number[] = [];
+    for (let t = begin + 2 * 3_600_000; t <= Math.min(end, now.getTime()); t += 2 * 3_600_000) times.push(t);
+    // And one just now, as the running daemon would have: the sessions still
+    // going are part of this week's figure.
+    if (w === 0) times.push(now.getTime());
+    for (const t of times) {
       const pct = Math.min(100, Math.round(spend(begin, t) * perUsd * 10) / 10);
       recordLimitReadings(db, limitsAt(new Date(t), new Date(end).toISOString(), pct, claudeCodeShare));
     }
@@ -565,4 +598,27 @@ export function writeDemoTranscripts(db: DatabaseType.Database, claudeDir: strin
     writeFileSync(file, lines.join('\n') + '\n');
   }
   return files.size;
+}
+
+/**
+ * What the demo's statusline "said" about one session's cache, so "Running
+ * now" shows a reported countdown beside the inferred ones. The real daemon
+ * keeps these in memory from POST /api/statusline.
+ */
+export function demoCacheReports(db: DatabaseType.Database, nowMs: number = Date.now()): Map<string, CacheReport> {
+  const last = db
+    .prepare(
+      `SELECT e.session_id AS id, e.timestamp AS at, e.input_tokens + e.cache_read_tokens + e.cache_write_tokens AS prompt
+         FROM usage_events e JOIN sessions s ON s.session_id = e.session_id
+        WHERE s.title = ? AND e.agent_id IS NULL ORDER BY e.timestamp DESC LIMIT 1`
+    )
+    .get(DEMO_REPORTED_SESSION_TITLE) as { id: string; at: string; prompt: number } | undefined;
+  const reports = new Map<string, CacheReport>();
+  if (!last) return reports;
+  const expires = Date.parse(last.at) + 5 * 60_000;
+  reports.set(last.id, {
+    receivedAt: Math.max(nowMs, Date.parse(last.at)), ttl: '5m', warm: expires > nowMs,
+    expiresAt: new Date(expires).toISOString(), recacheTokens: last.prompt,
+  });
+  return reports;
 }

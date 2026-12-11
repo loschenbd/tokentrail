@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { runIngest } from '../commands/ingest.js';
+import { runIngest, type IngestSummary } from '../commands/ingest.js';
+import { activeTranscripts } from '../services/active-transcripts.js';
 import { runRollup } from '../commands/rollup.js';
 import { getDb } from '../db/db.js';
 import { COSTS_CHANGED_KEY, ROLLUP_BUILT_KEY } from '../db/reprice.js';
@@ -73,6 +74,59 @@ const FRESHEN_DEBOUNCE_MS = 30_000;
 let lastFreshenedAt = 0;
 let inFlight: Promise<void> | null = null;
 
+// Most cycles read only the active transcripts (services/active-transcripts):
+// a few stats instead of one per transcript on disk. A full scan still runs
+// on the first cycle and then at most every FULL_SCAN_EVERY_MS, for whatever
+// the active list can't see (a session resumed after a day's quiet).
+export const FULL_SCAN_EVERY_MS = 10 * 60_000;
+let lastFullScanAt = 0;
+let lastIngestAt = 0;
+
+/** Pure: is a full transcript scan due? */
+export function fullScanDue(now: number, lastAt: number, everyMs = FULL_SCAN_EVERY_MS): boolean {
+  return now - lastAt >= everyMs;
+}
+
+async function ingestCycle(now: number): Promise<IngestSummary> {
+  lastIngestAt = now;
+  if (fullScanDue(now, lastFullScanAt)) {
+    lastFullScanAt = now;
+    return runIngest();
+  }
+  return runIngest({ files: activeTranscripts(getDb(), { now }) });
+}
+
+// The live tick: once a minute, read the active transcripts so "Running now"
+// and the cache countdowns stay current with no one polling. It never runs
+// the rollup (about a second of CPU on a large ledger); a page or menu-bar
+// poll does that through freshenIfStale, as before. Shares freshen's lock,
+// so the two never read the same files at once.
+export const LIVE_TICK_MS = 60_000;
+
+/** Pure: is the live tick's ingest due? Not when a poll ingested in the
+ *  last three quarters of a tick: the menu bar polls each minute, and two
+ *  cycles a minute would read the same tails twice. */
+export function liveTickDue(now: number, lastIngestAt: number, everyMs = LIVE_TICK_MS): boolean {
+  return now - lastIngestAt >= everyMs * 0.75;
+}
+
+export function startLiveIngest(everyMs = LIVE_TICK_MS): () => void {
+  const timer = setInterval(() => {
+    if (inFlight || !liveTickDue(Date.now(), lastIngestAt, everyMs)) return;
+    inFlight = (async () => {
+      try {
+        await ingestCycle(Date.now());
+      } catch (err) {
+        console.error('[dashboard] live ingest failed:', err);
+      } finally {
+        inFlight = null;
+      }
+    })();
+  }, everyMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 // Kick off ingest + rollup in the background so the next today-scoped
 // request reads fresh data. Returns synchronously — never blocks the
 // caller. We can't await this on the request thread: a no-op cycle is
@@ -102,7 +156,7 @@ export function freshenIfStale(): void {
   lastFreshenedAt = now;
   inFlight = (async () => {
     try {
-      const ingest = await runIngest();
+      const ingest = await ingestCycle(now);
       const stale = isRollupBehindEvents();
       if (ingest.newEvents > 0 || stale) {
         // Isolated + cluster-free: the rollup runs in a short-lived child so

@@ -1,6 +1,6 @@
 import type DatabaseType from 'better-sqlite3';
 import { buildToday, type TodayPayload } from './api.js';
-import { resolveFeature, type FeatureSignals } from '../../lib/feature-aggregate.js';
+import { sessionFeature } from './session-feature.js';
 import { estimateCostUsd } from '../../lib/cost.js';
 import type { StatuslineData, StatuslineInput } from '../../lib/statusline.js';
 
@@ -41,22 +41,7 @@ export function buildStatusline(db: DatabaseType.Database, input: StatuslineInpu
       .get(input.sessionId) as { n: number; usd: number; agentUsd: number; agentRuns: number };
     if (row.n > 0) {
       session = { usd: row.usd, agentUsd: row.agentUsd, agentRuns: row.agentRuns };
-      // The feature the session's latest event counts toward, by the rollup's own precedence.
-      const latest = db
-        .prepare(
-          `SELECT e.repo, e.branch, e.project_dir,
-                  COALESCE(e.inferred_feature_key, w.feature_key)   AS feature_key,
-                  COALESCE(e.inferred_feature_name, w.feature_name) AS feature_name,
-                  s.feature_override      AS override_key,
-                  s.feature_override_name AS override_name
-             FROM usage_events e
-             LEFT JOIN work_units w ON w.repo = e.repo AND w.branch = e.branch
-             LEFT JOIN sessions s ON s.session_id = e.session_id
-            WHERE e.session_id = ?
-            ORDER BY e.timestamp DESC LIMIT 1`
-        )
-        .get(input.sessionId) as FeatureSignals | undefined;
-      if (latest) feature = resolveFeature(latest);
+      feature = sessionFeature(db, input.sessionId);
     }
   }
 
@@ -96,13 +81,17 @@ export function buildStatusline(db: DatabaseType.Database, input: StatuslineInpu
  * numbers (prompt_cache needs Claude Code v2.1.251+).
  */
 export function cacheLapseUsd(input: StatuslineInput): number | null {
-  const tokens = input.cache?.recacheTokens;
-  if (!input.model || tokens === null || tokens === undefined || tokens <= 0) return null;
+  return lapseUsd(input.model, input.cache?.recacheTokens ?? null, input.cache?.ttl ?? null);
+}
+
+/** Writing `tokens` of cached prefix again, less reading them: the price of a lapse. */
+export function lapseUsd(model: string | null, tokens: number | null, ttl: '5m' | '1h' | null): number | null {
+  if (!model || tokens === null || tokens <= 0) return null;
   const zero = { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0 };
   const write = estimateCostUsd({
-    ...zero, model: input.model, cacheWriteTokens: tokens,
-    cacheWrite1hTokens: input.cache?.ttl === '1h' ? tokens : 0,
+    ...zero, model, cacheWriteTokens: tokens,
+    cacheWrite1hTokens: ttl === '1h' ? tokens : 0,
   });
-  const read = estimateCostUsd({ ...zero, model: input.model, cacheReadTokens: tokens });
+  const read = estimateCostUsd({ ...zero, model, cacheReadTokens: tokens });
   return Math.max(0, write - read);
 }

@@ -1,5 +1,6 @@
 import open from 'open';
 import { buildServer } from '../dashboard/server.js';
+import { startLiveIngest } from '../dashboard/freshen.js';
 import { readSetupStatus, type SetupStatus } from '../dashboard/data/setup-status.js';
 import { claudeLimitsMonitor } from '../services/claude-limits.js';
 import { withWeeklyForecast } from '../services/limit-forecast.js';
@@ -63,6 +64,9 @@ export async function runDashboard(opts: DashboardOptions): Promise<void> {
     console.error(holder.message);
     process.exit(1);
   }
+  // Once a minute, read the active transcripts so "Running now" stays live.
+  // Unref'd, so it never holds the process open on its own.
+  const stopLive = startLiveIngest();
   if (isLaunchdDaemon()) {
     followInstalledVersion(() => app.close()).catch((err) => {
       console.error('[daemon] could not follow the installed version:', err instanceof Error ? err.message : err);
@@ -77,6 +81,7 @@ export async function runDashboard(opts: DashboardOptions): Promise<void> {
   }
   // Keep the event loop alive on SIGINT
   process.on('SIGINT', () => {
+    stopLive();
     app.close().finally(() => process.exit(0));
   });
 }

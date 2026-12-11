@@ -294,7 +294,7 @@ export function claudeProjectsDir(): string {
 // agent-<id>.jsonl directly, or workflows/<wf_id>/agent-<id>.jsonl for
 // workflow agents. Subagent lines carry the parent's sessionId, so their
 // usage attributes to the parent session.
-const SUBAGENT_MAX_DEPTH = 4;
+export const SUBAGENT_MAX_DEPTH = 4;
 export function listSessionFiles(root = claudeProjectsDir()): string[] {
   if (!existsSync(root)) return [];
   const out: string[] = [];

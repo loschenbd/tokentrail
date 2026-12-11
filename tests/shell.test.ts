@@ -41,24 +41,24 @@ describe('renderShell', () => {
 });
 
 describe('renderShell header and nav', () => {
-  test('the top nav has the four sections, Today first; Settings is the gear', () => {
-    const html = renderShell({ title: 't', activeTab: 'overview', days: 30 }, '');
+  test('the top nav has the four sections, Today first and home; Settings is the gear', () => {
+    const html = renderShell({ title: 't', activeTab: 'spend', days: 30 }, '');
     const top = block(html, 'nav-tabs');
-    const hrefs = [...top.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
-    assert.deepEqual(hrefs, ['/today', '/', '/worth-a-look', '/meter']);
+    const links = [...top.matchAll(/href="([^"]*)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]]);
+    assert.deepEqual(links, [['/', 'Today'], ['/spend', 'Spend'], ['/findings', 'Findings'], ['/limits', 'Limits']]);
     assert.equal(top.includes('/settings'), false, 'Settings belongs behind the gear, not in the tabs');
     assert.match(html, /<a class="nav-gear" href="\/settings" aria-label="Settings"/);
   });
 
   test('the bottom bar has the same four plus Settings: five, labelled', () => {
-    const html = renderShell({ title: 't', activeTab: 'overview', days: 30 }, '');
+    const html = renderShell({ title: 't', activeTab: 'spend', days: 30 }, '');
     const bottom = block(html, 'bottom-nav');
     const items = [...bottom.matchAll(/href="([^"]*)"[^>]*>[\s\S]*?<span>([^<]+)<\/span>/g)].map((m) => [m[1], m[2]]);
-    assert.deepEqual(items, [['/today', 'Today'], ['/', 'Overview'], ['/worth-a-look', 'Worth'], ['/meter', 'Meter'], ['/settings', 'Settings']]);
+    assert.deepEqual(items, [['/', 'Today'], ['/spend', 'Spend'], ['/findings', 'Findings'], ['/limits', 'Limits'], ['/settings', 'Settings']]);
   });
 
   test('marks the current section with aria-current in both navs', () => {
-    for (const [tab, href] of [['today', '/today'], ['overview', '/'], ['worth-a-look', '/worth-a-look'], ['meter', '/meter']] as const) {
+    for (const [tab, href] of [['today', '/'], ['spend', '/spend'], ['findings', '/findings'], ['limits', '/limits']] as const) {
       const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
       for (const nav of [block(html, 'nav-tabs'), block(html, 'bottom-nav')]) {
         const current = [...nav.matchAll(/href="([^"]*)"[^>]*aria-current="page"/g)].map((m) => m[1]);
@@ -76,7 +76,7 @@ describe('renderShell header and nav', () => {
   });
 
   test('Welcome is reachable from the footer on every page', () => {
-    for (const tab of ['today', 'overview', 'feature', 'receipt', 'settings'] as const) {
+    for (const tab of ['today', 'spend', 'feature', 'receipt', 'settings'] as const) {
       const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
       assert.match(block(html, 'site-footer', 'footer'), /href="\/welcome"/, `no Welcome link on ${tab}`);
     }
@@ -94,8 +94,8 @@ describe('renderShell accessibility baseline', () => {
   test('adds a hidden h1 named for the page when the body has none', () => {
     const html = renderShell({ title: 'atlas · Tokentrail', activeTab: 'project', days: 30 }, '<div class="hero">atlas</div>');
     assert.match(html, /<h1 class="sr-only">atlas<\/h1>/);
-    const overview = renderShell({ title: 'Tokentrail · Overview', activeTab: 'overview', days: 30 }, '');
-    assert.match(overview, /<h1 class="sr-only">Overview<\/h1>/);
+    const spend = renderShell({ title: 'Spend · Tokentrail', activeTab: 'spend', days: 30 }, '');
+    assert.match(spend, /<h1 class="sr-only">Spend<\/h1>/);
   });
 
   test('keeps the page’s own h1 and adds none', () => {
@@ -154,23 +154,23 @@ describe('renderShell filter row', () => {
   });
 
   test('shown only where a window scopes the page', () => {
-    for (const tab of ['overview', 'feature', 'project'] as const) {
+    for (const tab of ['spend', 'feature', 'project'] as const) {
       const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
       assert.match(html, /name="days"/, `window selector missing on ${tab}`);
     }
     // Today is one day, Settings has no time, receipts carry their window in
-    // the URL, and Worth a look, Meter and Welcome don't read one.
-    for (const tab of ['today', 'settings', 'receipt', 'worth-a-look', 'meter', 'welcome'] as const) {
+    // the URL, and Findings, Limits and Welcome don't read one.
+    for (const tab of ['today', 'settings', 'receipt', 'findings', 'limits', 'welcome'] as const) {
       const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
       assert.doesNotMatch(html, /name="days"/, `window selector leaked onto ${tab}`);
       assert.doesNotMatch(html, />Window</, `Window label leaked onto ${tab}`);
     }
   });
 
-  test('the Source picker joins the Window on the Overview when there is a choice', () => {
-    const one = renderShell({ title: 't', activeTab: 'overview', days: 30, scope: 'all', scopes: ['all'] }, '');
+  test('the Source picker joins the Window on Spend when there is a choice', () => {
+    const one = renderShell({ title: 't', activeTab: 'spend', days: 30, scope: 'all', scopes: ['all'] }, '');
     assert.doesNotMatch(one, /name="source"/);
-    const two = renderShell({ title: 't', activeTab: 'overview', days: 90, scope: 'claude', scopes: ['all', 'claude'] }, '');
+    const two = renderShell({ title: 't', activeTab: 'spend', days: 90, scope: 'claude', scopes: ['all', 'claude'] }, '');
     const filters = block(two, 'page-filters', 'div');
     assert.match(filters, /<select id="source" name="source"[^>]*>[\s\S]*<option value="claude" selected>/);
     // Each form carries the other's value so switching one keeps the other.
@@ -179,9 +179,28 @@ describe('renderShell filter row', () => {
   });
 });
 
+describe('renderShell trail health', () => {
+  test('no readings, no dot', () => {
+    const html = renderShell({ title: 't', activeTab: 'today', days: 30 }, '');
+    assert.equal(html.includes('trail-health'), false);
+  });
+
+  test('the dot sits in the header with its words, state and detail', () => {
+    const html = renderShell(
+      { title: 't', activeTab: 'today', days: 30, health: { state: 'behind', label: 'Enrichment 4 h behind', detail: 'Commits <b>last</b> matched at 09:00.' } },
+      '',
+    );
+    const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+    assert.match(
+      header,
+      /<div class="header-right"><span class="trail-health" data-state="behind" role="status" title="Commits &lt;b&gt;last&lt;\/b&gt; matched at 09:00\."><span class="health-dot" aria-hidden="true"><\/span><span class="health-label">Enrichment 4 h behind<\/span><\/span><a class="nav-gear"/,
+    );
+  });
+});
+
 describe('renderShell PWA head', () => {
   test('links the manifest and declares iOS standalone', () => {
-    const html = renderShell({ title: 't', activeTab: 'overview', days: 30 }, '');
+    const html = renderShell({ title: 't', activeTab: 'spend', days: 30 }, '');
     assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest">/);
     assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes">/);
     assert.match(html, /<meta name="theme-color"/);

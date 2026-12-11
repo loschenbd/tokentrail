@@ -4,6 +4,7 @@ import { activeTranscripts } from '../services/active-transcripts.js';
 import { runRollup } from '../commands/rollup.js';
 import { getDb } from '../db/db.js';
 import { COSTS_CHANGED_KEY, ROLLUP_BUILT_KEY } from '../db/reprice.js';
+import type { FreshnessReadings } from './lib/trail-health.js';
 
 // The full-history rollup allocates native SQLite scratch (a GROUP BY +
 // GROUP_CONCAT over every event) that better-sqlite3 frees but the OS
@@ -87,13 +88,43 @@ export function fullScanDue(now: number, lastAt: number, everyMs = FULL_SCAN_EVE
   return now - lastAt >= everyMs;
 }
 
+// Readings for the header's trail-health dot (lib/trail-health.ts).
+const startedAt = Date.now();
+let liveIngestOn = false;
+let lastIngestOkAt = 0;
+let ingestFailures = 0;
+
 async function ingestCycle(now: number): Promise<IngestSummary> {
   lastIngestAt = now;
-  if (fullScanDue(now, lastFullScanAt)) {
-    lastFullScanAt = now;
-    return runIngest();
+  try {
+    let summary: IngestSummary;
+    if (fullScanDue(now, lastFullScanAt)) {
+      lastFullScanAt = now;
+      summary = await runIngest();
+    } else {
+      summary = await runIngest({ files: activeTranscripts(getDb(), { now }) });
+    }
+    lastIngestOkAt = Date.now();
+    ingestFailures = 0;
+    return summary;
+  } catch (err) {
+    ingestFailures += 1;
+    throw err;
   }
-  return runIngest({ files: activeTranscripts(getDb(), { now }) });
+}
+
+/** What the trail-health dot reads: this process's ingest and enrichment state. */
+export function freshnessReadings(): FreshnessReadings {
+  const entry = process.argv[1];
+  return {
+    startedAt,
+    liveIngest: liveIngestOn,
+    lastIngestOkAt,
+    ingestFailures,
+    enrichEnabled: Boolean(entry) && !entry!.endsWith('.ts'),
+    enrichInFlight,
+    lastEnrichOkAt,
+  };
 }
 
 // The live tick: once a minute, read the active transcripts so "Running now"
@@ -111,6 +142,7 @@ export function liveTickDue(now: number, lastIngestAt: number, everyMs = LIVE_TI
 }
 
 export function startLiveIngest(everyMs = LIVE_TICK_MS): () => void {
+  liveIngestOn = true;
   const timer = setInterval(() => {
     if (inFlight || !liveTickDue(Date.now(), lastIngestAt, everyMs)) return;
     inFlight = (async () => {
@@ -124,7 +156,10 @@ export function startLiveIngest(everyMs = LIVE_TICK_MS): () => void {
     })();
   }, everyMs);
   timer.unref();
-  return () => clearInterval(timer);
+  return () => {
+    liveIngestOn = false;
+    clearInterval(timer);
+  };
 }
 
 // Kick off ingest + rollup in the background so the next today-scoped
@@ -182,6 +217,7 @@ export function freshenIfStale(): void {
 const ENRICH_THROTTLE_MS = 60 * 60_000;
 
 let lastEnrichedAt = 0;
+let lastEnrichOkAt = 0;
 let enrichInFlight = false;
 
 // Pure throttle decision, exported for testing. Due when nothing is in flight
@@ -209,7 +245,10 @@ function enrichIfStale(): void {
   if (!entry || entry.endsWith('.ts')) return;
   lastEnrichedAt = now;
   enrichInFlight = true;
-  spawnBackfill(entry, ['commits', '--backfill'], () => {
+  spawnBackfill(entry, ['commits', '--backfill'], (code) => {
+    // The commit match is local and should always succeed; PRs need GitHub
+    // and a token, so their failure is a setup matter, not a stall.
+    if (code === 0) lastEnrichOkAt = Date.now();
     spawnBackfill(entry, ['prs', '--backfill'], () => {
       // Self-throttled to once a day, and a no-op when settings.json turns
       // it off. A new model or price change reprices stored events, which
@@ -221,7 +260,7 @@ function enrichIfStale(): void {
   });
 }
 
-function spawnBackfill(entry: string, args: string[], onDone: () => void): void {
+function spawnBackfill(entry: string, args: string[], onDone: (code: number | null) => void): void {
   try {
     const child = spawn(process.execPath, [entry, ...args], {
       stdio: 'ignore',
@@ -229,12 +268,12 @@ function spawnBackfill(entry: string, args: string[], onDone: () => void): void 
     });
     child.on('error', (e) => {
       console.error(`[dashboard] enrich ${args[0]} spawn error:`, e.message);
-      onDone();
+      onDone(null);
     });
-    child.on('exit', () => onDone());
+    child.on('exit', (code) => onDone(code));
   } catch (err) {
     console.error('[dashboard] enrich spawn failed:', err);
-    onDone();
+    onDone(null);
   }
 }
 

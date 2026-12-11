@@ -107,6 +107,7 @@ export async function runDemo(opts: DemoOptions = {}): Promise<void> {
   if (opts.serve === false) return;
 
   const { buildServer } = await import('../dashboard/server.js');
+  const { DEMO_HEALTH } = await import('../dashboard/lib/trail-health.js');
   const { defaultDashboardPort, TOKEN_QUERY } = await import('../lib/daemon-identity.js');
   const port = opts.port ?? defaultDashboardPort() + DEMO_PORT_OFFSET;
   const token = randomBytes(16).toString('hex');
@@ -114,6 +115,8 @@ export async function runDemo(opts: DemoOptions = {}): Promise<void> {
     defaultDays: 30, authToken: token, port, freshen: false,
     limits: async () => demoLimits(getDb()),
     cacheReports: demoCacheReports(getDb()),
+    // Nothing is read live, so the header says what this is instead.
+    health: () => DEMO_HEALTH,
   });
   await app.listen({ port, host: '127.0.0.1' });
   const url = `http://127.0.0.1:${port}/?${TOKEN_QUERY}=${token}`;

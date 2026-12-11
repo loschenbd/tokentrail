@@ -82,6 +82,19 @@ body::after {
 .header-left { display: flex; align-items: center; gap: var(--space-s); flex-shrink: 0; }
 .header-center { display: flex; justify-content: center; flex: 1 1 auto; min-width: 0; }
 .header-right { flex-shrink: 0; display: flex; align-items: center; }
+/* Trail health: is the ledger keeping up? A dot and a few words; the
+   tooltip says what was read when. Demo data gets a hollow ring, not a
+   reading. */
+.trail-health {
+  display: inline-flex; align-items: center; gap: 6px; margin-right: var(--space-s);
+  font-size: var(--size-meta); color: var(--color-ink-muted); white-space: nowrap; cursor: default;
+}
+.health-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--color-accent); }
+.trail-health[data-state="behind"] { color: var(--color-warn-ink); }
+.trail-health[data-state="behind"] .health-dot { background: var(--color-warn-ink); }
+.trail-health[data-state="stalled"] { color: var(--color-warm-deep); }
+.trail-health[data-state="stalled"] .health-dot { background: var(--color-warm-deep); }
+.trail-health[data-state="demo"] .health-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--color-ink-muted); }
 /* Settings behind a gear: 44px target, the same states as the tabs. */
 .nav-gear {
   display: inline-flex; align-items: center; justify-content: center;
@@ -90,6 +103,13 @@ body::after {
 }
 .nav-gear:hover { color: var(--color-accent-hover); background: var(--color-card-bg); }
 .nav-gear.active { color: var(--color-accent); }
+
+/* The service worker's offline copy of Today says how old it is. */
+.offline-note {
+  max-width: 1180px; margin: 0 auto var(--space-m); padding: 10px 14px; border-radius: 3px;
+  background: var(--color-card-bg); border: 1px solid var(--color-warn-ink); color: var(--color-warn-ink);
+  font-size: var(--size-small);
+}
 
 /* Keyboard users jump past the header. Hidden until it takes focus. */
 .skip-link {
@@ -346,7 +366,8 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   font-size: var(--size-small);
   padding: 4px 0;
 }
-.anomaly-date { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
+/* A date never breaks across lines; the reason beside it wraps instead. */
+.anomaly-date { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
 .anomaly-reason { text-align: right; color: var(--color-ink); }
 
 .commit-row { font-size: var(--size-small); padding: 3px 0; }
@@ -1190,8 +1211,11 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   .header-center { display: none; }          /* top tabs — replaced by bottom bar */
   .brand-mark { width: 24px; height: 24px; }
   .brand { font-size: var(--size-h2); }
-  /* Settings is the bottom bar's fifth item here, so the gear steps aside. */
-  .header-right { display: none; }
+  /* Settings is the bottom bar's fifth item here, so the gear steps aside.
+     The health dot stays; its words go to the tooltip and screen readers. */
+  .nav-gear { display: none; }
+  .trail-health { margin-right: 0; padding: 10px 4px 10px 10px; }
+  .health-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .page-bar { margin-bottom: var(--space-m); }
   .page-filters { gap: var(--space-s); }
   .range-form { gap: 6px; min-width: 0; }

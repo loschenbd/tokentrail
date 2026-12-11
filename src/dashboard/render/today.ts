@@ -36,9 +36,9 @@ ${renderStrip(vm)}
     </div>
 
     <div class="card">
-      <div class="label">Worth a look</div>
+      <div class="label">Findings</div>
       ${vm.anomalies.length === 0 ? '<div class="muted">No anomalies today.</div>' : renderAnomalies(vm.anomalies)}
-      ${vm.anomalies.length > 0 ? '<div class="footer-link"><a href="/worth-a-look">See all →</a></div>' : ''}
+      ${vm.anomalies.length > 0 ? '<div class="footer-link"><a href="/findings">See all →</a></div>' : ''}
     </div>
   </aside>
 </div>
@@ -123,7 +123,7 @@ function renderEmptyState(): string {
 <div class="card empty-state">
   <div class="hero">No trail today yet</div>
   <p>Nothing's been logged for today's date. Run a Claude Code session and
-     refresh, or check the <a href="/">Overview</a> for the longer trail.</p>
+     refresh, or check <a href="/spend">Spend</a> for the longer trail.</p>
 </div>
 </div>
   `;

@@ -1,11 +1,32 @@
 import { escapeHtml } from './shell.js';
 import type { SetupStatus } from '../data/setup-status.js';
+import type { FirstLook } from '../../commands/welcome.js';
+import { html, raw } from '../ui/html.js';
 
 export type TrailMapMode = 'onboarding' | 'welcome';
 
-export function renderTrailMap(opts: { mode: TrailMapMode; setupStatus?: SetupStatus }): string {
+const money = (n: number): string =>
+  `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const shortDay = (day: string): string => {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+
+/** The first run's figure, as the terminal showed it: the week, and one thing worth knowing. */
+export function renderFirstLookBlock(look: FirstLook | null | undefined): string {
+  if (!look) return '';
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  return String(html`<section class="first-look" aria-label="Your last 7 days">
+        <p class="first-look-figure">Last 7 days (${shortDay(look.from)} – ${shortDay(look.to)}): <strong>${money(look.totalUsd)}</strong> <span class="first-look-est">estimated</span></p>
+        <p class="first-look-sub">${plural(look.sessions, 'session')} across ${plural(look.projectCount, 'project')}.</p>
+        ${look.fact ? html`<p class="first-look-fact">Worth knowing: ${look.fact}</p>` : raw('')}
+      </section>`);
+}
+
+export function renderTrailMap(opts: { mode: TrailMapMode; setupStatus?: SetupStatus; firstLook?: FirstLook | null }): string {
   const cta = renderCta(opts.mode);
   const checklist = renderSetupChecklist(opts.setupStatus);
+  const firstLook = renderFirstLookBlock(opts.firstLook);
   return `
 <link rel="stylesheet" href="/static/trail-map.css">
 <div class="trail-map" data-trail-map>
@@ -23,6 +44,7 @@ export function renderTrailMap(opts: { mode: TrailMapMode; setupStatus?: SetupSt
         <h1 class="map-title">Tokentrail</h1>
         <p class="map-tagline">Here be tokens</p>
       </div>
+      ${firstLook}
       <hr class="rule">
       <div class="map-wrap">
         <pre class="ascii-map" id="ascii" aria-hidden="true"></pre>

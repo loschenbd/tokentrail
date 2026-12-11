@@ -20,8 +20,9 @@ function compact(n: number): string {
 
 function row(w: MeterWeek, best: number): string {
   const width = w.usdPerPoint !== null && best > 0 ? Math.max(2, (w.usdPerPoint / best) * 100) : 0;
-  const models = w.models.filter((m) => m.share >= 0.005).slice(0, 3).map((m) => `${escapeHtml(m.model)} ${Math.round(m.share * 100)}%`).join(' · ') || '—';
-  const entry = w.entrypoints.filter((e) => e.share >= 0.005).map((e) => `${escapeHtml(e.entrypoint)} ${Math.round(e.share * 100)}%`).join(' · ') || '—';
+  // A name and its share stay on one line (&nbsp;); the list wraps at the dots.
+  const models = w.models.filter((m) => m.share >= 0.005).slice(0, 3).map((m) => `${escapeHtml(m.model)}&nbsp;${Math.round(m.share * 100)}%`).join(' · ') || '—';
+  const entry = w.entrypoints.filter((e) => e.share >= 0.005).map((e) => `${escapeHtml(e.entrypoint)}&nbsp;${Math.round(e.share * 100)}%`).join(' · ') || '—';
   const events = w.events
     .map((e) => `<div class="meter-event">${escapeHtml(day(e.date + 'T12:00:00Z'))}: ${escapeHtml(e.text)}${e.source === 'reported' ? ' <span class="meter-muted">(reported)</span>' : ''}</div>`)
     .join('');

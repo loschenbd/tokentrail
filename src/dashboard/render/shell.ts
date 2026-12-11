@@ -1,11 +1,12 @@
 import { SCOPE_LABELS, type SourceScope } from '../data/scoped-rollup.js';
+import type { TrailHealth } from '../lib/trail-health.js';
 import { html, join, raw, type SafeHtml } from '../ui/html.js';
 
 // Which page this is. The four main sections are in the nav, Settings sits
 // behind the gear and Welcome is in the footer; the deeper pages (feature,
 // project, receipts) are placed by a breadcrumb trail instead.
 export type ShellPage =
-  | 'today' | 'overview' | 'worth-a-look' | 'meter' | 'settings' | 'welcome'
+  | 'today' | 'spend' | 'findings' | 'limits' | 'settings' | 'welcome'
   | 'feature' | 'project' | 'receipt';
 
 /** One step of a breadcrumb trail. The last step is the page itself. */
@@ -25,16 +26,18 @@ export type ShellOptions = {
   scopes?: SourceScope[];
   // Page-only scripts from /static, loaded after dashboard.js.
   scripts?: string[];
+  // Whether the ledger is keeping up, shown in the header. Absent: no dot.
+  health?: TrailHealth | null;
 };
 
-type NavKey = 'today' | 'overview' | 'worth-a-look' | 'meter';
+type NavKey = 'today' | 'spend' | 'findings' | 'limits';
 
-// The main sections, in order. Today leads: it's where a day starts.
-const NAV: ReadonlyArray<{ key: NavKey; href: string; label: string; short: string }> = [
-  { key: 'today', href: '/today', label: 'Today', short: 'Today' },
-  { key: 'overview', href: '/', label: 'Overview', short: 'Overview' },
-  { key: 'worth-a-look', href: '/worth-a-look', label: 'Worth a look', short: 'Worth' },
-  { key: 'meter', href: '/meter', label: 'Meter', short: 'Meter' },
+// The main sections, in order. Today is home: it's where a day starts.
+const NAV: ReadonlyArray<{ key: NavKey; href: string; label: string }> = [
+  { key: 'today', href: '/', label: 'Today' },
+  { key: 'spend', href: '/spend', label: 'Spend' },
+  { key: 'findings', href: '/findings', label: 'Findings' },
+  { key: 'limits', href: '/limits', label: 'Limits' },
 ];
 
 // Inline icons (currentColor, 22px): trusted markup.
@@ -42,17 +45,23 @@ const icon = (paths: string): SafeHtml =>
   raw(`<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`);
 const ICONS: Record<NavKey | 'settings', SafeHtml> = {
   today: icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
-  overview: icon('<path d="M3 3v18h18"/><path d="M7 14l3-4 3 3 4-6"/>'),
-  'worth-a-look': icon('<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>'),
-  meter: icon('<path d="M4 17a8 8 0 0 1 16 0"/><path d="M12 17l4-5"/><path d="M3 21h18"/>'),
+  spend: icon('<path d="M3 3v18h18"/><path d="M7 14l3-4 3 3 4-6"/>'),
+  findings: icon('<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>'),
+  limits: icon('<path d="M4 17a8 8 0 0 1 16 0"/><path d="M12 17l4-5"/><path d="M3 21h18"/>'),
   settings: icon('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>'),
 };
 
-// The Window selector shows only where it scopes what's on the page: the
-// Overview and the project and feature pages it leads to.
-const WINDOWED: ReadonlySet<ShellPage> = new Set<ShellPage>(['overview', 'feature', 'project']);
+// The Window selector shows only where it scopes what's on the page: Spend
+// and the project and feature pages it leads to.
+const WINDOWED: ReadonlySet<ShellPage> = new Set<ShellPage>(['spend', 'feature', 'project']);
 
-/** "atlas · Tokentrail" or "Tokentrail · Overview" → the page's own name. */
+/** The header's trail-health readout: a dot, and its words beside it on wider screens. */
+function healthBadge(health: TrailHealth | null | undefined): SafeHtml | null {
+  if (!health) return null;
+  return html`<span class="trail-health" data-state="${health.state}" role="status" title="${health.detail ?? health.label}"><span class="health-dot" aria-hidden="true"></span><span class="health-label">${health.label}</span></span>`;
+}
+
+/** "atlas · Tokentrail" or "Tokentrail · Spend" → the page's own name. */
 function pageName(title: string): string {
   return title.replace(/ · Tokentrail$/, '').replace(/^Tokentrail · /, '');
 }
@@ -60,12 +69,12 @@ function pageName(title: string): string {
 function filters(opts: ShellOptions): SafeHtml | null {
   const page = opts.activeTab;
   const showWindow = page !== undefined && WINDOWED.has(page);
-  // Source picker: Overview only, and only when there's more than one harness
+  // Source picker: Spend only, and only when there's more than one harness
   // to pick between. 'all' is always first. Each selector carries the other's
   // current value as a hidden field so switching one keeps the other.
   const scope = opts.scope ?? 'all';
   const scopes = opts.scopes ?? ['all'];
-  const showSource = page === 'overview' && scopes.length > 1;
+  const showSource = page === 'spend' && scopes.length > 1;
   if (!showWindow && !showSource) return null;
 
   const selected = (on: boolean) => raw(on ? ' selected' : '');
@@ -107,10 +116,10 @@ export function renderShell(opts: ShellOptions, body: string): string {
     </nav>`;
   const gear = html`<a class="nav-gear${active('settings')}" href="/settings" aria-label="Settings" title="Settings"${current('settings')}>${ICONS.settings}</a>`;
   // Phones: the same four sections in a bottom bar, with Settings as a fifth.
-  const bottomItems = [...NAV, { key: 'settings' as const, href: '/settings', short: 'Settings' }];
+  const bottomItems = [...NAV, { key: 'settings' as const, href: '/settings', label: 'Settings' }];
   const bottomNav = html`<nav class="bottom-nav" aria-label="Main">
       ${join(
-        bottomItems.map((n) => html`<a class="bottom-nav-item${active(n.key)}" href="${n.href}"${current(n.key)}>${ICONS[n.key]}<span>${n.short}</span></a>`),
+        bottomItems.map((n) => html`<a class="bottom-nav-item${active(n.key)}" href="${n.href}"${current(n.key)}>${ICONS[n.key]}<span>${n.label}</span></a>`),
         '\n      ',
       )}
     </nav>`;
@@ -159,7 +168,7 @@ export function renderShell(opts: ShellOptions, body: string): string {
     <span class="brand-tag">· the trail so far</span>
   </div>
   <div class="header-center">${topNav}</div>
-  <div class="header-right">${gear}</div>
+  <div class="header-right">${healthBadge(opts.health)}${gear}</div>
 </header>
 <main id="main">${pageBar}${heading}${raw(body)}</main>
 <footer class="site-footer"><a href="/welcome"${current('welcome')}>Welcome and setup</a></footer>

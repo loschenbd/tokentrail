@@ -199,14 +199,14 @@ describe('findings on the dashboard', () => {
         evidence: { mainCause: 'idle_short', sessions: [{ sessionId: 'aaaa1111-0000', rebuilds: 3, extraUsd: 8 }, { sessionId: 'bbbb2222-0000', rebuilds: 1, extraUsd: 3.5 }] },
       });
       insertFinding({ kind: 'spike_day', snoozed: '2099-01-01T00:00:00Z' });
-      const page = (await app.inject({ url: '/worth-a-look' })).body;
+      const page = (await app.inject({ url: '/findings' })).body;
       assert.match(page, /medium · new/);
       assert.match(page, /Compact before a long break/);
       assert.match(page, /href="\/session\/aaaa1111-0000"/);
       assert.match(page, /href="\/session\/bbbb2222-0000"/);
       assert.doesNotMatch(page, /r-spike_day/, 'snoozed rows wait for Show dismissed');
       assert.match(page, /Show dismissed \(1\)/);
-      const all = (await app.inject({ url: '/worth-a-look?showDismissed=1' })).body;
+      const all = (await app.inject({ url: '/findings?showDismissed=1' })).body;
       assert.match(all, /snoozed to 2099-01-01/);
     } finally {
       await app.close();

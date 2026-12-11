@@ -52,9 +52,9 @@ export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number; run
     <div class="card unatt-card" id="unattributed-card"></div>
 
     <div class="card worth-card">
-      <div class="label">Worth a look</div>
+      <div class="label">Findings</div>
       ${vm.anomalies.length === 0 ? '<div class="muted">No anomalies in window.</div>' : renderAnomalies(vm.anomalies)}
-      ${vm.anomalies.length > 0 ? '<div class="footer-link"><a href="/worth-a-look">See all →</a></div>' : ''}
+      ${vm.anomalies.length > 0 ? '<div class="footer-link"><a href="/findings">See all →</a></div>' : ''}
     </div>
 
     <div class="card commits-card">

@@ -8,7 +8,7 @@ export function renderWorthALook(vm: WorthALookVM): string {
   // Plain checkbox + onchange.submit() — no JS needed for the toggle itself.
   const toggleChecked = vm.showDismissed ? ' checked' : '';
   const toggleHtml = `
-    <form method="get" action="/worth-a-look" class="show-dismissed-toggle">
+    <form method="get" action="/findings" class="show-dismissed-toggle">
       <label>
         <input type="checkbox" name="showDismissed" value="1"${toggleChecked} onchange="this.form.submit()">
         Show dismissed (${vm.dismissedCount})
@@ -24,7 +24,7 @@ export function renderWorthALook(vm: WorthALookVM): string {
 <div class="single-col">
   <div class="card">
     <div class="row-between">
-      <div class="label">Worth a look</div>
+      <div class="label">Findings</div>
       ${toggleHtml}
     </div>
     <div class="hero">${escapeHtml(headline)}</div>
@@ -42,7 +42,7 @@ export function renderWorthALook(vm: WorthALookVM): string {
 <div class="single-col">
   <div class="card">
     <div class="row-between">
-      <div class="label">Worth a look · ${summary}</div>
+      <div class="label">Findings · ${summary}</div>
       ${toggleHtml}
     </div>
     ${rows}
@@ -54,7 +54,7 @@ export function renderWorthALook(vm: WorthALookVM): string {
 function renderRow(a: WorthALookVM['items'][number]): string {
   const href = a.featureKey
     ? `/feature/${encodeURIComponent(a.featureKey)}`
-    : a.kind === 'meter_drift' ? '/meter' : null;
+    : a.kind === 'meter_drift' ? '/limits' : null;
   const sessionLink = (id: string) =>
     `<a class="sha" href="/session/${encodeURIComponent(id)}">${escapeHtml(id.slice(0, 8))}…</a>`;
   const sessions = a.sessions.length > 0 ? a.sessions : a.sessionId ? [a.sessionId] : [];

@@ -263,7 +263,7 @@ It reads these and never changes them.
 
 | What | Where | Why |
 |---|---|---|
-| Claude Code's session logs | `~/.claude/projects/**/*.jsonl` (`$CLAUDE_CONFIG_DIR/projects`) | Every cost figure. |
+| Claude Code's session logs | `~/.claude/projects/**/*.jsonl` (`$CLAUDE_CONFIG_DIR/projects`) | Every cost figure. Of the tool calls in them it keeps only whether each failed and a hash of a failed one, for [retry loops](#anomalies), never their input or output. |
 | The session-end hook's log | `~/.claude-cost-tracker/session-hooks.jsonl` (`$TRACKER_LOG_DIR`) | The branch and remote each session ended on. The hook `tokentrail init` installs writes it. |
 | Your git repos | The repos your sessions ran in | Commits, branches and the `origin` remote, through local `git log`, `rev-parse`, `merge-base`, `cat-file`, `remote get-url` and `config user.email`. It never fetches, pulls or pushes. |
 | Cursor's AI-line tracking | `~/.cursor/ai-tracking/ai-code-tracking.db` | AI-written lines per branch (`tokentrail cursor`). |
@@ -1290,14 +1290,20 @@ both in the dashboard sidebar / `/worth-a-look` page and in Notion (`Anomaly` /
     that was already cached. Compaction's rewrite is left out, since it
     shrinks the context on purpose. It needs at least 3 rebuilds and $5
     extra.
+  - `retry_loop`: over the last 7 days, runs of 3 or more turns in a row,
+    in one session or subagent, whose tool calls all failed: the agent kept
+    calling into the same failure. The first attempt is worth having; the
+    extra is every turn after it. It needs $5 of those turns. To tell a
+    repeat from a new try it keeps a hash of each failed call, never its
+    input or output.
 
 Each anomaly has a **severity**: high when its dollar impact is at least $50
 and a tenth of a typical week's spend, medium at $10 and 3%, low below
 that. It keeps its row while it's detected: **new** when first seen this
 week, **raised** when its severity went up, **settled** when a rollup no
 longer finds it (then cleared after 30 days), and **reopened** when it comes
-back. A dismissed cache-rebuild or burning-feature finding returns if it
-reopens or rises; a dismissed day stays dismissed.
+back. A dismissed cache-rebuild, retry-loop or burning-feature finding
+returns if it reopens or rises; a dismissed day stays dismissed.
 
 The menu bar and Today count only current anomalies: medium or high, not
 muted, and dated in the last 7 days or raised or reopened in them.

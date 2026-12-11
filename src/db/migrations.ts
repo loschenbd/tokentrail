@@ -98,6 +98,12 @@ export function runMigrations(db: Database.Database): void {
     // How Claude Code was started: 'cli' (interactive) or 'sdk-cli'
     // (`claude -p`, the Agent SDK). Null on rows read before scan v5.
     addColumnIfMissing(db, 'usage_events', 'entrypoint', 'TEXT');
+    // What the turn's tool calls did, for retry loops (ingest scan v8): a
+    // bit set, 1 when a call failed and 2 when one succeeded, NULL with no
+    // result recorded. tool_error_sig is a hash of the failed call (the
+    // least, when several failed), never its input.
+    addColumnIfMissing(db, 'usage_events', 'tool_outcome', 'INTEGER');
+    addColumnIfMissing(db, 'usage_events', 'tool_error_sig', 'TEXT');
     // How a commit was credited to its session: 'trailer' (a Claude-Session
     // trailer naming the session) or 'activity' (made in the session's repo
     // while it was working). NULL on rows from before this column.

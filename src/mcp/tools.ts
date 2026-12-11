@@ -10,6 +10,7 @@ import { buildFeatureDetail } from '../dashboard/data/feature.js';
 import { costPerPrJson } from '../dashboard/data/pr-receipts.js';
 import { buildLimits, HIDDEN_PROJECTS_NAME } from '../commands/limits.js';
 import { buildAnomalyList, mutedKindsSafe } from '../commands/anomaly.js';
+import type { AnomalyKind } from '../../config/anomaly.js';
 import { ESTIMATE_NOTE } from '../lib/output-format.js';
 import { median } from '../lib/stats.js';
 import { Namer } from './names.js';
@@ -111,7 +112,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     title: 'Active anomalies',
     description:
       'Anomalies not yet dismissed, snoozed or settled: spike days, features burning faster than usual, hot sessions, ' +
-      'and mechanical waste (runaway subagent or Workflow runs, cache rebuilds). Each has the estimated amount, how far ' +
+      'and mechanical waste (runaway subagent or Workflow runs, cache rebuilds, retry loops). Each has the estimated amount, how far ' +
       'above its baseline it ran, a severity, where it is in its life (new, raised, reopened or ongoing) and, for ' +
       'mechanical waste, extraUsd: what a mechanical fix would have saved, with the fix.',
     inputSchema: {
@@ -500,13 +501,15 @@ function activeAnomalies(ctx: ToolContext, namer: Namer, hidden: string[], args:
   const limit = intArg(args, 'limit', 20, 1, 100);
   const rows = buildAnomalyList(ctx.db, hidden, { muted: mutedKindsSafe(), now: ctx.now?.() });
   const names = featureNames(ctx.db);
-  const what: Record<string, string> = {
+  // Every kind needs a meaning: a new kind fails the type-check until it has one.
+  const what: Record<AnomalyKind, string> = {
     spike_day: "a day's total ran well above the prior week's typical day",
     burning_feature: 'a feature is spending much faster this week than last',
     hot_session: 'one session crossed the cost threshold',
     runaway_agent: 'one subagent or Workflow run cost several times a typical big run',
     meter_drift: 'a point of the weekly limit bought less Claude Code use than in the weeks before',
     cache_rebuild: 'calls re-wrote a large context to the cache instead of reading it, over the last 7 days',
+    retry_loop: 'tool calls kept failing and the agent kept calling again, over the last 7 days',
   };
   return {
     activeCount: rows.length,
@@ -515,7 +518,7 @@ function activeAnomalies(ctx: ToolContext, namer: Namer, hidden: string[], args:
       return {
         id: r.id,
         kind: r.kind,
-        meaning: what[r.kind] ?? r.kind,
+        meaning: what[r.kind as AnomalyKind] ?? r.kind,
         date: r.date,
         usd: usd(r.amount),
         baselineUsd: usd(r.baseline),

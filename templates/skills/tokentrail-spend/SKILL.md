@@ -134,10 +134,10 @@ ORDER BY total_cost_usd DESC LIMIT 10;
 
 ## Anomaly kinds
 
-Six kinds get flagged; treat them differently when answering. Each carries
+Seven kinds get flagged; treat them differently when answering. Each carries
 a `severity` (low, medium, high: by dollar impact against a typical week),
 a `state` (new, raised, reopened, ongoing), and, for mechanical waste
-(`runaway_agent`, `cache_rebuild`), `extraUsd`, what a mechanical fix would
+(`runaway_agent`, `cache_rebuild`, `retry_loop`), `extraUsd`, what a mechanical fix would
 have saved, with the `fix`. Lead with high and with mechanical waste; mention
 low ones only if asked. Say "extra" or "more than needed", not "wasted".
 
@@ -164,6 +164,11 @@ low ones only if asked. Say "extra" or "more than needed", not "wasted".
   a resume, or a model or settings change mid-session. One rolling finding,
   priced as the extra over a warm cache, with the sessions behind it.
   `tokentrail context` breaks the rebuilds down by cause.
+- `retry_loop` — over the last 7 days, runs of 3 or more turns in a row, in
+  one session or subagent, whose tool calls all failed. One rolling finding,
+  priced as every turn after each run's first attempt, naming the longest
+  run and its tool. The ledger keeps a hash of each failed call, never its
+  input or output, so the error itself is only in the session.
 
 ## What NOT to do
 

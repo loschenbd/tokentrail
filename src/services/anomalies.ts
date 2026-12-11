@@ -10,6 +10,7 @@ import { median, percentile, percentileExcluding } from '../lib/stats.js';
 import type { AgentRun } from './agent-costs.js';
 import type { RebuildCall, RebuildCause } from './context-costs.js';
 import type { MeterComparison } from './meter-audit.js';
+import type { RetryLoop } from './retry-loops.js';
 
 export type DailyTotal = { date: string; total: number };
 export type FeatureWeekly = { featureKey: string; priorWeek: number; thisWeek: number };
@@ -29,6 +30,7 @@ export type AnomalyInput = {
   agentRuns?: AgentRun[];              // 30-day window
   meter?: MeterComparison | null;      // latest closed week vs the weeks before
   rebuilds?: RebuildCall[];            // ANOMALY.cacheRebuild.windowDays window
+  retryLoops?: RetryLoop[];            // ANOMALY.retryLoop.windowDays window
   today?: string;                      // local date the rolling windows end on
 };
 
@@ -58,6 +60,7 @@ export function detectAnomalies(input: AnomalyInput): DetectedAnomaly[] {
   out.push(...detectRunawayAgents(input.agentRuns ?? []));
   out.push(...detectMeterDrift(input.meter ?? null));
   out.push(...detectCacheRebuilds(input.rebuilds ?? [], input.today ?? isoTodayUtc()));
+  out.push(...detectRetryLoops(input.retryLoops ?? [], input.today ?? isoTodayUtc()));
   return out;
 }
 
@@ -107,7 +110,60 @@ export function fixFor(kind: string, evidence: Record<string, unknown> | null): 
   if (kind === 'runaway_agent') {
     return 'Open the session to see what the run did; a narrower brief keeps a run in bounds.';
   }
+  if (kind === 'retry_loop') {
+    return 'Open the session to read the error. Fixing its cause (a permission, a path, a site that refuses fetches), or telling the agent when to stop, ends a loop sooner.';
+  }
   return null;
+}
+
+// Runs of failed tool calls over the window: one finding, priced as the
+// turns after each run's first attempt.
+export function detectRetryLoops(loops: RetryLoop[], today: string): DetectedAnomaly[] {
+  const { floorUsd, windowDays } = ANOMALY.retryLoop;
+  const extra = loops.reduce((s, l) => s + l.extraUsd, 0);
+  if (extra < floorUsd) return [];
+  const first = loops.reduce((s, l) => s + l.firstUsd, 0);
+
+  const bySession = new Map<string, { sessionId: string; loops: number; extraUsd: number }>();
+  for (const l of loops) {
+    const s = bySession.get(l.sessionId) ?? { sessionId: l.sessionId, loops: 0, extraUsd: 0 };
+    s.loops++;
+    s.extraUsd += l.extraUsd;
+    bySession.set(l.sessionId, s);
+  }
+  const sessions = [...bySession.values()].sort((a, b) => b.extraUsd - a.extraUsd);
+  const longest = [...loops].sort((a, b) => b.failedTurns - a.failedTurns || b.extraUsd - a.extraUsd)[0]!;
+  const tool = toolLabel(longest.tool);
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const calls = longest.tools === 1
+    ? `${longest.failedTurns} failed ${tool} calls in a row`
+    : `${longest.failedTurns} failed calls in a row, mostly ${tool}`;
+  const unchanged = longest.unchanged > 0 ? `, ${longest.unchanged} of them the same call unchanged` : '';
+  return [{
+    kind: 'retry_loop',
+    date: today,
+    feature_key: null,
+    session_id: null,
+    amount: extra,
+    baseline: first,
+    multiplier: first > 0 ? (extra + first) / first : 9999,
+    impact_usd: extra,
+    extra_usd: extra,
+    evidence: {
+      windowDays,
+      loops: loops.length,
+      retries: loops.reduce((s, l) => s + l.failedTurns - 1, 0),
+      longest: { sessionId: longest.sessionId, agentId: longest.agentId, failedTurns: longest.failedTurns, tool: longest.tool, unchanged: longest.unchanged },
+      sessions: sessions.slice(0, 5).map((s) => ({ ...s, extraUsd: round2(s.extraUsd) })),
+    },
+    reason: `${plural(loops.length, 'retry loop')} in ${plural(sessions.length, 'session')} over ${windowDays} days: `
+      + `~$${extra.toFixed(2)} went to calls that failed again. The longest was ${calls}${unchanged}.`,
+  }];
+}
+
+// An MCP tool by its own name (mcp__server__tool → tool).
+function toolLabel(name: string): string {
+  return name.startsWith('mcp__') ? name.slice(name.lastIndexOf('__') + 2) : name;
 }
 
 // Calls that re-wrote a large context instead of reading it, over the

@@ -34,6 +34,9 @@ struct TodayResponse: Decodable {
     // Live sessions and their prompt-cache countdowns. Nil from a daemon
     // that predates "Running now".
     let running: [RunningSession]?
+    // Findings to notify about, already filtered by settings. Nil from an
+    // older daemon.
+    let findingAlerts: [FindingAlert]?
 }
 
 // "Running now" (src/dashboard/data/running.ts). The cache's expiry is
@@ -225,6 +228,18 @@ struct Anomaly: Decodable {
     let amount: Double
     let date: String
     let reason: String
+    // "medium" or "high". Nil from an older daemon.
+    let severity: String?
+}
+
+// One change in a finding's life (src/services/finding-alerts.ts): new,
+// grown more severe, or back. Notified once per id. The copy names the
+// kind and severity only, never a figure or a project.
+struct FindingAlert: Decodable {
+    let id: String
+    let severity: String
+    let title: String
+    let body: String
 }
 
 struct Menubar: Decodable {
@@ -356,6 +371,39 @@ func newLimitAlerts(seen: [String], alerts: [LimitAlert]) -> [LimitAlert] {
     return out
 }
 
+// A findings notification: one change, or several folded into one.
+struct FindingNote: Equatable {
+    let title: String
+    let body: String
+    // High severity breaks through as a banner; medium arrives quietly.
+    let high: Bool
+}
+
+let findingNoteGap: TimeInterval = 3600
+
+// Which findings notification to send now, if any. Pure, like the others.
+//   - seen nil: the first run. Take what is there as seen, send nothing:
+//     a fresh install shouldn't open with old news.
+//   - Each id once. A change that arrives within an hour of the last
+//     notification waits (not marked seen) and goes out with whatever else
+//     arrived, once the hour is up. One that settles meanwhile never does.
+func findingNote(seen: [String]?, alerts: [FindingAlert], lastSent: Date?, now: Date)
+    -> (note: FindingNote?, seen: [String], lastSent: Date?) {
+    guard let seen else { return (nil, Array(alerts.map(\.id).suffix(200)), lastSent) }
+    let s = Set(seen)
+    var fresh: [FindingAlert] = []
+    for a in alerts where !s.contains(a.id) && !fresh.contains(where: { $0.id == a.id }) { fresh.append(a) }
+    if fresh.isEmpty { return (nil, seen, lastSent) }
+    if let lastSent, now.timeIntervalSince(lastSent) < findingNoteGap { return (nil, seen, lastSent) }
+    let high = fresh.contains { $0.severity == "high" }
+    let note = fresh.count == 1
+        ? FindingNote(title: fresh[0].title, body: fresh[0].body, high: high)
+        : FindingNote(title: "\(fresh.count) findings",
+                      body: "\(fresh.count) findings are new or changed. The menu has the details.",
+                      high: high)
+    return (note, Array((seen + fresh.map(\.id)).suffix(200)), now)
+}
+
 // Pure threshold-crossing decision. For each budget (global + sources), fire a
 // notification the FIRST time cycle-to-date pctUsed crosses 80 or 100 within a
 // cycle. Markers are keyed "<cycleStart>:<key>:<threshold>" so they auto-expire
@@ -392,6 +440,12 @@ final class Store: ObservableObject {
     // window, so each alert fires once per window.
     private var limitAlertsSeen: [String] =
         UserDefaults.standard.stringArray(forKey: "limitAlertsSeen") ?? []
+    // Ids of finding changes already notified (nil until the first look),
+    // and when the last findings notification went out.
+    private var findingAlertsSeen: [String]? =
+        UserDefaults.standard.stringArray(forKey: "findingAlertsSeen")
+    private var findingNoteSentAt: Date? =
+        UserDefaults.standard.object(forKey: "findingNoteSentAt") as? Date
     private var didRequestAuth = false
 
     init(preloaded: TodayResponse? = nil) {
@@ -426,6 +480,7 @@ final class Store: ObservableObject {
     // threshold per cycle. Markers persist across launches via UserDefaults.
     private func maybeNotify(_ t: TodayResponse) {
         notifyLimitAlerts(t.limits?.alerts ?? [])
+        if let alerts = t.findingAlerts { notifyFindings(alerts) }
         guard let b = t.budget else { return }
         requestAuthOnce()
         var statuses: [(key: String, pctUsed: Double, cycleStart: String)] = []
@@ -469,6 +524,28 @@ final class Store: ObservableObject {
             UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: "tt-limit-\(a.id)", content: content, trigger: nil))
         }
+    }
+
+    // Findings, at most one notification an hour (findingNote above).
+    private func notifyFindings(_ alerts: [FindingAlert]) {
+        let (note, seen, sentAt) = findingNote(seen: findingAlertsSeen, alerts: alerts,
+                                               lastSent: findingNoteSentAt, now: Date())
+        if seen != findingAlertsSeen {
+            findingAlertsSeen = seen
+            UserDefaults.standard.set(seen, forKey: "findingAlertsSeen")
+        }
+        guard let note else { return }
+        findingNoteSentAt = sentAt
+        UserDefaults.standard.set(sentAt, forKey: "findingNoteSentAt")
+        requestAuthOnce()
+        let content = UNMutableNotificationContent()
+        content.title = note.title
+        content.body = note.body
+        // Honest urgency: high shows as usual; medium goes quietly to
+        // Notification Center. Silent either way, like the limit alerts.
+        content.interruptionLevel = note.high ? .active : .passive
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "tt-finding-\(seen.last ?? "")", content: content, trigger: nil))
     }
 
     private func label(for key: String, in b: Budget) -> String {
@@ -1338,8 +1415,11 @@ struct PanelView: View {
         Link(destination: Api.link("/worth-a-look")) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
+                    // Urgency colour: terracotta when the top finding is
+                    // high, amber when medium.
                     Image(systemName: t.anomalyCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle")
-                        .foregroundStyle(t.anomalyCount > 0 ? Color(hex: "#b88a3a") : .secondary)
+                        .foregroundStyle(t.anomalyCount == 0 ? .secondary
+                            : Color(hex: t.topAnomaly?.severity == "high" ? "#b5533f" : "#b88a3a"))
                         .font(.system(size: 12))
                     Text("Worth a look").font(.system(size: 13, weight: t.anomalyCount > 0 ? .semibold : .regular))
                     Spacer()
@@ -1592,6 +1672,34 @@ enum Main {
         // New cycle resets — 80 fires again under the new cycleStart.
         (fired, _) = newlyCrossed(prevMarkers: markers, statuses: [("global", 85, "2026-09-01")])
         check(fired.count == 1 && fired[0].threshold == 80, "new cycle re-arms 80")
+
+        // Findings: first look seeds, each id once, an hour between notes.
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let a = FindingAlert(id: "1:new:x", severity: "medium", title: "New finding", body: "Cache rebuilds, medium severity.")
+        let b = FindingAlert(id: "2:new:y", severity: "high", title: "New finding", body: "A runaway agent, high severity.")
+        let c = FindingAlert(id: "3:raised:z", severity: "medium", title: "A finding grew", body: "A spending spike is now medium severity.")
+        var r = findingNote(seen: nil, alerts: [a], lastSent: nil, now: t0)
+        check(r.note == nil && r.seen == ["1:new:x"] && r.lastSent == nil, "first look seeds without a note")
+        r = findingNote(seen: [], alerts: [], lastSent: nil, now: t0)
+        check(r.note == nil && r.seen == [] && r.lastSent == nil, "nothing to say")
+        r = findingNote(seen: ["1:new:x"], alerts: [a, b], lastSent: nil, now: t0)
+        check(r.note == FindingNote(title: "New finding", body: "A runaway agent, high severity.", high: true), "one change, its own copy")
+        check(r.seen == ["1:new:x", "2:new:y"] && r.lastSent == t0, "marked seen, clock started")
+        r = findingNote(seen: r.seen, alerts: [a, b], lastSent: r.lastSent, now: t0 + 60)
+        check(r.note == nil && r.lastSent == t0, "no repeat")
+        let held = findingNote(seen: r.seen, alerts: [a, b, c], lastSent: t0, now: t0 + 3599)
+        check(held.note == nil && held.seen == r.seen && held.lastSent == t0, "within the hour: held, not seen")
+        r = findingNote(seen: held.seen, alerts: [c], lastSent: t0, now: t0 + 3600)
+        check(r.note == FindingNote(title: "A finding grew", body: "A spending spike is now medium severity.", high: false), "after the hour: medium, quiet")
+        let d = FindingAlert(id: "4:reopened:w", severity: "medium", title: "A finding is back", body: "Retry loops, medium severity.")
+        r = findingNote(seen: ["1:new:x"], alerts: [d, b, d], lastSent: t0 - 7200, now: t0)
+        check(r.note == FindingNote(title: "2 findings", body: "2 findings are new or changed. The menu has the details.", high: true), "folded into one, high if any is")
+        check(r.seen == ["1:new:x", "4:reopened:w", "2:new:y"], "each id once")
+        let many = (0..<250).map { FindingAlert(id: "m\($0)", severity: "medium", title: "t", body: "b") }
+        check(findingNote(seen: nil, alerts: many, lastSent: nil, now: t0).seen.count == 200, "seen list capped")
+        let old = (0..<150).map { "o\($0)" }
+        let grown = findingNote(seen: old, alerts: Array(many.prefix(100)), lastSent: nil, now: t0).seen
+        check(grown.count == 200 && grown.last == "m99", "capped as it grows, newest kept")
         FileHandle.standardError.write("selftest-notifications OK\n".data(using: .utf8)!)
         exit(0)
     }

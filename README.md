@@ -1057,8 +1057,9 @@ instead. Flags:
 --days <n>     initial time window (default 30)
 ```
 
-Anomalies on `/worth-a-look` can be dismissed and restored inline. Labeling
-and sync stay on the CLI for now. Stop the dashboard with Ctrl-C.
+Findings on `/findings` can be dismissed, snoozed and restored inline, and
+their kind muted. Labeling and sync stay on the CLI for now. Stop the
+dashboard with Ctrl-C.
 
 **More than one Mac user.** `127.0.0.1` is shared by every account on the
 Mac, so each user's dashboard gets its own port: 4920 for the first account,
@@ -1253,7 +1254,18 @@ pace, else the week's), the 5-hour window, and per-model caps such as
 Fable. Two more alerts are off by default: *use it or lose it* (the week
 resets within a day with half or more left) and *reset* (a window you
 nearly used up has started over). Each fires at most once per window.
-Switch them in **Settings → Limit alerts**.
+Switch them in **Settings → Alerts**.
+
+**Finding alerts.** When a finding the menu bar counts (see
+[Anomalies](#anomalies)) is new, grows more severe or comes back, the
+menu-bar app tells you. High ones show as a usual notification; medium ones
+go quietly to Notification Center. It sends at most one an hour, folding
+what arrives in between into the next one, and only for changes from the
+last day. A fresh install starts with what is already there as seen. The
+text names the kind and severity only, never a figure, a project or a
+session, so it is safe on a shared screen. The panel's Worth a look mark
+turns terracotta when the top finding is high, amber when medium. On by
+default; switch it in **Settings → Alerts**, or mute a kind to leave it out.
 
 `tokentrail limits` prints the same windows, shares, usage credits and
 forecast from the daemon's stored readings. It also shows what a point of
@@ -1307,7 +1319,7 @@ returns if it reopens or rises; a dismissed day stays dismissed.
 
 The menu bar and Today count only current anomalies: medium or high, not
 muted, and dated in the last 7 days or raised or reopened in them.
-`/worth-a-look` and `tokentrail anomaly list` show every active one, low
+`/findings` and `tokentrail anomaly list` show every active one, low
 included.
 
 ```
@@ -1318,8 +1330,9 @@ tokentrail anomaly mute cache_rebuild       # leave a kind out of the menu bar a
 tokentrail anomaly unmute cache_rebuild
 ```
 
-Or click the inline `dismiss` / `restore` button on each row in
-`/worth-a-look`; toggle **Show dismissed** in the header to see dismissed and
+Or use the buttons on each row in `/findings`: `dismiss`, `snooze 7d` and
+`mute kind` (`unmute kind` once muted), and `restore` on a dismissed or
+snoozed row. Toggle **Show dismissed** in the header to see dismissed and
 snoozed rows alongside the active ones. `anomaly list --json` and the MCP
 `active_anomalies` tool carry each one's severity, state, extra and fix.
 

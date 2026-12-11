@@ -1,4 +1,4 @@
-import { describe, test } from 'node:test';
+import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -231,6 +231,114 @@ describe('findings on the dashboard', () => {
       _setSettingsDirForTest(null);
       rmSync(dir, { recursive: true, force: true });
       t.restore();
+    }
+  });
+});
+
+describe('snooze and mute from the dashboard', () => {
+  const NOW = Date.parse('2026-12-11T18:00:00Z');
+  let dir: string;
+  let t: { restore: () => void };
+  beforeEach(() => {
+    t = withTempDb();
+    dir = mkdtempSync(join(tmpdir(), 'tokentrail-anom-mute-'));
+    _setSettingsDirForTest(dir);
+  });
+  afterEach(() => {
+    _setSettingsDirForTest(null);
+    rmSync(dir, { recursive: true, force: true });
+    t.restore();
+  });
+  const server = (authToken: string | null = null) => buildServer({ defaultDays: 30, authToken, freshen: false, now: () => NOW });
+  const snoozedUntil = (id: number) =>
+    (getDb().prepare('SELECT snoozed_until FROM anomalies WHERE id = ?').get(id) as { snoozed_until: string | null }).snoozed_until;
+
+  test('snooze hides a finding for 7 days by default, or the days asked for', async () => {
+    const app = server();
+    try {
+      const a = insertAnomaly({ dismissed: false, featureKey: 'feat-a' });
+      const b = insertAnomaly({ dismissed: false, featureKey: 'feat-b' });
+      assert.equal((await app.inject({ method: 'POST', url: `/api/anomalies/${a}/snooze` })).statusCode, 204);
+      assert.equal(snoozedUntil(a), '2026-12-18T18:00:00Z');
+      assert.equal((await app.inject({ method: 'POST', url: `/api/anomalies/${b}/snooze?days=1` })).statusCode, 204);
+      assert.equal(snoozedUntil(b), '2026-12-12T18:00:00Z');
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('snooze refuses bad input and set-aside findings, and needs the session', async () => {
+    const app = server();
+    const locked = server('tok');
+    try {
+      const active = insertAnomaly({ dismissed: false, featureKey: 'feat-a' });
+      const dismissed = insertAnomaly({ dismissed: true, featureKey: 'feat-b' });
+      const settled = insertAnomaly({ dismissed: false, featureKey: 'feat-c' });
+      getDb().prepare(`UPDATE anomalies SET resolved_at = '2026-12-10T00:00:00Z' WHERE id = ?`).run(settled);
+      const post = (url: string, s = app) => s.inject({ method: 'POST', url }).then((r) => r.statusCode);
+      assert.equal(await post('/api/anomalies/abc/snooze'), 400);
+      assert.equal(await post(`/api/anomalies/${active}/snooze?days=0`), 400);
+      assert.equal(await post(`/api/anomalies/${active}/snooze?days=366`), 400);
+      assert.equal(await post(`/api/anomalies/${active}/snooze?days=2.5`), 400);
+      assert.equal(await post('/api/anomalies/9999/snooze'), 404);
+      assert.equal(await post(`/api/anomalies/${dismissed}/snooze`), 409);
+      assert.equal(await post(`/api/anomalies/${settled}/snooze`), 409);
+      assert.equal(await post(`/api/anomalies/${active}/snooze`, locked), 403);
+      assert.equal(snoozedUntil(active), null);
+    } finally {
+      await app.close();
+      await locked.close();
+    }
+  });
+
+  test('mute and unmute a kind in settings.json; unknown kinds refused', async () => {
+    const app = server();
+    const locked = server('tok');
+    try {
+      const post = (url: string, s = app) => s.inject({ method: 'POST', url }).then((r) => r.statusCode);
+      assert.equal(await post('/api/anomaly-kinds/spike_day/mute'), 204);
+      assert.equal(await post('/api/anomaly-kinds/cache_rebuild/mute'), 204);
+      assert.deepEqual(readSettings().mutedAnomalyKinds, ['cache_rebuild', 'spike_day']);
+      assert.equal(await post('/api/anomaly-kinds/spike_day/unmute'), 204);
+      assert.deepEqual(readSettings().mutedAnomalyKinds, ['cache_rebuild']);
+      assert.equal(await post('/api/anomaly-kinds/no_such_kind/mute'), 400);
+      assert.equal(await post('/api/anomaly-kinds/spike_day/toggle'), 404);
+      assert.equal(await post('/api/anomaly-kinds/retry_loop/mute', locked), 403);
+      assert.deepEqual(readSettings().mutedAnomalyKinds, ['cache_rebuild']);
+    } finally {
+      await app.close();
+      await locked.close();
+    }
+  });
+
+  test('Findings rows offer dismiss, snooze and mute; set-aside rows restore; muted kinds say so', async () => {
+    const app = server();
+    try {
+      const today = (getDb().prepare(`SELECT date('now','localtime') AS d`).get() as { d: string }).d;
+      const add = (kind: string, dismissed: string | null) => Number(getDb().prepare(
+        `INSERT INTO anomalies (kind, date, feature_key, amount, baseline, multiplier, reason, severity, dismissed_at, first_seen_at)
+         VALUES (?, ?, NULL, 12, 1, 12, 'r-' || ?, 'medium', ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'))`,
+      ).run(kind, today, kind, dismissed).lastInsertRowid);
+      const live = add('spike_day', null);
+      const quiet = add('cache_rebuild', null);
+      const gone = add('hot_session', '2026-12-10T00:00:00Z');
+      const legacy = add('feature_spike', null);
+      writeSettings({ ...readSettings(), mutedAnomalyKinds: ['cache_rebuild'] });
+      const page = (await app.inject({ url: '/findings?showDismissed=1' })).body;
+      const row = (id: number) => {
+        const m = page.match(new RegExp(`data-anomaly-id="${id}"[\\s\\S]*?</div>`));
+        assert.ok(m, `row ${id}`);
+        return m[0];
+      };
+      const actions = (id: number) => [...row(id).matchAll(/data-action="([a-z]+)"/g)].map((m) => m[1]);
+      assert.deepEqual(actions(live), ['dismiss', 'snooze', 'mute']);
+      assert.match(row(live), /data-kind="spike_day"/);
+      assert.deepEqual(actions(quiet), ['dismiss', 'snooze', 'unmute']);
+      assert.match(row(quiet), /medium · new · muted/);
+      assert.deepEqual(actions(gone), ['restore', 'mute']);
+      assert.deepEqual(actions(legacy), ['dismiss', 'snooze'], 'a kind from an older version cannot be muted');
+    } finally {
+      await app.close();
     }
   });
 });

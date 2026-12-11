@@ -1076,8 +1076,9 @@ function main(): void {
     });
   } catch (e) { /* older Safari lacks addEventListener on MediaQueryList */ }
 
-  // Anomaly dismiss/restore actions. Delegated handler so we don't need
-  // to re-bind after server-rendered re-renders.
+  // Finding actions on Findings: dismiss, restore and snooze one finding,
+  // mute or unmute its kind. Delegated handler so we don't need to re-bind
+  // after server-rendered re-renders.
   document.addEventListener('click', async function (e) {
     const btn = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('.anomaly-action') : null;
     if (!btn) return;
@@ -1085,30 +1086,33 @@ function main(): void {
     if (!row) return;
     const id = row.dataset.anomalyId;
     const action = btn.dataset.action;
-    if (!id || (action !== 'dismiss' && action !== 'restore')) return;
+    const url = !id ? null
+      : action === 'dismiss' || action === 'restore' || action === 'snooze'
+        ? '/api/anomalies/' + encodeURIComponent(id) + '/' + action
+        : (action === 'mute' || action === 'unmute') && btn.dataset.kind
+          ? '/api/anomaly-kinds/' + encodeURIComponent(btn.dataset.kind) + '/' + action
+          : null;
+    if (!url) return;
 
     btn.disabled = true;
     try {
-      const res = await fetch('/api/anomalies/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
+      const res = await fetch(url, { method: 'POST' });
       // 204: state flipped. 409: another tab already flipped it — treat as
       // success so the visual state catches up rather than nagging the user.
       if (!res.ok && res.status !== 409) throw new Error(res.status === 403 ? 'forbidden' : 'HTTP ' + res.status);
 
-      // Flip the row's visual state.
-      row.classList.toggle('dismissed');
-      const newAction = action === 'dismiss' ? 'restore' : 'dismiss';
-      btn.textContent = newAction;
-      btn.dataset.action = newAction;
-      btn.disabled = false;
-
-      // If we're not showing dismissed rows and we just dismissed one,
-      // collapse it out of view.
+      // Set aside while set-aside rows are hidden: fade the row out.
+      // Anything else (a restore, a mute, which changes every row of its
+      // kind, or a set-aside row that stays listed with new buttons): let
+      // the server draw the page again.
       const showDismissed = document.body.dataset.showDismissed === '1';
-      if (!showDismissed && action === 'dismiss') {
+      if (!showDismissed && (action === 'dismiss' || action === 'snooze')) {
         row.style.transition = 'opacity 200ms';
         row.style.opacity = '0';
         setTimeout(function () { row.remove(); }, 200);
+        return;
       }
+      location.reload();
     } catch (err) {
       btn.disabled = false;
       // Inline ephemeral error message next to the button. Guard against a

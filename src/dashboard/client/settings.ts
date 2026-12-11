@@ -228,7 +228,7 @@ if (budgetForm) {
   });
 }
 
-// Limit alerts: three checkboxes, posted as settings.json `alerts`.
+// Alerts: one checkbox per switch, posted as settings.json `alerts`.
 const alertsForm = byId<HTMLFormElement>('alerts-form');
 if (alertsForm) {
   alertsForm.addEventListener('submit', async (e) => {
@@ -236,7 +236,7 @@ if (alertsForm) {
     const on = (name: string) => alertsForm.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.checked;
     const r = await fetch('/api/settings', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ alerts: { runOut: on('runOut'), useItOrLoseIt: on('useItOrLoseIt'), reset: on('reset') } }),
+      body: JSON.stringify({ alerts: { runOut: on('runOut'), useItOrLoseIt: on('useItOrLoseIt'), reset: on('reset'), findings: on('findings') } }),
     });
     if (r.ok) location.reload();
     else alert('Save failed: ' + await failText(r));

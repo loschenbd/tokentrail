@@ -44,8 +44,10 @@ import { installMenubarApp, installDaemon } from '../commands/init.js';
 import { pkgRoot } from '../lib/pkg-root.js';
 import { buildSettingsVM } from './data/settings.js';
 import { renderSettings } from './render/settings.js';
-import { readSettings, writeSettings, type Settings } from '../lib/settings.js';
-import { hiddenProjectPatterns, mutedAnomalyKinds } from './lib/hidden-projects.js';
+import { ALERT_KEYS, readSettings, writeSettings, type Settings } from '../lib/settings.js';
+import { hiddenFeatureKeys, hiddenProjectPatterns, mutedAnomalyKinds } from './lib/hidden-projects.js';
+import { findingAlerts } from '../services/finding-alerts.js';
+import { setKindMuted, snoozeRow, validSnoozeDays } from '../commands/anomaly.js';
 import { allowedHostsFromEnv, hostAllowed, HOST_DENIED } from './lib/host-check.js';
 import { getLLMClient } from '../lib/llm.js';
 import { getConfig, saveBudgetConfig, type BudgetPatch, type SourceBudgets } from '../lib/config.js';
@@ -383,7 +385,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   app.get('/findings', async (req, reply) => {
     const showDismissed = parseShowDismissed(req.query);
-    const vm = buildWorthALook(getDb(), { showDismissed, hidden: hiddenProjectPatterns() });
+    const vm = buildWorthALook(getDb(), { showDismissed, hidden: hiddenProjectPatterns(), muted: mutedAnomalyKinds() });
     reply.type('text/html; charset=utf-8');
     return shell(
       { title: 'Findings · Tokentrail', activeTab: 'findings', days: opts.defaultDays, showDismissed },
@@ -409,10 +411,16 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   app.get('/api/today', async (_req, reply) => {
     if (opts.freshen !== false) freshenIfStale();
-    const today = buildToday(getDb(), { hidden: hiddenProjectPatterns(), baseUrl, muted: mutedAnomalyKinds() });
+    const hidden = hiddenProjectPatterns();
+    const muted = mutedAnomalyKinds();
+    const today = buildToday(getDb(), { hidden, baseUrl, muted });
     const limits = opts.limits ? await opts.limits().catch(() => null) : null;
-    // Outside buildToday's cache: the countdowns move with the clock.
-    const payload: TodayPayload = { ...today, limits, running: running() };
+    // Outside buildToday's cache: the countdowns and what counts as a fresh
+    // change move with the clock.
+    const alerts = readSettings().alerts.findings
+      ? findingAlerts(getDb(), { hiddenKeys: hiddenFeatureKeys(getDb(), hidden), muted, now: new Date(now()) })
+      : [];
+    const payload: TodayPayload = { ...today, limits, running: running(), findingAlerts: alerts };
     reply.type('application/json; charset=utf-8');
     return payload;
   });
@@ -448,6 +456,27 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   app.post<{ Params: { id: string } }>('/api/anomalies/:id/restore', async (req, reply) => {
     return setAnomalyDismissed(req.params.id, false, reply);
+  });
+
+  // Snooze from Findings: `?days=` (whole days, 1 to 365; 7 when absent),
+  // the same rule as `tokentrail anomaly snooze`.
+  app.post<{ Params: { id: string }; Querystring: { days?: string } }>('/api/anomalies/:id/snooze', async (req, reply) => {
+    const id = parseAnomalyId(req.params.id);
+    const days = req.query.days === undefined ? 7 : Number(req.query.days);
+    if (id === null || !validSnoozeDays(days)) return reply.code(400).send({ error: 'invalid id or days' });
+    const db = getDb();
+    if (snoozeRow(db, id, days, new Date(now())) !== null) return reply.code(204).send();
+    if (!db.prepare('SELECT 1 FROM anomalies WHERE id = ?').get(id)) return reply.code(404).send({ error: 'not found' });
+    return reply.code(409).send({ error: 'dismissed or settled' });
+  });
+
+  // Mute or unmute a kind (settings.json `mutedAnomalyKinds`), as
+  // `tokentrail anomaly mute|unmute` does.
+  app.post<{ Params: { kind: string; action: string } }>('/api/anomaly-kinds/:kind/:action', async (req, reply) => {
+    const { kind, action } = req.params;
+    if (action !== 'mute' && action !== 'unmute') return reply.code(404).send({ error: 'not found' });
+    if (!setKindMuted(kind, action === 'mute')) return reply.code(400).send({ error: 'unknown kind' });
+    return reply.code(204).send();
   });
 
   // Returns the SetupStatus object — no action performed.
@@ -555,7 +584,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         return { error: 'alerts must be an object' };
       }
       alerts = { ...current.alerts };
-      for (const k of ['runOut', 'useItOrLoseIt', 'reset'] as const) {
+      for (const k of ALERT_KEYS) {
         const v = (a as Record<string, unknown>)[k];
         if (v === undefined) continue;
         if (typeof v !== 'boolean') {
@@ -858,9 +887,15 @@ function parseShowDismissed(query: unknown): boolean {
   return raw === '1' || raw === 'true' || raw === 'on';
 }
 
-function setAnomalyDismissed(rawId: string, dismiss: boolean, reply: FastifyReply): FastifyReply {
+/** A positive integer id written plainly ("12", not "012" or "12a"), or null. */
+function parseAnomalyId(rawId: string): number | null {
   const id = Number.parseInt(rawId, 10);
-  if (!Number.isFinite(id) || id <= 0 || String(id) !== rawId) {
+  return Number.isFinite(id) && id > 0 && String(id) === rawId ? id : null;
+}
+
+function setAnomalyDismissed(rawId: string, dismiss: boolean, reply: FastifyReply): FastifyReply {
+  const id = parseAnomalyId(rawId);
+  if (id === null) {
     return reply.code(400).send({ error: 'invalid id' });
   }
   const db = getDb();

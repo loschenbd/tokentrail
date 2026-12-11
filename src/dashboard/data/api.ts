@@ -9,6 +9,7 @@ import { getConfig } from '../../lib/config.js';
 import { dashboardBaseUrl } from '../../lib/daemon-identity.js';
 import type { ClaudeLimits } from '../../services/claude-limits.js';
 import type { LimitAlert } from '../../services/limit-alerts.js';
+import type { FindingAlert } from '../../services/finding-alerts.js';
 import type { WeeklyForecast } from '../../services/limit-forecast.js';
 import type { RunningSession } from './running.js';
 
@@ -84,6 +85,10 @@ export type TodayPayload = TodayResponse & {
   // "Running now": live sessions and their cache countdowns. Built per
   // request, outside the cache above, since the countdowns move with time.
   running: RunningSession[];
+  // Changes to findings the menu bar counts, to notify once per id
+  // (services/finding-alerts.ts). Empty when settings.json turns
+  // `alerts.findings` off. Also per request: freshness moves with time.
+  findingAlerts: FindingAlert[];
 };
 
 // Cache the full payload between menubar polls (every 60 s). Between

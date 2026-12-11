@@ -25,6 +25,11 @@ describe('renderProjectRows', () => {
     assert.doesNotMatch(html, /class="amt"/);
   });
 
+  test('one feature is "1 feature", not "1 features"', () => {
+    assert.match(renderProjectRows([{ ...item, featureCount: 1 }]), /· 1 feature</);
+    assert.match(renderProjectRows([item]), /· 2 features</);
+  });
+
   test('staticFill emits a solid subbar segment; default emits none', () => {
     assert.match(renderProjectRows([item], { staticFill: true }), /subbar-segment/);
     assert.doesNotMatch(renderProjectRows([item]), /subbar-segment/);

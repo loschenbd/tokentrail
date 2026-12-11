@@ -347,7 +347,8 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
 
     // Copilot CLI turns: Copilot's own sessions, priced by GitHub's rates.
     for (const [daysAgo, branch, turns] of COPILOT) {
-      const sessionId = `copilot-${uuid()}`;
+      // Plain UUIDs and copilot:<session>:<row> event ids, as Copilot ingest writes them.
+      const sessionId = uuid();
       let t = localAt(daysAgo, 16, pick(0, 50)).getTime();
       for (let i = 0; i < turns; i++) {
         t += pick(40, 160) * 1000;
@@ -355,7 +356,7 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
         const cacheRead = Math.floor(input * 0.6);
         const output = pick(200, 1_800);
         const ev: Ev = {
-          id: `copilot-${hex(24)}`, session_id: sessionId, timestamp: new Date(t).toISOString(), model: 'gpt-5.5',
+          id: `copilot:${sessionId}:${i + 1}`, session_id: sessionId, timestamp: new Date(t).toISOString(), model: 'gpt-5.5',
           input_tokens: input, output_tokens: output, cache_write_tokens: 0, cache_write_1h_tokens: 0, cache_read_tokens: cacheRead,
           speed: null, inference_geo: null, web_search_requests: 0, refusal_category: null, iterations_json: null,
           estimated_cost_usd: copilotCostUsd({ model: 'gpt-5.5', inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: 0 }),

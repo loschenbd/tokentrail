@@ -1,4 +1,5 @@
 import type DatabaseType from 'better-sqlite3';
+import { copilotSessionIds } from './session-rows.js';
 import { COMMIT_SCAN_VERSION } from '../../commands/commits.js';
 import { readPrLookup } from '../../lib/enrichment-state.js';
 
@@ -12,7 +13,9 @@ import { readPrLookup } from '../../lib/enrichment-state.js';
 export type Unknown = { kind: 'not-fetched' | 'not-recorded'; reason: string };
 
 /** Per session: has the commit scan looked at it, and could it find anything? */
-export type SessionGitState = 'scanned' | 'unscanned' | 'behind' | 'no-repo';
+// 'copilot': Copilot sessions have no sessions row, and the commit scan reads
+// only that table, so they're never scanned.
+export type SessionGitState = 'scanned' | 'unscanned' | 'behind' | 'no-repo' | 'copilot';
 
 // The daemon scans hourly; more than this behind means it isn't running.
 const BEHIND_MS = 2 * 60 * 60 * 1000;
@@ -52,8 +55,13 @@ export function sessionGitStates(db: DatabaseType.Database, sessionIds: readonly
     const behind = r.lastSeen && Date.parse(r.lastSeen) - Date.parse(r.scannedAt) > BEHIND_MS;
     out.set(r.id, behind ? 'behind' : 'scanned');
   }
-  // Sessions with no sessions row (hook-only usage) carry no git context.
-  for (const id of sessionIds) if (!out.has(id)) out.set(id, 'no-repo');
+  // Sessions with no sessions row: Copilot's, or hook-only usage, which
+  // carries no git context.
+  const missing = [...new Set(sessionIds)].filter((id) => !out.has(id));
+  if (missing.length > 0) {
+    const copilot = copilotSessionIds(db, missing);
+    for (const id of missing) out.set(id, copilot.has(id) ? 'copilot' : 'no-repo');
+  }
   return out;
 }
 
@@ -66,6 +74,8 @@ export function sessionCommitsUnknown(state: SessionGitState | undefined, scanne
       return { kind: 'not-fetched', reason: `Activity after the last commit scan${scannedNote ? ` (${scannedNote})` : ''} isn't checked yet.` };
     case 'no-repo':
       return { kind: 'not-recorded', reason: 'This session ran outside a git repo, so there are no commits to link.' };
+    case 'copilot':
+      return { kind: 'not-recorded', reason: 'Commits are linked to Claude Code sessions only, so this Copilot session has none on record.' };
     default:
       return null;
   }
@@ -85,9 +95,14 @@ export function shippedKnowledge(
 ): ShippedKnowledge {
   if (sessionIds.length === 0) return { commits: null, prs: null };
   const states = [...sessionGitStates(db, sessionIds).values()];
-  const inRepo = states.filter((s) => s !== 'no-repo');
+  const inRepo = states.filter((s) => s !== 'no-repo' && s !== 'copilot');
   if (inRepo.length === 0) {
-    const none: Unknown = { kind: 'not-recorded', reason: 'These sessions ran outside a git repo, so there are no commits or PRs to link.' };
+    const reason = states.every((s) => s === 'copilot')
+      ? 'Commits and PRs are linked to Claude Code sessions only, and these are Copilot sessions.'
+      : states.includes('copilot')
+        ? 'These sessions are Copilot\'s or ran outside a git repo, so there are no commits or PRs to link.'
+        : 'These sessions ran outside a git repo, so there are no commits or PRs to link.';
+    const none: Unknown = { kind: 'not-recorded', reason };
     return { commits: none, prs: none };
   }
   const pending = inRepo.filter((s) => s === 'unscanned' || s === 'behind').length;

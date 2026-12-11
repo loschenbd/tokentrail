@@ -35,7 +35,7 @@ export function renderProjectRows(
       return `<div class="project-row" data-project-key="${escapeHtml(p.key)}" data-project-color="${color}">
           <div class="rank">${i + 1}</div>
           <span class="swatch" style="background:${color}"></span>
-          <div class="name-col"><a href="/project/${encodeURIComponent(p.key)}">${escapeHtml(p.name)}</a> <span class="muted">· ${p.featureCount} features</span></div>
+          <div class="name-col"><a href="/project/${encodeURIComponent(p.key)}">${escapeHtml(p.name)}</a> <span class="muted">· ${p.featureCount} feature${p.featureCount === 1 ? '' : 's'}</span></div>
           <div class="amt-col">${opts.days && !p.key.startsWith('__') ? receiptLink(`/receipt/project/${encodeURIComponent(p.key)}?days=${opts.days}`, `$${p.totalUsd.toFixed(0)}`) : `$${p.totalUsd.toFixed(0)}`} · ${p.pct.toFixed(0)}%</div>
           <div class="subbar" data-project-key="${escapeHtml(p.key)}" style="--pct:${p.pct}">${fill}</div>
         </div>`;

@@ -99,3 +99,12 @@ test('topics render capped at 5 rows with an Other roll-up', () => {
 test('topics section is omitted when there are no clusters', () => {
   assert.doesNotMatch(renderFeature(baseVm({ clusters: [] })), /class="label">Topics/);
 });
+
+test('an untitled Copilot session says Copilot, not that Claude Code skipped a title', () => {
+  const s = baseVm().sessions[0]!;
+  const html = renderFeature(baseVm({ sessions: [{ ...s, sessionId: '1234abcd-ffff', title: null, copilot: true }] }));
+  assert.match(html, /Copilot session/);
+  assert.doesNotMatch(html, /Claude Code wrote no title/);
+  const claude = renderFeature(baseVm({ sessions: [{ ...s, title: null }] }));
+  assert.match(claude, /Claude Code wrote no title/);
+});

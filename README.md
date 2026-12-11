@@ -919,7 +919,8 @@ receipt:
 
 Claude Code deletes transcripts after `cleanupPeriodDays` (30 days by
 default). Older calls say **Transcript gone**. Their tokens and cost stay in
-the ledger. Receipts read the transcripts and never change them.
+the ledger. Receipts read the transcripts and never change them. Copilot
+calls say **No transcript**, because Tokentrail reads only Claude Code's.
 
 ### Light / dark theme
 

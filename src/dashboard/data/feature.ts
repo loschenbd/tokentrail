@@ -11,6 +11,7 @@ import {
 } from './feature-shipped.js';
 import { buildReceipts } from './pr-receipts.js';
 import { featureEventsBySession } from '../../lib/feature-aggregate.js';
+import { listSessionRows } from './session-rows.js';
 import { STALE_DAYS } from './branches.js';
 import { sessionGitStates, shippedKnowledge, type SessionGitState, type ShippedKnowledge } from './shipped-state.js';
 import { featureProvenance, type FeatureProvenance } from './feature-provenance.js';
@@ -59,6 +60,9 @@ export type FeatureDetailVM = {
     commits: Array<{ sha: string; subject: string; repo: string | null }>;
     prs: Array<{ repo: string; prNumber: number; title: string; url: string; state: string }>;
     gitState: SessionGitState;
+    // Copilot ingest records no title, so its rows say so rather than
+    // blaming Claude Code.
+    copilot?: boolean;
   }>;
 };
 
@@ -129,24 +133,7 @@ export function buildFeatureDetail(
     prs: prsMap.get(r.date) ?? 0,
   }));
 
-  const sessionRows = sessionIds.length === 0
-    ? []
-    : db
-      .prepare(`
-        SELECT s.session_id AS sessionId,
-               s.title       AS title,
-               date(s.first_seen_at, 'localtime') AS date,
-               COALESCE((SELECT SUM(e.estimated_cost_usd) FROM usage_events e WHERE e.session_id = s.session_id), 0) AS cost
-        FROM sessions s
-        WHERE s.session_id IN (SELECT value FROM json_each(?))
-        ORDER BY cost DESC
-      `)
-      .all(JSON.stringify(sessionIds)) as Array<{
-        sessionId: string;
-        title: string | null;
-        date: string | null;
-        cost: number;
-      }>;
+  const sessionRows = listSessionRows(db, sessionIds);
 
   const commitStmt = db.prepare(`SELECT commit_sha AS sha, subject, repo FROM session_commits WHERE session_id = ? ORDER BY authored_at`);
   const prStmt = db.prepare(`SELECT repo, pr_number AS prNumber, pr_title AS title, pr_url AS url, pr_state AS state FROM session_prs WHERE session_id = ? ORDER BY repo, pr_number`);
@@ -156,6 +143,7 @@ export function buildFeatureDetail(
     title: s.title,
     date: s.date,
     cost: round2(s.cost),
+    copilot: s.copilot,
     commits: commitStmt.all(s.sessionId) as FeatureDetailVM['sessions'][number]['commits'],
     prs: prStmt.all(s.sessionId) as FeatureDetailVM['sessions'][number]['prs'],
   }));

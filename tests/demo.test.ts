@@ -19,8 +19,10 @@ import { findCallLines, TranscriptLocator } from '../src/services/transcripts.js
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3') as typeof DatabaseType;
 
-// A fixed afternoon, so every run builds the same ledger.
-const NOW = new Date(2026, 11, 11, 15, 30);
+// The dashboard's windows run off the real clock, so the shared ledger is
+// built for now. The determinism check uses a fixed afternoon.
+const NOW = new Date();
+const FIXED = new Date(2026, 11, 11, 15, 30);
 
 async function built(now: Date): Promise<DatabaseType.Database> {
   const db = new Database(':memory:');
@@ -115,10 +117,21 @@ describe('the demo ledger covers the edge states', () => {
     assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM limit_weeks`).n >= 4);
   });
 
+  test('every feature lists as many sessions as it counts', () => {
+    const keys = (db.prepare(`SELECT DISTINCT feature_key AS k FROM feature_rollups WHERE date >= date('now', '-29 days', 'localtime')`).all() as Array<{ k: string }>).map((r) => r.k);
+    assert.ok(keys.length > 5);
+    for (const k of keys) {
+      const vm = buildFeatureDetail(db, { featureKey: k, days: 30 })!;
+      assert.equal(vm.sessions.length, vm.sessionCount, k);
+    }
+  });
+
   test('the same moment builds the same ledger', async () => {
-    const again = await built(NOW);
-    const sig = (d: DatabaseType.Database) => d.prepare(`SELECT COUNT(*) AS n, ROUND(SUM(estimated_cost_usd), 6) AS usd, MIN(id) AS a, MAX(id) AS b FROM usage_events`).get();
-    assert.deepEqual(sig(again), sig(db));
+    const sig = (d: DatabaseType.Database) =>
+      d.prepare(`SELECT COUNT(*) AS n, ROUND(SUM(estimated_cost_usd), 6) AS usd, MIN(id) AS a, MAX(id) AS b, MIN(timestamp) AS t0, MAX(timestamp) AS t1 FROM usage_events`).get();
+    const a = sig(await built(FIXED));
+    const b = sig(await built(FIXED));
+    assert.deepEqual(a, b);
     _setDbForTest(db);
   });
 });

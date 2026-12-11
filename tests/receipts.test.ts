@@ -295,3 +295,35 @@ describe('receipt routes', () => {
     }
   });
 });
+
+describe('Copilot sessions on receipts', () => {
+  test('an untitled Copilot session is called one, on every receipt that lists it', async () => {
+    const { renderSessionReceipt, renderCallDetail, renderScopeReceipt } = await import('../src/dashboard/render/receipt.js');
+    const cdb = new Database(':memory:');
+    runMigrations(cdb);
+    const day = (cdb.prepare(`SELECT date('now', 'localtime') AS d`).get() as { d: string }).d;
+    // Real Copilot ids are plain UUIDs, and Copilot ingest writes no sessions row.
+    const sid = '6f0c2d4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
+    cdb.prepare(
+      `INSERT INTO usage_events (id, session_id, timestamp, model, input_tokens, output_tokens, estimated_cost_usd, source, repo, branch, inferred_feature_key, inferred_feature_name)
+       VALUES (?, ?, ?, 'gpt-5.5', 100, 10, 0.5, 'copilot', 'o/r', 'feat/x', 'feat-x', 'Feature X')`
+    ).run(`copilot:${sid}:1`, sid, `${day}T00:30:00Z`);
+
+    const vm = buildSessionReceipt(cdb, sid, {})!;
+    const page = renderSessionReceipt(vm);
+    assert.match(page, /Copilot session/);
+    assert.doesNotMatch(page, /Claude Code wrote no title/);
+    // A Copilot transcript was never Tokentrail's to read, so it isn't "gone".
+    assert.doesNotMatch(page, /Transcript gone/);
+    assert.match(page, /Claude Code transcripts only/);
+
+    const call = buildCall(cdb, sid, `copilot:${sid}:1`)!;
+    const callPage = renderCallDetail({ ...call, sessionId: sid, lines: [] });
+    assert.doesNotMatch(callPage, /Claude Code wrote no title|Transcript gone/);
+    assert.match(callPage, /Claude Code transcripts only/);
+
+    const scope = buildScopeReceipt(cdb, { kind: 'feature', featureKey: 'feat-x', days: 30 })!;
+    assert.ok(scope.sessions.length === 1);
+    assert.doesNotMatch(renderScopeReceipt(scope), /Claude Code wrote no title/);
+  });
+});

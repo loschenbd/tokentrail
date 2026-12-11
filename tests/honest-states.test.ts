@@ -86,6 +86,23 @@ describe('honest render helpers', () => {
 });
 
 describe('shippedKnowledge', () => {
+  test('a Copilot session is never scanned for commits, and says so', () => {
+    const db = makeDb();
+    const ev = db.prepare(`INSERT INTO usage_events (id, session_id, timestamp, model, estimated_cost_usd, repo, source) VALUES (?, ?, ?, 'm', 1, ?, ?)`);
+    ev.run('c1', 'c0ffee00-1', isoAgo(2), 'o/r', 'copilot');
+    ev.run('h1', 'hook-1', isoAgo(2), null, 'hook');
+    const states = sessionGitStates(db, ['c0ffee00-1', 'hook-1']);
+    assert.equal(states.get('c0ffee00-1'), 'copilot');
+    assert.equal(states.get('hook-1'), 'no-repo');
+    const why = sessionCommitsUnknown('copilot')!;
+    assert.equal(why.kind, 'not-recorded');
+    assert.match(why.reason, /Copilot/);
+    assert.doesNotMatch(why.reason, /outside a git repo/);
+    const k = shippedKnowledge(db, ['c0ffee00-1'], []);
+    assert.equal(k.commits?.kind, 'not-recorded');
+    assert.match(k.commits!.reason, /Copilot/);
+  });
+
   test('sessions outside any git repo: commits and PRs are not recorded, not zero', () => {
     const db = makeDb();
     session(db, 's1', { dir: '/work/notes' });

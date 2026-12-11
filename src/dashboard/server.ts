@@ -205,14 +205,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const page = Number.parseInt(String((req.query as Record<string, unknown>).page ?? '1'), 10);
     const vm = buildSessionReceipt(getDb(), req.params.id, filter, { page: Number.isFinite(page) ? page : 1 });
     if (!vm) return notFound(reply, opts.defaultDays, 'No session with this id is in the ledger.');
-    return receiptPage(reply, vm.title ? shortTitle(vm.title, 60) : 'Session', renderSessionReceipt(vm));
+    return receiptPage(reply, vm.title ? shortTitle(vm.title, 60) : vm.copilot ? 'Copilot session' : 'Session', renderSessionReceipt(vm));
   });
 
   app.get<{ Params: { id: string; eventId: string } }>('/session/:id/call/:eventId', async (req, reply) => {
     const found = buildCall(getDb(), req.params.id, req.params.eventId);
     if (!found) return notFound(reply, opts.defaultDays, 'No call with this id is in this session.');
     const lines = found.file ? await findCallLines(found.file, req.params.eventId) : [];
-    return receiptPage(reply, 'Call', renderCallDetail({ sessionId: req.params.id, sessionTitle: found.sessionTitle, call: found.call, file: found.file, lines }));
+    return receiptPage(reply, 'Call', renderCallDetail({ sessionId: req.params.id, sessionTitle: found.sessionTitle, sessionCopilot: found.sessionCopilot, call: found.call, file: found.file, lines }));
   });
 
   app.get<{ Params: { key: string } }>('/receipt/feature/:key', async (req, reply) => {

@@ -215,7 +215,9 @@ function renderLedger(vm: FeatureDetailVM, days?: number): string {
         .join(' · ');
       const title = s.title
         ? escapeHtml(s.title.slice(0, 140))
-        : notRecorded('Claude Code wrote no title for this session.', '(no title)');
+        : s.copilot
+          ? notRecorded('Copilot sessions come in without a title.', 'Copilot session')
+          : notRecorded('Claude Code wrote no title for this session.', '(no title)');
       return `
         <div class="fp-ses-row" id="session-${escapeHtml(s.sessionId)}" data-expand-target="${detailsId}">
           <div class="fp-ses-main"><span class="fp-ses-caret">▶</span><span class="fp-ses-title">${title}</span></div>

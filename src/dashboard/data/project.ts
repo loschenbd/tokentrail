@@ -1,7 +1,8 @@
 import type DatabaseType from 'better-sqlite3';
 import { buildBranchGraph, STALE_DAYS, type BranchGraphVM } from './branches.js';
 import { canonicalProjectColors } from './overview.js';
-import { colorForProject } from '../lib/feature-colors.js';
+import { colorForProject, UNCATEGORIZED_KEY } from '../lib/feature-colors.js';
+import { bucketProject } from '../lib/project-bucket.js';
 import { shownAnomalyPredicate } from '../lib/hidden-projects.js';
 import { attribute } from '../../lib/attribution.js';
 import { getConfig } from '../../lib/config.js';
@@ -103,6 +104,39 @@ export function parseProjectKey(projectKey: string): ProjectFilter | null {
   return null;
 }
 
+// The feature_rollups rows a project's spend is counted from, as SQL over
+// feature_rollups plus its parameters. The overview files each feature in the
+// window under exactly one project (bucketProject over the feature's repos),
+// so a feature seen in two repos counts on one project page, never on both.
+// The main-line catch-all isn't a feature the overview files under any
+// project; its rows stay with each repo they name.
+export function projectSpendFilter(
+  db: DatabaseType.Database,
+  projectKey: string,
+  since: string | null,
+  until: string | null = null
+): { sql: string; params: Record<string, string> } | null {
+  const filter = parseProjectKey(projectKey);
+  if (!filter) return null;
+  const rows = db
+    .prepare(
+      `SELECT feature_key AS featureKey, MAX(feature_name) AS featureName, MAX(repo) AS repo
+         FROM feature_rollups
+        WHERE (@since IS NULL OR date >= @since) AND (@until IS NULL OR date <= @until)
+        GROUP BY feature_key`
+    )
+    .all({ since, until }) as Array<{ featureKey: string; featureName: string; repo: string | null }>;
+  const owned = rows.filter((r) => r.featureKey !== UNCATEGORIZED_KEY && bucketProject(r).projectKey === projectKey);
+  const mainline = filter.kind === 'repo' ? `(',' || repo || ',') LIKE @repoNeedle` : `feature_key = @featureKey`;
+  return {
+    sql: `(feature_key IN (SELECT value FROM json_each(@owned)) OR (feature_key = '${UNCATEGORIZED_KEY}' AND ${mainline}))`,
+    params: {
+      owned: JSON.stringify(owned.map((r) => r.featureKey)),
+      ...(filter.kind === 'repo' ? { repoNeedle: `%,${filter.repo},%` } : { featureKey: filter.featureKey! }),
+    },
+  };
+}
+
 export function buildProjectDetail(
   db: DatabaseType.Database,
   opts: { projectKey: string; days: number }
@@ -115,13 +149,20 @@ export function buildProjectDetail(
   const priorStartExpr = `date('now', '-${days * 2 - 1} days', 'localtime')`;
   const priorEndExpr = `date('now', '-${days} days', 'localtime')`;
 
-  // Each filter resolves to a SQL WHERE clause + bound params. Repo filter
-  // matches the CSV column with leading/trailing comma sentinels so partial
-  // matches (e.g. "archi" matching "loschenbd/archi-old") can't slip in.
-  const filterSql = filter.kind === 'repo'
+  // Spend: the rows the overview counts toward this project (see
+  // projectSpendFilter), for this window and, separately, the one before.
+  const dateOf = (expr: string) => (db.prepare(`SELECT ${expr} AS d`).get() as { d: string }).d;
+  const spend = projectSpendFilter(db, opts.projectKey, dateOf(startExpr))!;
+  const priorSpend = projectSpendFilter(db, opts.projectKey, dateOf(priorStartExpr), dateOf(priorEndExpr))!;
+  const filterSql = spend.sql;
+  const filterParams = spend.params;
+  // Which repos and branches the project touches: every row naming the repo,
+  // with leading/trailing comma sentinels so partial matches (e.g. "archi"
+  // matching "loschenbd/archi-old") can't slip in.
+  const touchSql = filter.kind === 'repo'
     ? `(',' || repo || ',') LIKE @repoNeedle`
     : `feature_key = @featureKey`;
-  const filterParams: Record<string, string> = filter.kind === 'repo'
+  const touchParams: Record<string, string> = filter.kind === 'repo'
     ? { repoNeedle: `%,${filter.repo},%` }
     : { featureKey: filter.featureKey! };
 
@@ -143,8 +184,8 @@ export function buildProjectDetail(
   }
 
   const prior = (db
-    .prepare(`SELECT COALESCE(SUM(total_cost_usd), 0) AS total FROM feature_rollups WHERE ${filterSql} AND date >= ${priorStartExpr} AND date <= ${priorEndExpr}`)
-    .get(filterParams) as { total: number }).total;
+    .prepare(`SELECT COALESCE(SUM(total_cost_usd), 0) AS total FROM feature_rollups WHERE ${priorSpend.sql} AND date >= ${priorStartExpr} AND date <= ${priorEndExpr}`)
+    .get(priorSpend.params) as { total: number }).total;
   const deltaPct = prior > 0 ? Math.round(((head.totalUsd - prior) / prior) * 100) : (head.totalUsd > 0 ? 100 : 0);
 
   // Project display name — prefer the human feature name for feature-kind
@@ -316,8 +357,8 @@ export function buildProjectDetail(
   //       features attributed by PR title/label rather than by branch.
   const projectRepos = (db
     .prepare(`SELECT DISTINCT repo FROM feature_rollups
-               WHERE ${filterSql} AND repo IS NOT NULL AND repo != ''`)
-    .all(filterParams) as Array<{ repo: string }>).map((r) => r.repo);
+               WHERE ${touchSql} AND repo IS NOT NULL AND repo != ''`)
+    .all(touchParams) as Array<{ repo: string }>).map((r) => r.repo);
   const closedFeatureKeys = new Set<string>();
   if (projectRepos.length > 0) {
     const mergedRows = db
@@ -336,8 +377,8 @@ export function buildProjectDetail(
     // CSV path: features whose recorded branches include a merged branch.
     const featureBranchRows = db
       .prepare(`SELECT feature_key AS featureKey, branches FROM feature_rollups
-                 WHERE ${filterSql} AND branches IS NOT NULL AND branches != ''`)
-      .all(filterParams) as Array<{ featureKey: string; branches: string }>;
+                 WHERE ${touchSql} AND branches IS NOT NULL AND branches != ''`)
+      .all(touchParams) as Array<{ featureKey: string; branches: string }>;
     for (const r of featureBranchRows) {
       const names = r.branches.split(',').map((s) => s.trim()).filter(Boolean);
       if (names.some((n) => mergedBranches.has(n))) closedFeatureKeys.add(r.featureKey);

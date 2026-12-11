@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import type { UsageIteration } from '../lib/cost.js';
-import { remoteSessionId } from '../lib/attribution.js';
+import { owningProjectFolder, remoteSessionId } from '../lib/attribution.js';
 import { createReadStream } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -50,7 +50,12 @@ export type AgentRunMeta = {
 export type SessionMeta = {
   sessionId: string;
   title: string | null;
+  // The folder the session belongs to: the one its first line was written
+  // in (see owningProjectFolder). Settled only by a read of the main
+  // transcript from its start (projectSettled); a tail read or a subagent's
+  // transcript just fills it in when nothing has yet.
   projectDirEncoded: string;
+  projectSettled: boolean;
   firstSeenAt: string | null;
   lastSeenAt: string | null;
 };
@@ -72,6 +77,10 @@ export type SessionScan = {
   // Set when the file is a subagent's transcript.
   agent: AgentRunMeta | null;
   signals: GitSignal[];
+  // Subagents a forked skill (`context: fork`) started, named by the Skill
+  // result's toolUseResult in this transcript. Their own meta.json carries
+  // no description, so this is the only record of what launched them.
+  forkedSkills: Array<{ agentId: string; skill: string }>;
   // Absolute byte offset just past the last line this scan parsed. Feed it
   // back as `start` next time to read only what was appended since.
   consumedBytes: number;
@@ -100,6 +109,46 @@ export async function scanSessionFile(
 ): Promise<SessionScan> {
   const identity = sessionFileIdentity(file);
   const { projectDirEncoded, sessionId, isSubagent } = identity;
+  // Which folders also hold this session's transcript (a moved or
+  // hard-linked session), asked once per folder.
+  const root = projectsRootOf(file, isSubagent);
+  const holds = new Map<string, boolean>();
+  const holdsSession = (folder: string): boolean => {
+    let v = holds.get(folder);
+    if (v === undefined) {
+      v = existsSync(join(root, folder, `${sessionId}.jsonl`));
+      holds.set(folder, v);
+    }
+    return v;
+  };
+  // A cwd's real path, when it's reached through a symlink; null when it
+  // isn't, or no longer exists.
+  const reals = new Map<string, string | null>();
+  const realPath = (dir: string): string | null => {
+    let v = reals.get(dir);
+    if (v === undefined) {
+      try {
+        v = realpathSync(dir);
+        if (v === dir) v = null;
+      } catch {
+        v = null;
+      }
+      reals.set(dir, v);
+    }
+    return v;
+  };
+  const anchorOf = (cwd: string) => owningProjectFolder(projectDirEncoded, cwd, holdsSession, realPath);
+  // The folder each line belongs to, carried forward over lines whose cwd
+  // can't say (see owningProjectFolder). A read that doesn't start at the
+  // session's first line (a tail read, a subagent's transcript) starts from
+  // the folder that line belongs to.
+  let lineFolder: string | null = null;
+  if (isSubagent || start > 0) {
+    const cwd = firstCwd(join(root, projectDirEncoded, `${sessionId}.jsonl`));
+    if (cwd) lineFolder = anchorOf(cwd);
+  }
+  let sessionFolder: string | null = null;
+  const forkedSkills: Array<{ agentId: string; skill: string }> = [];
   const runMeta = isSubagent ? readAgentMeta(file) : null;
   let agentType = runMeta?.agentType ?? null;
   let brief: string | null = null;
@@ -127,7 +176,10 @@ export async function scanSessionFile(
     } catch {
       return;
     }
-    const usage = extractAssistantUsage(row, sessionId, projectDirEncoded);
+    if (!isRecord(row)) return;
+    const cwd = asString(row.cwd);
+    if (cwd) lineFolder = anchorOf(cwd) ?? lineFolder;
+    const usage = extractAssistantUsage(row, sessionId, lineFolder ?? projectDirEncoded);
     if (usage && isSubagent) {
       // The line's own fields first; the path and meta file otherwise.
       usage.agentId = usage.agentId ?? identity.agentId;
@@ -136,13 +188,22 @@ export async function scanSessionFile(
       usage.workflowId = identity.workflowId;
     }
     if (usage) onUsage(usage);
-    if (!isRecord(row)) return;
+    // A compaction summary carries the time it was written, which for a
+    // precomputed compaction is hours before it was applied. It's context,
+    // not activity: it doesn't date the session, its signals or its title.
+    if (row.isCompactSummary === true) return;
+    if (sessionFolder === null) sessionFolder = lineFolder;
+    const tur = row.toolUseResult;
+    if (isRecord(tur) && tur.status === 'forked') {
+      const agentId = asString(tur.agentId);
+      const skill = asString(tur.commandName);
+      if (agentId && skill) forkedSkills.push({ agentId, skill });
+    }
     const ts = asString(row.timestamp);
     if (ts) {
       if (!firstSeenAt || ts < firstSeenAt) firstSeenAt = ts;
       if (!lastSeenAt || ts > lastSeenAt) lastSeenAt = ts;
       const sid = asString(row.sessionId) ?? sessionId;
-      const cwd = asString(row.cwd);
       if (cwd) noteSignal(sid, 'cwd', cwd, ts);
       const branch = asString(row.gitBranch);
       if (branch && branch !== 'HEAD') noteSignal(sid, 'branch', branch, ts);
@@ -198,11 +259,65 @@ export async function scanSessionFile(
         }
       : null;
   return {
-    meta: { sessionId, title, projectDirEncoded, firstSeenAt, lastSeenAt },
+    meta: {
+      sessionId,
+      title,
+      projectDirEncoded: sessionFolder ?? projectDirEncoded,
+      projectSettled: !isSubagent && start === 0,
+      firstSeenAt,
+      lastSeenAt,
+    },
     agent,
     signals: [...signals.values()],
+    forkedSkills,
     consumedBytes,
   };
+}
+
+// The cwd of a session transcript's first line that has one, from its first
+// 64 KB. Transcripts only grow, so a found value never changes.
+const firstCwds = new Map<string, string>();
+function firstCwd(file: string): string | null {
+  const known = firstCwds.get(file);
+  if (known !== undefined) return known;
+  let head: string;
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(65_536);
+      head = buf.toString('utf8', 0, readSync(fd, buf, 0, buf.length, 0));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+  for (const line of head.split('\n')) {
+    let row: unknown;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isRecord(row)) continue;
+    const cwd = asString(row.cwd);
+    if (cwd) {
+      firstCwds.set(file, cwd);
+      return cwd;
+    }
+  }
+  return null;
+}
+
+// The projects root a transcript sits under: <root>/<folder>/<session>.jsonl,
+// or <root>/<folder>/<session>/subagents/[workflows/<id>/]agent-<id>.jsonl.
+function projectsRootOf(file: string, isSubagent: boolean): string {
+  let dir = dirname(file);
+  if (isSubagent) {
+    while (basename(dir) !== 'subagents' && dirname(dir) !== dir) dir = dirname(dir);
+    dir = dirname(dirname(dir)); // <root>/<folder>
+  }
+  return dirname(dir);
 }
 
 // agent-<id>.meta.json, written by Claude Code beside a subagent transcript:

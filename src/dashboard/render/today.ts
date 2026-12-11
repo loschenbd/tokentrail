@@ -2,6 +2,7 @@ import type { TodayVM } from '../data/today.js';
 import { escapeHtml, jsonForScriptTag } from './shell.js';
 import { renderProjectRows } from './project-rows.js';
 import { honestCount, notFetched } from './honest.js';
+import { receiptLink, sessionReceiptHref } from './receipt.js';
 
 export function renderToday(vm: TodayVM): string {
   if (isEmpty(vm)) return renderEmptyState();
@@ -11,7 +12,7 @@ ${renderStrip(vm)}
   <section class="main-col">
     <div class="card">
       <div class="label">Today's burn paths</div>
-      ${renderProjectRows(vm.topProjects, { staticFill: true, emptyMessage: 'No project activity today.' })}
+      ${renderProjectRows(vm.topProjects, { staticFill: true, emptyMessage: 'No project activity today.', days: 1 })}
     </div>
 
     <div class="card">
@@ -85,7 +86,7 @@ function renderSessions(items: TodayVM['sessions']): string {
       return `<div class="session-row">
         <span class="session-time">${s.startedAt}–${s.endedAt}</span>
         <span class="session-title">${title} <span class="muted">· ${escapeHtml(s.projectName)}</span></span>
-        <span class="session-amt">$${s.usd.toFixed(s.usd < 1 ? 2 : 0)}</span>
+        <span class="session-amt">${receiptLink(sessionReceiptHref(s.sessionId, { days: 1 }), `$${s.usd.toFixed(s.usd < 1 ? 2 : 0)}`)}</span>
       </div>`;
     })
     .join('');

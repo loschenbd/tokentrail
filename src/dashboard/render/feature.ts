@@ -3,6 +3,7 @@ import { escapeHtml, jsonForScriptTag } from './shell.js';
 import { colorFor, STRIPED_SENTINEL } from '../lib/feature-colors.js';
 import { honestCount, inferred, notFetched, notRecorded } from './honest.js';
 import { sessionCommitsUnknown } from '../data/shipped-state.js';
+import { prReceiptHref, receiptLink, sessionReceiptHref } from './receipt.js';
 
 // Same lifecycle glyphs as the project page (◇ opened / ✓ closed / ☾ stale).
 const FEATURE_STATUS: Record<FeatureDetailVM['status'], { glyph: string; label: string }> = {
@@ -34,8 +35,8 @@ export function renderFeature(vm: FeatureDetailVM, opts: { widenedFrom?: number;
 
   <div class="fp-grid">
     <div class="fp-main">
-      ${renderShipped(vm)}
-      ${renderLedger(vm)}
+      ${renderShipped(vm, opts.days)}
+      ${renderLedger(vm, opts.days)}
     </div>
     <div class="fp-rail">
       ${renderActivity(vm)}
@@ -53,6 +54,7 @@ function renderHeader(
   st: { glyph: string; label: string },
   opts: { widenedFrom?: number; days?: number }
 ): string {
+  const days = opts.days;
   const chips: string[] = [];
   // `v` is HTML: counts may carry an honest-state marker.
   const chip = (v: string, k: string, eff = false) =>
@@ -83,14 +85,15 @@ function renderHeader(
   <div class="card fp-header">
     <div class="fp-eyebrow">${escapeHtml(vm.featureKey)}${vm.branches.length === 0 ? '' : ' · ' + vm.branches.map((b) => escapeHtml(b)).join(', ')}</div>
     <div class="fp-name">${swatch}${name}<span class="fp-status fp-status-${vm.status}" aria-label="${st.label}" title="${st.label}">${st.glyph}</span></div>
-    <div class="fp-total">$${vm.totalUsd.toFixed(0)}<span class="fp-est">estimated</span>${delta}</div>
+    <div class="fp-total">${days ? receiptLink(`/receipt/feature/${encodeURIComponent(vm.featureKey)}?days=${days}`, `$${vm.totalUsd.toFixed(0)}`) : `$${vm.totalUsd.toFixed(0)}`}<span class="fp-est">estimated</span>${delta}</div>
     <div class="fp-chips">${chips.join('')}</div>
     ${note}
   </div>`;
 }
 
 // ② What shipped — merged PRs grouped under their release, newest first.
-function renderShipped(vm: FeatureDetailVM): string {
+// `days` (the page's window) turns PR costs into receipt links.
+function renderShipped(vm: FeatureDetailVM, days?: number): string {
   if (vm.releases.length === 0) {
     const k = vm.knowledge.commits;
     const empty = !k
@@ -115,7 +118,9 @@ function renderShipped(vm: FeatureDetailVM): string {
     const prs = r.prs
       .map((p) => {
         const cost = p.estUsd != null && p.estUsd > 0
-          ? `<span class="fp-pr-cost" title="Estimated spend that led to this PR">${escapeHtml(receiptUsd(p.estUsd))}</span>`
+          ? days
+            ? receiptLink(prReceiptHref(p.repo, p.prNumber, { featureKey: vm.featureKey, days }), escapeHtml(receiptUsd(p.estUsd)), { nested: !!p.url, cls: 'fp-pr-cost' })
+            : `<span class="fp-pr-cost" title="Estimated spend that led to this PR">${escapeHtml(receiptUsd(p.estUsd))}</span>`
           : '';
         const inner = `<span class="fp-pr-num">#${p.prNumber}</span><span class="fp-pr-title">${escapeHtml(p.title)}</span>${cost}<span class="fp-badge-merged">merged</span>`;
         return p.url
@@ -184,7 +189,7 @@ function renderActivity(vm: FeatureDetailVM): string {
 }
 
 // ④ Sessions ledger — trace-waterfall rows, collapsed, expand → commits + PRs.
-function renderLedger(vm: FeatureDetailVM): string {
+function renderLedger(vm: FeatureDetailVM, days?: number): string {
   if (vm.sessions.length === 0) {
     return `
   <div class="card">
@@ -214,7 +219,7 @@ function renderLedger(vm: FeatureDetailVM): string {
       return `
         <div class="fp-ses-row" id="session-${escapeHtml(s.sessionId)}" data-expand-target="${detailsId}">
           <div class="fp-ses-main"><span class="fp-ses-caret">▶</span><span class="fp-ses-title">${title}</span></div>
-          <div class="fp-ses-amt">$${s.cost.toFixed(0)}</div>
+          <div class="fp-ses-amt">${days ? receiptLink(sessionReceiptHref(s.sessionId, { featureKey: vm.featureKey, days }), `$${s.cost.toFixed(s.cost < 1 ? 2 : 0)}`) : `$${s.cost.toFixed(0)}`}</div>
           <div class="fp-ses-bar-wrap"><div class="fp-ses-bar"><i style="width:${pct.toFixed(1)}%"></i></div><span class="fp-ses-meta">${meta}</span></div>
         </div>
         <div class="fp-ses-detail" id="${detailsId}">
@@ -225,7 +230,7 @@ function renderLedger(vm: FeatureDetailVM): string {
     })
     .join('');
   const note = vm.sessions.length > 1
-    ? `<div class="fp-rel-extra" style="padding-left:10px">Bar = share of the $${vm.totalUsd.toFixed(0)} feature total; session cost is its share of this feature.</div>`
+    ? `<div class="fp-rel-extra" style="padding-left:10px">Bar = share of the $${vm.totalUsd.toFixed(0)} feature total; session cost is what it spent on this feature.</div>`
     : '';
   return `
   <div class="card">

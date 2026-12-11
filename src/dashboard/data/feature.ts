@@ -214,34 +214,17 @@ export function buildFeatureDetail(
   );
 
   // --- Shipped-output accounting (What shipped, header stats, event timeline) ---
-  // All commits + PRs across the feature's sessions, deduped, for derivation.
-  const allCommits: CommitInput[] = sessionIds.length === 0
-    ? []
-    : (db
-        .prepare(`SELECT commit_sha AS sha, MAX(subject) AS subject, MAX(repo) AS repo,
-                         MIN(authored_at) AS authoredAt, MAX(branch) AS branch
-                  FROM session_commits WHERE session_id IN (SELECT value FROM json_each(?))
-                  GROUP BY commit_sha`)
-        .all(JSON.stringify(sessionIds)) as CommitInput[]);
-  const allPrs = sessionIds.length === 0
-    ? []
-    : (db
-        .prepare(`SELECT DISTINCT repo, pr_number AS prNumber, pr_title AS title, pr_url AS url,
-                         pr_state AS state, merged_at AS mergedAt, head_branch AS headBranch
-                  FROM session_prs WHERE session_id IN (SELECT value FROM json_each(?))`)
-        .all(JSON.stringify(sessionIds)) as Array<KnownPrInput & { state: string }>);
-
+  const { allCommits, allPrs, prByNumber, assignment } = featureShipping(db, sessionIds);
+  // The feature's own priced events in the window, by session: what the
+  // receipt slices and what each session row shows.
+  const featureEvents = featureEventsBySession(db, sessionIds, opts.featureKey, startExpr);
   // One list of shipped PRs for the header, What shipped and the timeline:
   // squash-merged ones plus those GitHub reports merged.
   const dedup = dedupeCommits(allCommits, allPrs);
-  const prByNumber = new Map<number, ShippedPr>(
-    allPrs.map((p) => [p.prNumber, { repo: p.repo, prNumber: p.prNumber, title: p.title, url: p.url }])
-  );
-  const assignment = assignCommitsToPrs(allCommits, allPrs, prByNumber);
   // The feature's own spend in the window, so the receipt adds up to its total.
   const receipts = buildReceipts(db, sessionIds, {
     assignment,
-    eventsBySession: featureEventsBySession(db, sessionIds, opts.featureKey, startExpr),
+    eventsBySession: featureEvents,
   });
   const releases = deriveShipped(allCommits, prByNumber, allPrs, receipts.byPr);
   const receipt = receipts.totalUsd > 0
@@ -281,20 +264,18 @@ export function buildFeatureDetail(
   const status: 'opened' | 'closed' | 'stale' =
     mergedPrCount > 0 ? 'closed' : (lastActive && lastActive < staleBefore ? 'stale' : 'opened');
 
-  // A session's `cost` is its GLOBAL spend, which can exceed the feature total
-  // when the session also touched other features. Scale each session's cost so
-  // the ledger sums to the feature total (share ∝ global spend) — otherwise the
-  // "share of total" waterfall bar overflows and the numbers contradict the
-  // header. Scaling preserves the cost-desc ordering.
-  const globalSum = sessionsWithDateFallback.reduce((s, x) => s + x.cost, 0);
-  const scale = globalSum > 0 ? total / globalSum : 1;
+  // A session's row shows what it spent on this feature in the window (the
+  // same events the rollup counted), so the rows add up to the header and
+  // each one matches the receipt it opens. Sessions also on other features
+  // used to show their whole spend scaled down, a number no receipt had.
+  const spentHere = (id: string): number => (featureEvents.get(id) ?? []).reduce((a, e) => a + e.usd, 0);
   // Ledger commits: drop squash twins + release commits so the drill-down is the
   // real work, with the merged PRs shown separately on the row.
   const gitStates = sessionGitStates(db, sessionIds);
-  const ledgerSessions = sessionsWithDateFallback.map((s) => ({
+  const ledgerSessions = [...sessionsWithDateFallback].sort((a, b) => spentHere(b.sessionId) - spentHere(a.sessionId)).map((s) => ({
     ...s,
     gitState: gitStates.get(s.sessionId) ?? ('no-repo' as const),
-    cost: round2(s.cost * scale),
+    cost: round2(spentHere(s.sessionId)),
     commits: dedupeCommits(
       s.commits.map((c) => ({ sha: c.sha, subject: c.subject, authoredAt: null, repo: c.repo }))
     ).changeCommits.map((c) => ({ sha: c.sha, subject: c.subject, repo: c.repo })),
@@ -359,4 +340,39 @@ export function windowCoveringFeature(db: DatabaseType.Database, featureKey: str
   const need = row.ago + 1;
   if (need <= days) return null;
   return WINDOWS.find((w) => w >= need) ?? need;
+}
+
+/** The commits and PRs of a feature's sessions, and which shipped PR each
+ *  commit belongs to. The feature page and its PR receipts share it, so a
+ *  receipt slices spend exactly as the page did. */
+export function featureShipping(
+  db: DatabaseType.Database,
+  sessionIds: readonly string[]
+): {
+  allCommits: CommitInput[];
+  allPrs: Array<KnownPrInput & { state: string }>;
+  prByNumber: Map<number, ShippedPr>;
+  assignment: ReturnType<typeof assignCommitsToPrs>;
+} {
+  const ids = JSON.stringify([...new Set(sessionIds)]);
+  // All commits + PRs across the feature's sessions, deduped, for derivation.
+  const allCommits: CommitInput[] = sessionIds.length === 0
+    ? []
+    : (db
+        .prepare(`SELECT commit_sha AS sha, MAX(subject) AS subject, MAX(repo) AS repo,
+                         MIN(authored_at) AS authoredAt, MAX(branch) AS branch
+                  FROM session_commits WHERE session_id IN (SELECT value FROM json_each(?))
+                  GROUP BY commit_sha`)
+        .all(ids) as CommitInput[]);
+  const allPrs = sessionIds.length === 0
+    ? []
+    : (db
+        .prepare(`SELECT DISTINCT repo, pr_number AS prNumber, pr_title AS title, pr_url AS url,
+                         pr_state AS state, merged_at AS mergedAt, head_branch AS headBranch
+                  FROM session_prs WHERE session_id IN (SELECT value FROM json_each(?))`)
+        .all(ids) as Array<KnownPrInput & { state: string }>);
+  const prByNumber = new Map<number, ShippedPr>(
+    allPrs.map((p) => [p.prNumber, { repo: p.repo, prNumber: p.prNumber, title: p.title, url: p.url }])
+  );
+  return { allCommits, allPrs, prByNumber, assignment: assignCommitsToPrs(allCommits, allPrs, prByNumber) };
 }

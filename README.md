@@ -207,6 +207,8 @@ session's total. All figures are estimated.
 - The feature page shows each PR's figure in **What shipped**, with the
   other-commits and not-shipped parts below. A PR's figure covers the
   sessions on that page only.
+- Click a PR's figure in the dashboard for the calls behind it (see
+  [Receipts](#receipts)).
 
 ## Commands
 
@@ -826,6 +828,31 @@ window you picked.
 Sessions in Claude Code scratchpads and system temp folders count as one
 "Scratch folders" bucket rather than a project each. Worktree folders with no
 repo recorded count toward the project they were made in.
+
+### Receipts
+
+Click a cost to see what it's made of. Costs on session, feature, project and
+PR rows, and the totals at the top of the feature and project pages, open a
+receipt:
+
+- **A session** lists its calls oldest first: the time, the model, and which
+  subagent made each one. You also see the four token kinds and the cost. A
+  receipt opened from a feature, project or PR shows only the calls that count
+  toward it, adding up to the number you clicked, with a link to all of them.
+- **Open a call** to see the rate it was priced at and where that rate came
+  from. It also shows the cost of each token kind, the feature the call
+  counted toward, and the PR or commit it led to. Then open its lines in the
+  Claude Code transcript.
+- **How it was attributed** names the step that assigned the session's spend
+  to each feature, and lists the repo, branch, PR title and folder that step
+  saw. The step might be your override, the PR's title, or a guess from the
+  branch name.
+- **A feature or project** receipt groups its spend by session, attribution
+  step and model. **A PR** receipt lists the sessions and commits behind it.
+
+Claude Code deletes transcripts after `cleanupPeriodDays` (30 days by
+default). Older calls say **Transcript gone**. Their tokens and cost stay in
+the ledger. Receipts read the transcripts and never change them.
 
 ### Light / dark theme
 

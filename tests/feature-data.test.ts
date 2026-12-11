@@ -111,14 +111,20 @@ test('a "(#N)" commit whose PR GitHub reports open is not shipped; no merged PR 
   assert.equal(vm.releases[0]!.changeCommitCount, 1);
 });
 
-test('ledger session costs are scaled to sum to the feature total', () => {
+test("a session row shows what that session spent on this feature, not its whole spend", () => {
   const db = makeDb();
   const d = today(db);
-  // Feature total 60, but the session globally spent 100 (touched other features).
+  // The session spent 60 here and 40 on another feature.
   seedRollup(db, { date: d, sessionIds: 's1', cost: 60 });
   seedSession(db, 's1', 'x', `${d}T10:00:00Z`);
-  seedUsage(db, 'e1', 's1', 100);
+  const at = new Date().toISOString();
+  const ins = db.prepare(
+    `INSERT INTO usage_events (id, session_id, timestamp, model, estimated_cost_usd, source, inferred_feature_key, inferred_feature_name)
+     VALUES (?, 's1', ?, 'claude-opus', ?, 'jsonl', ?, ?)`
+  );
+  ins.run('e1', at, 60, 'feat-x', 'Feature X');
+  ins.run('e2', at, 40, 'other', 'Other');
   const vm = buildFeatureDetail(db, { featureKey: 'feat-x', days: 30 })!;
   assert.equal(vm.totalUsd, 60);
-  assert.equal(vm.sessions[0]!.cost, 60); // scaled from 100 → feature total
+  assert.equal(vm.sessions[0]!.cost, 60);
 });

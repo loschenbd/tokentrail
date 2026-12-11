@@ -1,0 +1,97 @@
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type DatabaseType from 'better-sqlite3';
+import type { FastifyInstance } from 'fastify';
+import { runMigrations } from '../src/db/migrations.js';
+import { _setDbForTest } from '../src/db/db.js';
+import { _setSettingsDirForTest } from '../src/lib/settings.js';
+import { resetConfigCache } from '../src/lib/config.js';
+import { seedDemoLedger } from '../src/demo/ledger.js';
+import { buildServer } from '../src/dashboard/server.js';
+
+const require = createRequire(import.meta.url);
+const Database = require('better-sqlite3') as typeof DatabaseType;
+
+// Today at / over the demo ledger, with a budget and plan limits, the way
+// `tokentrail demo` serves it.
+let app: FastifyInstance;
+let dir: string;
+const env = process.env.TOKENTRAIL_CONFIG;
+
+before(() => {
+  dir = mkdtempSync(join(tmpdir(), 'tt-today-route-'));
+  _setSettingsDirForTest(dir);
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ monthlyBudgetUsd: 600 }));
+  process.env.TOKENTRAIL_CONFIG = join(dir, 'config.json');
+  resetConfigCache();
+  const db = new Database(':memory:');
+  runMigrations(db);
+  seedDemoLedger(db, { now: new Date() });
+  _setDbForTest(db);
+  const soon = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+  const limits = {
+    session: { label: '5-hour', pct: 38, resetsAt: soon(2), severity: 'normal' },
+    weekly: { label: 'Weekly', pct: 84, resetsAt: soon(60), severity: 'warning' },
+    stale: false, fetchedAt: new Date().toISOString(),
+  };
+  app = buildServer({ defaultDays: 30, authToken: null, freshen: false, limits: async () => limits as never });
+});
+
+after(async () => {
+  await app.close();
+  _setDbForTest(null);
+  _setSettingsDirForTest(null);
+  if (env === undefined) delete process.env.TOKENTRAIL_CONFIG;
+  else process.env.TOKENTRAIL_CONFIG = env;
+  resetConfigCache();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('GET / (Today)', () => {
+  test('opens on the day in a sentence, its figures, then the trail', async () => {
+    const res = await app.inject({ url: '/' });
+    assert.equal(res.statusCode, 200);
+    const page = res.body;
+    const order = ['<div class="mast">', '<section class="figs"', '<section class="card trail-card"', "Today's burn paths"];
+    const at = order.map((s) => page.indexOf(s));
+    assert.ok(at.every((i) => i > 0), `missing: ${order.filter((_, i) => at[i]! < 0).join(', ')}`);
+    assert.deepEqual([...at].sort((a, b) => a - b), at, 'in that order');
+    assert.match(page, /<h1>\$[\d,.]+ so far today/);
+    assert.match(page, /<span class="est">estimated at list prices<\/span>/);
+    assert.match(page, /<p class="deck">(That&#39;s (above|below|in line with) a usual \w+day|A usual \w+day has spent under \$1)/);
+    // The demo has a usual weekday to draw: it never takes the day off on today's
+    // weekday, so the band (drawn when a usual day reaches $1) is always there.
+    assert.match(page, /<span class="lg-band"><\/span>a usual \w+day \(middle half of the last 8\)/);
+  });
+
+  test('the figures carry the budget and both plan limits', async () => {
+    const page = (await app.inject({ url: '/' })).body;
+    for (const k of ['Today', 'This week', 'Weekly limit', '5-hour window']) assert.match(page, new RegExp(`<span class="k">${k}</span>`));
+    assert.match(page, /<small> of \$600<\/small>/);
+    assert.equal((page.match(/<div class="gauge/g) ?? []).length, 3);
+  });
+
+  test('loads its script, and no longer draws the old strip or hero', async () => {
+    const page = (await app.inject({ url: '/' })).body;
+    assert.match(page, /<script src="\/static\/today\.js">/);
+    assert.match(page, /<script type="application\/json" id="day-trail-data">/);
+    assert.doesNotMatch(page, /Burn by hour|strip-stat|hero-card/);
+    assert.equal((await app.inject({ url: '/static/today.js' })).statusCode, 200);
+  });
+
+  test('the masthead reads the same without plan limits', async () => {
+    const bare = buildServer({ defaultDays: 30, authToken: null, freshen: false, limits: async () => { throw new Error('keychain locked'); } });
+    try {
+      const res = await bare.inject({ url: '/' });
+      assert.equal(res.statusCode, 200);
+      assert.doesNotMatch(res.body, /Weekly limit|5-hour window/);
+      assert.match(res.body, /<span class="k">This week<\/span>/);
+    } finally {
+      await bare.close();
+    }
+  });
+});

@@ -67,6 +67,31 @@ export type HourBurnPayload = Array<{
   projects: Array<{ name: string; usd: number; color: string }>;
 }>;
 
+/** A PR merged today, as a ◆ on Today's trail. Hours are local, since midnight. */
+export type TrailMerge = { h: number; usd: number; repo: string; number: number; title: string | null };
+
+/** A cache rebuilt today, as a ○ on the line. `usd` is the running total then; `costUsd` what the call cost. */
+export type TrailRebuildMark = {
+  h: number;
+  usd: number;
+  costUsd: number;
+  cause: 'idle_long' | 'idle_short' | 'trimmed' | 'other';
+  sessionId: string;
+};
+
+/** Today's trail (#day-trail-data): drawn by ui/day-trail-svg on the server and again in the browser. */
+export type DayTrailPayload = {
+  nowH: number;
+  totalUsd: number;
+  line: Array<[number, number]>;
+  band: { days: number; p25: number[]; median: number[]; p75: number[] } | null;
+  projection: { usd: number; low: number; high: number } | null;
+  merges: TrailMerge[];
+  rebuilds: TrailRebuildMark[];
+  /** The chart's takeaway, for screen readers. */
+  label: string;
+};
+
 /** A feature page's cost and activity chart (#feature-activity-data). */
 export type FeatureActivityPayload = {
   activeDays?: number;

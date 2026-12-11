@@ -174,8 +174,10 @@ const UPKEEP_TITLES = [
   'Answer a question about the API', 'Tidy the CI config', 'Read through an error report', 'Rename a confusing helper',
 ];
 for (let d = 58; d >= 1; d--) {
-  // A fixed pattern: no upkeep on about one day in three.
-  if (d % 3 === 1 || d % 7 === 0) continue;
+  // A fixed pattern: no upkeep on about one day in three, and a day off each
+  // week. The day off is never today's weekday, so Today has usual days to
+  // compare against.
+  if (d % 3 === 1 || (d + 1) % 7 === 0) continue;
   const project = d % 2 === 0 ? P.atlas : P.lanterns;
   SESSIONS.push({
     title: UPKEEP_TITLES[d % UPKEEP_TITLES.length]!, project, branch: 'main', daysAgo: d, hour: 8 + (d % 5),

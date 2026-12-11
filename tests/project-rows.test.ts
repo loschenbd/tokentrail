@@ -1,8 +1,24 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderProjectRows } from '../src/dashboard/render/project-rows.js';
-import { renderToday } from '../src/dashboard/render/today.js';
+import { renderToday, type TodayHead } from '../src/dashboard/render/today.js';
 import type { TodayVM } from '../src/dashboard/data/today.js';
+
+// The top of the page, quiet: no usual day yet, no limits, no budget.
+const head: TodayHead = {
+  now: new Date(2026, 11, 11, 14, 20),
+  trail: {
+    date: '2026-12-11', weekday: 'Thursday', nowH: 14 + 20 / 60, totalUsd: 28,
+    line: [[0, 0], [9, 0], [9, 5], [14 + 20 / 60, 28]],
+    band: null, usualByNow: null, projection: null, merges: [], rebuilds: [],
+  },
+  figures: {
+    week: { usd: 100, lastWeekUsd: 80, weekday: 'Thursday' },
+    month: { label: 'December', usd: 500, budget: null, lastMonth: { label: 'November', usd: 400 } },
+    weekly: null,
+    session: null,
+  },
+};
 
 const item = {
   key: 'research',
@@ -53,17 +69,15 @@ describe('renderToday project rows', () => {
       anomalies: [],
       hourly: [],
       projectFeatureMix: [],
-      paceUsd: null,
-      usualDayUsd: 0,
       shipped: { prCount: 0, commitCount: 0, items: [] },
     };
-    const html = renderToday(vm);
+    const html = renderToday(vm, head);
     for (const cls of ['rank', 'swatch', 'name-col', 'amt-col', 'subbar']) {
       assert.match(html, new RegExp(`class="${cls}`), `Today drifted: missing .${cls}`);
     }
   });
 
-  test('renders strip, sessions, and shipped modules', () => {
+  test('renders the hour bars, sessions, and shipped modules', () => {
     const vm: TodayVM = {
       todayUsd: 28, yesterdayUsd: 25, deltaPct: 13, sessionsToday: 2,
       topProjects: [item], anomalies: [],
@@ -73,7 +87,6 @@ describe('renderToday project rows', () => {
         projects: hour === 9 ? [{ name: 'Research', usd: 5, color: '#8b6f47' }] : []
       })),
       projectFeatureMix: [{ projectKey: 'research', features: [{ key: 'f', name: 'F', color: '#8b6f47', totalUsd: 17 }] }],
-      paceUsd: 41, usualDayUsd: 23,
       sessions: [{
         sessionId: 's1', title: 'deep research', projectName: 'Research',
         featureKey: 'research', startedAt: '09:02', endedAt: '10:14', usd: 11,
@@ -89,11 +102,9 @@ describe('renderToday project rows', () => {
         ],
       },
     };
-    const html = renderToday(vm);
-    assert.match(html, /class="strip/);
-    assert.match(html, /Burn by hour/i);
-    assert.match(html, /pace ~\$41/);
-    assert.match(html, /usual day \$23/);
+    const html = renderToday(vm, head);
+    // The bars are the trail card's "By hour" view, hidden until chosen.
+    assert.match(html, /<div id="hour-view" hidden><div class="strip">\s*<div class="hour-bars">/);
     assert.match(html, /Sessions today · 2/);
     assert.match(html, /09:02–10:14/);
     assert.match(html, /href="\/feature\/research"/);       // attributed → link
@@ -112,18 +123,17 @@ describe('renderToday project rows', () => {
     assert.match(html, /class="hour-seg" style="flex:5;background:#8b6f47"/);
   });
 
-  test('pace omitted when null', () => {
+  test('the old strip and hero card are gone: the masthead says it in a sentence', () => {
     const vm: TodayVM = {
       todayUsd: 28, yesterdayUsd: 25, deltaPct: 13, sessionsToday: 0,
       topProjects: [item], anomalies: [],
       hourly: Array.from({ length: 24 }, (_, hour) => ({ hour, usd: 0, projects: [] })),
       projectFeatureMix: [],
-      paceUsd: null, usualDayUsd: 23,
       sessions: [],
       shipped: { prCount: 0, commitCount: 0, items: [] },
     };
-    const html = renderToday(vm);
-    assert.doesNotMatch(html, /pace ~/);
-    assert.match(html, /usual day \$23/);
+    const html = renderToday(vm, head);
+    assert.doesNotMatch(html, /Burn by hour|strip-stat|hero-card|vs yesterday/);
+    assert.match(html, /<h1>\$28 so far today\.<\/h1>/);
   });
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import type { ClaudeLimits } from '../src/services/claude-limits.js';
-import { latestReadings, readingsSince, recordLimitReadings, type LimitReading } from '../src/services/limit-readings.js';
+import { latestExtras, latestReadings, readingsSince, recordLimitReadings, type LimitReading } from '../src/services/limit-readings.js';
 import { weeklyForecast, withWeeklyForecast } from '../src/services/limit-forecast.js';
 
 const H = 3_600_000;
@@ -68,16 +68,30 @@ describe('weeklyForecast', () => {
     const low = weeklyForecast({ now: half, weekly: { pct: 3, resetsAt: resetIso }, readings: [], windowCostUsd: 500 })!;
     assert.equal(low.usdPerPct, null);
   });
+
+  test("prices a point by Claude Code's share of the week when Anthropic reports it", () => {
+    // 25 points used, 80% of them by Claude Code: 20 points bought $500.
+    const f = weeklyForecast({ now: half, weekly: { pct: 25, resetsAt: resetIso }, readings: [], windowCostUsd: 500, claudeCodeShare: 80 })!;
+    assert.equal(f.claudeCodePct, 20);
+    assert.equal(f.usdPerPct, 25);
+    const none = weeklyForecast({ now: half, weekly: { pct: 25, resetsAt: resetIso }, readings: [], windowCostUsd: 500 })!;
+    assert.equal(none.claudeCodePct, null);
+    // Too few Claude Code points to price, even though the week has plenty.
+    const tiny = weeklyForecast({ now: half, weekly: { pct: 25, resetsAt: resetIso }, readings: [], windowCostUsd: 500, claudeCodeShare: 10 })!;
+    assert.equal(tiny.usdPerPct, null);
+  });
 });
 
 describe('limit readings', () => {
   let db: Database.Database;
   const T0 = RESET - 3 * D;
   const limits = (at: number, weekly: number, extra: Partial<ClaudeLimits> = {}): ClaudeLimits => ({
-    plan: 'Max 20x',
+    plan: 'Ultra',
     session: { label: '5-hour', pct: 10, resetsAt: new Date(at + 2 * H).toISOString(), severity: null },
     weekly: { label: 'Weekly', pct: weekly, resetsAt: resetIso, severity: null },
     models: [{ label: 'Fable', pct: 0, resetsAt: resetIso, severity: null }],
+    credits: null,
+    breakdown: null,
     fetchedAt: new Date(at).toISOString(),
     stale: false,
     note: null,
@@ -123,6 +137,45 @@ describe('limit readings', () => {
     close(out.forecast!.recent!.pctPerDay, 10);
     assert.equal(out.forecast!.windowCostUsd, 120);
     assert.equal(out.forecast!.usdPerPct, 3);
-    assert.equal(out.plan, 'Max 20x');
+    assert.equal(out.plan, 'Ultra');
+    assert.equal(out.forecast!.claudeCodePct, null);
+  });
+
+  test('withWeeklyForecast divides by the Claude Code share from the breakdown', () => {
+    const now = RESET - 3.5 * D;
+    db.prepare(
+      `INSERT INTO usage_events (id, session_id, timestamp, model, input_tokens, output_tokens, cache_read_tokens,
+         cache_write_tokens, estimated_cost_usd, source)
+       VALUES ('in', 's', ?, 'claude-opus-5-5', 0, 0, 0, 0, 120, 'jsonl')`
+    ).run(new Date(now - D).toISOString());
+    const out = withWeeklyForecast(db, limits(now, 40, {
+      breakdown: [{ key: 'claude_code', label: 'Claude Code', pct: 75 }, { key: 'chat', label: 'Chats', pct: 25 }],
+    }), now);
+    assert.equal(out.forecast!.claudeCodePct, 30);
+    assert.equal(out.forecast!.usdPerPct, 4);
+  });
+
+  test('stores product shares as share:<key> windows, and the plan and credits as extras', () => {
+    const credits = { enabled: true, usedUsd: 3.2, limitUsd: 20, pct: 16, currency: 'USD', disabledReason: null };
+    recordLimitReadings(db, limits(T0, 20, {
+      session: null,
+      credits,
+      breakdown: [{ key: 'claude_code', label: 'Claude Code', pct: 90 }, { key: 'chat', label: 'Chats', pct: 10 }],
+    }));
+    assert.deepEqual(
+      latestReadings(db).map((r) => [r.window, r.pct, r.resetsAt]),
+      [['model:Fable', 0, resetIso], ['share:chat', 10, resetIso], ['share:claude_code', 90, resetIso], ['weekly', 20, resetIso]]
+    );
+    const extras = latestExtras(db)!;
+    assert.equal(extras.plan, 'Ultra');
+    assert.deepEqual(extras.credits, credits);
+    assert.equal(extras.breakdown?.length, 2);
+    // Stale readings don't overwrite them.
+    recordLimitReadings(db, limits(T0 + H, 25, { stale: true, plan: 'Pro' }));
+    assert.equal(latestExtras(db)!.plan, 'Ultra');
+  });
+
+  test('latestExtras is null before any reading', () => {
+    assert.equal(latestExtras(db), null);
   });
 });

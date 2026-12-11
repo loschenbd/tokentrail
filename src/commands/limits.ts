@@ -1,7 +1,8 @@
 import type DatabaseType from 'better-sqlite3';
 import { getDb } from '../db/db.js';
 import { hiddenProjectPatterns, matchesHiddenPattern } from '../dashboard/lib/hidden-projects.js';
-import { latestReadings, readingsSince, type LimitReading } from '../services/limit-readings.js';
+import { latestExtras, latestReadings, readingsSince, SHARE_PREFIX, type LimitReading } from '../services/limit-readings.js';
+import type { UsageCredits } from '../services/claude-limits.js';
 import { claudeCodeCostSince, weeklyForecast, type PaceProjection } from '../services/limit-forecast.js';
 
 const usd = (n: number): string =>
@@ -24,6 +25,18 @@ function paceLine(label: string, p: PaceProjection, resetsAt: string): string {
     ? `runs out ${when(p.runsOutAt)}, ${span(Date.parse(resetsAt) - Date.parse(p.runsOutAt))} before the reset`
     : `about ${Math.round(p.projectedPct)}% by the reset`;
   return `  ${label.padEnd(18)}${pace.padStart(13)}  →  ${outcome}`;
+}
+
+// A window missing from the latest responses keeps its last row for 60 days
+// (an Ultra account's old 5-hour window, a retired per-model cap). Anything
+// this much older than the newest reading isn't in the responses any more.
+const GONE_MS = 2 * 60 * 60_000;
+
+function creditsLine(c: UsageCredits): string {
+  const money = (n: number): string => (c.currency === 'USD' ? usd(n) : `${n.toFixed(2)} ${c.currency}`);
+  const spent = c.limitUsd !== null ? `${money(c.usedUsd)} of ${money(c.limitUsd)}` : money(c.usedUsd);
+  const state = c.enabled ? '' : ` (off${c.disabledReason ? `: ${c.disabledReason.replace(/_/g, ' ')}` : ''})`;
+  return `  Usage credits     ${spent} this month${state}`;
 }
 
 type ProjectCost = { name: string; cost: number };
@@ -64,12 +77,19 @@ export function runLimits(opts: { top?: number } = {}): void {
     return;
   }
   const newest = Math.max(...latest.map((r) => Date.parse(r.fetchedAt)));
-  console.log(`Claude subscription limits, from the daemon's readings (latest change ${span(now - newest)} ago).`);
+  const current = latest.filter((r) => newest - Date.parse(r.fetchedAt) <= GONE_MS);
+  const windows = current.filter((r) => !r.window.startsWith(SHARE_PREFIX));
+  const extras = latestExtras(db);
+  const plan = extras?.plan ? ` (${extras.plan})` : '';
+  console.log(`Claude subscription limits${plan}, from the daemon's readings (latest change ${span(now - newest)} ago).`);
   console.log('');
   const label = (r: LimitReading): string =>
     r.window === 'session' ? '5-hour' : r.window === 'weekly' ? 'Weekly' : `${r.window.slice('model:'.length)} weekly`;
   const order = (r: LimitReading): number => (r.window === 'session' ? 0 : r.window === 'weekly' ? 1 : 2);
-  for (const r of [...latest].sort((a, b) => order(a) - order(b))) {
+  if (!windows.some((r) => r.window === 'session') && extras?.plan === 'Ultra') {
+    console.log(`  ${'5-hour'.padEnd(16)}  none on Ultra`);
+  }
+  for (const r of [...windows].sort((a, b) => order(a) - order(b))) {
     const reset = r.resetsAt ? Date.parse(r.resetsAt) : NaN;
     if (Number.isFinite(reset) && reset <= now) {
       console.log(`  ${label(r).padEnd(16)}  new window since the last reading`);
@@ -81,15 +101,32 @@ export function runLimits(opts: { top?: number } = {}): void {
     console.log(`  ${label(r).padEnd(16)}${`${Math.round(r.pct)}%`.padStart(5)}   ${resets}`.trimEnd());
   }
 
-  const weekly = latest.find((r) => r.window === 'weekly');
-  if (!weekly?.resetsAt || Date.parse(weekly.resetsAt) <= now) return;
-  const start = new Date(Date.parse(weekly.resetsAt) - 7 * 86_400_000).toISOString();
+  const weekly = windows.find((r) => r.window === 'weekly');
+  const live = !!weekly?.resetsAt && Date.parse(weekly.resetsAt) > now;
+  // Shares belong to the week they were read in.
+  const shares = live
+    ? current
+        .filter((r) => r.window.startsWith(SHARE_PREFIX) && r.resetsAt === weekly!.resetsAt)
+        .map((r) => ({ key: r.window.slice(SHARE_PREFIX.length), pct: r.pct }))
+        .sort((a, b) => b.pct - a.pct)
+    : [];
+  const shareLabel = (key: string): string =>
+    extras?.breakdown?.find((s) => s.key === key)?.label ?? key.replace(/_/g, ' ');
+  if (shares.length > 0) {
+    const shown = shares.filter((s) => s.pct >= 0.5);
+    console.log(`  ${'By product'.padEnd(16)}  ${shown.map((s) => `${shareLabel(s.key)} ${Math.round(s.pct)}%`).join(' · ')}`);
+  }
+  if (extras?.credits) console.log(creditsLine(extras.credits));
+
+  if (!live) return;
+  const start = new Date(Date.parse(weekly!.resetsAt!) - 7 * 86_400_000).toISOString();
   const windowCost = claudeCodeCostSince(db, start);
   const f = weeklyForecast({
     now,
-    weekly,
+    weekly: weekly!,
     readings: readingsSince(db, 'weekly', start),
     windowCostUsd: windowCost,
+    claudeCodeShare: shares.find((s) => s.key === 'claude_code')?.pct ?? null,
   });
   if (!f) return;
 
@@ -104,7 +141,11 @@ export function runLimits(opts: { top?: number } = {}): void {
     console.log(
       `  This window so far: ${usd(windowCost)} of Claude Code use at API prices, about ${usd(f.usdPerPct)} per 1% of the limit.`
     );
-    console.log('  The limit also counts claude.ai use, so each point may cover less Claude Code than that.');
+    if (f.claudeCodePct !== null) {
+      console.log(`  That's per point Claude Code used: ${f.claudeCodePct.toFixed(1)} of the week's ${Math.round(f.pct)}, by Anthropic's product breakdown.`);
+    } else {
+      console.log('  The limit also counts claude.ai use, so each point may cover less Claude Code than that.');
+    }
   }
 
   const projects = projectCosts(db, start);
@@ -120,7 +161,7 @@ export function runLimits(opts: { top?: number } = {}): void {
   for (const p of shown) {
     const share = p.cost / windowCost;
     console.log(
-      `  ${p.name.padEnd(width)}${`${Math.round(share * 100)}%`.padStart(5)}${usd(p.cost).padStart(12)}   ≈ ${(share * f.pct).toFixed(1)} points`
+      `  ${p.name.padEnd(width)}${`${Math.round(share * 100)}%`.padStart(5)}${usd(p.cost).padStart(12)}   ≈ ${(share * (f.claudeCodePct ?? f.pct)).toFixed(1)} points`
     );
   }
 }

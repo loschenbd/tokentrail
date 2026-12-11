@@ -26,6 +26,37 @@ const USAGE = {
   ],
 };
 
+// The shape of a real Ultra response (2026-12-09), with made-up numbers.
+const ULTRA = {
+  five_hour: null,
+  seven_day: { utilization: 42, utilization_precise: 41.6, resets_at: '2026-12-14T08:59:59.678554+00:00' },
+  seven_day_opus: null,
+  extra_usage: { is_enabled: true, monthly_limit: 2000, used_credits: 325, utilization: 16, currency: 'USD',
+    decimal_places: 2, disabled_reason: null },
+  limits: [
+    { kind: 'weekly_all', group: 'weekly', percent: 42, percent_precise: 41.6, severity: 'normal',
+      resets_at: '2026-12-14T08:59:59.678554+00:00', scope: null, is_active: true },
+    { kind: 'weekly_scoped', group: 'weekly', percent: 0, percent_precise: 0, severity: 'normal',
+      resets_at: '2026-12-14T09:00:00+00:00', scope: { model: { id: null, display_name: 'Fable' }, surface: null },
+      is_active: false },
+  ],
+  spend: {
+    used: { amount_minor: 325, currency: 'USD', exponent: 2 },
+    limit: { amount_minor: 2000, currency: 'USD', exponent: 2 },
+    percent: 16, enabled: true,
+  },
+  seven_day_breakdown: {
+    as_of: '2026-12-09T20:10:22.705837+00:00',
+    window_started_at: '2026-12-07T08:59:59.678554+00:00',
+    rows: [
+      { key: 'claude_code', display_name: 'Claude Code', percent: 90, percent_of_limit: 37 },
+      { key: 'chat', display_name: 'Chats', percent: 8, percent_of_limit: 3 },
+      { key: 'cowork', display_name: 'Cowork', percent: 2, percent_of_limit: 1 },
+      { key: 'other', display_name: 'Other', percent: 0, percent_of_limit: 0 },
+    ],
+  },
+};
+
 describe('parseUsage', () => {
   test('reads the session, weekly and per-model windows from `limits`', () => {
     const u = parseUsage(USAGE)!;
@@ -47,6 +78,46 @@ describe('parseUsage', () => {
     assert.equal(u.session?.severity, null);
   });
 
+  test('Ultra: no 5-hour window is normal; precise percents win', () => {
+    const u = parseUsage(ULTRA)!;
+    assert.equal(u.session, null);
+    assert.deepEqual(u.weekly, { label: 'Weekly', pct: 41.6, resetsAt: '2026-12-14T08:59:59.678Z', severity: 'normal' });
+    assert.deepEqual(u.models.map((m) => [m.label, m.pct]), [['Fable', 0]]);
+  });
+
+  test('reads usage credits in dollars, preferring the spend block', () => {
+    assert.deepEqual(parseUsage(ULTRA)!.credits, {
+      enabled: true, usedUsd: 3.25, limitUsd: 20, pct: 16.25, currency: 'USD', disabledReason: null,
+    });
+    // Without `spend`, extra_usage's minor units are scaled by decimal_places.
+    const { spend: _s, ...noSpend } = ULTRA;
+    assert.deepEqual(parseUsage(noSpend)!.credits, {
+      enabled: true, usedUsd: 3.25, limitUsd: 20, pct: 16.25, currency: 'USD', disabledReason: null,
+    });
+  });
+
+  test('usage credits switched off keep the reason; absent ones read as not reported', () => {
+    const off = { ...ULTRA, spend: undefined,
+      extra_usage: { ...ULTRA.extra_usage, is_enabled: false, used_credits: 0, disabled_reason: 'out_of_credits' } };
+    const c = parseUsage(off)!.credits!;
+    assert.equal(c.enabled, false);
+    assert.equal(c.usedUsd, 0);
+    assert.equal(c.disabledReason, 'out_of_credits');
+    assert.equal(parseUsage(USAGE)!.credits, null);
+    assert.equal(parseUsage({ ...ULTRA, spend: null, extra_usage: { is_enabled: true } })!.credits, null);
+  });
+
+  test("reads each product's share of the week", () => {
+    assert.deepEqual(parseUsage(ULTRA)!.breakdown, [
+      { key: 'claude_code', label: 'Claude Code', pct: 90 },
+      { key: 'chat', label: 'Chats', pct: 8 },
+      { key: 'cowork', label: 'Cowork', pct: 2 },
+      { key: 'other', label: 'Other', pct: 0 },
+    ]);
+    assert.equal(parseUsage(USAGE)!.breakdown, null);
+    assert.equal(parseUsage({ ...ULTRA, seven_day_breakdown: { rows: [{ key: 'x' }] } })!.breakdown, null);
+  });
+
   test('returns null when neither window is present', () => {
     assert.equal(parseUsage({}), null);
     assert.equal(parseUsage(null), null);
@@ -55,10 +126,11 @@ describe('parseUsage', () => {
 });
 
 describe('planLabel', () => {
-  test('names Max tiers by multiplier', () => {
-    assert.equal(planLabel('max', 'default_claude_max_20x'), 'Max 20x');
-    assert.equal(planLabel('max', 'default_claude_max_5x'), 'Max 5x');
+  test('uses the names from the 2026-10-30 rename: 20x is Ultra, 5x is Max', () => {
+    assert.equal(planLabel('max', 'default_claude_max_20x'), 'Ultra');
+    assert.equal(planLabel('max', 'default_claude_max_5x'), 'Max');
     assert.equal(planLabel('max', null), 'Max');
+    assert.equal(planLabel('ultra', null), 'Ultra');
   });
   test('capitalizes other plans and drops empties', () => {
     assert.equal(planLabel('pro', 'default_claude_ai'), 'Pro');
@@ -75,7 +147,7 @@ describe('parseCredentials', () => {
       claudeAiOauth: { accessToken: 'tok', refreshToken: 'r', expiresAt: 1_800_000_000_000,
         subscriptionType: 'max', rateLimitTier: 'default_claude_max_20x' },
     });
-    assert.deepEqual(parseCredentials(raw), { accessToken: 'tok', expiresAt: 1_800_000_000_000, plan: 'Max 20x' });
+    assert.deepEqual(parseCredentials(raw), { accessToken: 'tok', expiresAt: 1_800_000_000_000, plan: 'Ultra' });
   });
   test('null for API-key setups, missing tokens and junk', () => {
     assert.equal(parseCredentials(JSON.stringify({ mcpOAuth: {} })), null);

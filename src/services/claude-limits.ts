@@ -37,11 +37,33 @@ export type LimitWindow = {
   severity: string | null;  // Anthropic's own rating ("normal", …) when given
 };
 
+// Usage credits (formerly "extra usage"): the dollars a subscription spends
+// past its limits, against a monthly spend limit. The only real money on a
+// subscription; everything inside the limits is unmetered.
+export type UsageCredits = {
+  enabled: boolean;
+  usedUsd: number;               // this calendar month's spend
+  limitUsd: number | null;       // the monthly spend limit, when one is set
+  pct: number | null;            // usedUsd as a share of limitUsd, 0–100
+  currency: string;
+  disabledReason: string | null; // Anthropic's code when off ("out_of_credits")
+};
+
+// Each product's share of this week's usage. Shares of one limit, not
+// separate quotas.
+export type ProductShare = {
+  key: string;    // "claude_code", "chat", "cowork", "other"
+  label: string;  // "Claude Code"
+  pct: number;    // share of the week's usage so far, 0–100
+};
+
 export type ClaudeLimits = {
-  plan: string | null;            // "Max 20x"
-  session: LimitWindow | null;    // the 5-hour window
+  plan: string | null;            // "Ultra"
+  session: LimitWindow | null;    // the 5-hour window; Ultra accounts have none
   weekly: LimitWindow | null;
   models: LimitWindow[];          // per-model weekly caps ("Fable")
+  credits: UsageCredits | null;   // null when the response doesn't carry them
+  breakdown: ProductShare[] | null;
   fetchedAt: string | null;       // when these numbers were read; null if never
   stale: boolean;                 // the latest refresh failed; numbers are from fetchedAt
   note: string | null;            // why, when stale
@@ -49,14 +71,18 @@ export type ClaudeLimits = {
 
 export type ClaudeCredentials = { accessToken: string; expiresAt: number | null; plan: string | null };
 
-type UsageWindows = Pick<ClaudeLimits, 'session' | 'weekly' | 'models'>;
+type UsageWindows = Pick<ClaudeLimits, 'session' | 'weekly' | 'models' | 'credits' | 'breakdown'>;
 
+// Anthropic renamed the plans on 2026-10-30: Max 20x became Ultra and Max 5x
+// became plain Max. Credentials still say subscriptionType "max" with a
+// rateLimitTier of "default_claude_max_20x" (checked 2026-12-09), so the
+// name comes from the tier.
 export function planLabel(subscriptionType: string | null | undefined, rateLimitTier: string | null | undefined): string | null {
   const sub = (subscriptionType ?? '').trim().toLowerCase();
   if (!sub) return null;
   if (sub === 'max') {
-    const mult = /(\d+)x/.exec(rateLimitTier ?? '')?.[1];
-    return mult ? `Max ${mult}x` : 'Max';
+    const mult = Number(/(\d+)x/.exec(rateLimitTier ?? '')?.[1]);
+    return mult >= 20 ? 'Ultra' : 'Max';
   }
   return sub[0]!.toUpperCase() + sub.slice(1);
 }
@@ -92,12 +118,60 @@ function iso(v: unknown): string | null {
 function legacyWindow(label: string, v: unknown): LimitWindow | null {
   if (typeof v !== 'object' || v === null) return null;
   const o = v as Record<string, unknown>;
-  const pct = num(o.utilization);
+  const pct = num(o.utilization_precise) ?? num(o.utilization);
   return pct === null ? null : { label, pct, resetsAt: iso(o.resets_at), severity: null };
+}
+
+// { amount_minor: 2000, exponent: 2 } → 20
+function money(v: unknown): number | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const o = v as Record<string, unknown>;
+  const minor = num(o.amount_minor);
+  const exp = num(o.exponent);
+  return minor === null || exp === null ? null : minor / 10 ** exp;
+}
+
+// From `extra_usage`, whose amounts are in minor units (`decimal_places`),
+// preferring the newer `spend` block's explicit amounts when it has them.
+// Field names are reverse-engineered (CodexBar documents the same ones), so
+// anything missing reads as "not reported" rather than zero.
+export function parseCredits(json: unknown): UsageCredits | null {
+  if (typeof json !== 'object' || json === null) return null;
+  const o = json as Record<string, any>;
+  const x = o.extra_usage;
+  if (typeof x !== 'object' || x === null) return null;
+  const scale = 10 ** (num(x.decimal_places) ?? 2);
+  const minor = (v: unknown): number | null => { const n = num(v); return n === null ? null : n / scale; };
+  const usedUsd = money(o.spend?.used) ?? minor(x.used_credits);
+  if (usedUsd === null) return null;
+  const limitUsd = money(o.spend?.limit) ?? minor(x.monthly_limit);
+  const enabled = x.is_enabled === true;
+  return {
+    enabled,
+    usedUsd,
+    limitUsd: limitUsd !== null && limitUsd > 0 ? limitUsd : null,
+    pct: limitUsd !== null && limitUsd > 0 ? (usedUsd / limitUsd) * 100 : null,
+    currency: str(x.currency) ?? 'USD',
+    disabledReason: enabled ? null : str(x.disabled_reason),
+  };
+}
+
+export function parseBreakdown(json: unknown): ProductShare[] | null {
+  if (typeof json !== 'object' || json === null) return null;
+  const rows = (json as Record<string, any>).seven_day_breakdown?.rows;
+  if (!Array.isArray(rows)) return null;
+  const shares: ProductShare[] = [];
+  for (const r of rows) {
+    const key = str(r?.key);
+    const pct = num(r?.percent);
+    if (key && pct !== null) shares.push({ key, label: str(r.display_name) ?? key, pct });
+  }
+  return shares.length ? shares : null;
 }
 
 // Prefers the structured `limits` list; falls back to the older five_hour /
 // seven_day / seven_day_<model> fields. Null when neither window is present.
+// A missing 5-hour window is normal: Ultra accounts don't have one.
 export function parseUsage(json: unknown): UsageWindows | null {
   if (typeof json !== 'object' || json === null) return null;
   const o = json as Record<string, any>;
@@ -108,7 +182,7 @@ export function parseUsage(json: unknown): UsageWindows | null {
   if (Array.isArray(o.limits)) {
     for (const l of o.limits) {
       if (typeof l !== 'object' || l === null) continue;
-      const pct = num(l.percent);
+      const pct = num(l.percent_precise) ?? num(l.percent);
       if (pct === null) continue;
       const w = (label: string): LimitWindow => ({ label, pct, resetsAt: iso(l.resets_at), severity: str(l.severity) });
       if (l.kind === 'session') session = w('5-hour');
@@ -128,7 +202,7 @@ export function parseUsage(json: unknown): UsageWindows | null {
     }
   }
   if (!session && !weekly) return null;
-  return { session, weekly, models };
+  return { session, weekly, models, credits: parseCredits(o), breakdown: parseBreakdown(o) };
 }
 
 export async function readKeychainCredentials(): Promise<ClaudeCredentials | null> {
@@ -221,8 +295,11 @@ export class ClaudeLimitsMonitor {
     const s = this.current;
     if (!s) return null;
     const now = this.deps.now();
-    return { ...s, session: resetIfPassed(s.session, now), weekly: resetIfPassed(s.weekly, now),
-      models: s.models.map((m) => resetIfPassed(m, now)!) };
+    const weekly = resetIfPassed(s.weekly, now);
+    return { ...s, session: resetIfPassed(s.session, now), weekly,
+      models: s.models.map((m) => resetIfPassed(m, now)!),
+      // The shares describe the week that just ended once it resets.
+      breakdown: weekly !== s.weekly ? null : s.breakdown };
   }
 
   private async refresh(): Promise<void> {
@@ -266,6 +343,8 @@ export class ClaudeLimitsMonitor {
       session: prev?.session ?? null,
       weekly: prev?.weekly ?? null,
       models: prev?.models ?? [],
+      credits: prev?.credits ?? null,
+      breakdown: prev?.breakdown ?? null,
       fetchedAt: prev?.fetchedAt ?? null,
       stale: true,
       note,

@@ -174,6 +174,7 @@ tokentrail sessions    # List sessions by cost to scan for attribution.
 tokentrail agents      # What subagents and Workflow runs cost beside the main thread.
 tokentrail context     # What carrying context costs: cache reads, rebuilds, cost by size.
 tokentrail limits      # Claude subscription windows, the weekly forecast, use by project.
+tokentrail statusline  # A one-line Claude Code statusline (--print-config sets it up).
 tokentrail pricing     # Show the Claude rates costs are estimated with (refresh, set, unset).
 tokentrail commits     # Capture or show git commits authored per session.
 tokentrail prs         # Capture or show GitHub PRs linked to each session.
@@ -374,6 +375,47 @@ If you'd rather wire the hook by hand, copy `examples/claude-settings.example
 .json` to the target repo's `.claude/settings.json` and replace
 `/ABSOLUTE/PATH/TO/tokentrail/src/hooks/session-end.sh` with the actual path
 on your machine.
+
+### `tokentrail statusline`
+
+A Claude Code statusline drawn from the daemon's ledger (figures made up):
+
+```
+Trail maps · session ~$3.20 (agents ~$1.10) · today ~$42.10 · 5h 24% · wk 41% (16 pts under pace) · cache 22m (rebuild ~$0.85)
+```
+
+From left: the feature this session's latest work counts toward; the
+session's cost, including its subagents and Workflow runs (Claude Code's own
+figure until the session is ingested); today's spend, as on the menu bar;
+the 5-hour and weekly limits, with how far the week is ahead of or under an
+even pace; the prompt cache's time left and what letting it go cold would
+cost (the cached tokens at the write price, less the read price). The top
+limit alert, when there is one, leads the line. `~$` marks every figure as
+an estimate. Narrow terminals get shorter forms first, then lose the
+feature, the cache, today and the session, in that order.
+
+`tokentrail statusline --print-config` prints the `statusLine` block for
+`~/.claude/settings.json`. Tokentrail doesn't edit the file. An existing
+statusline is kept with `--chain '<your command>'`: it runs on the same input,
+its output stays on top, and this line goes under it.
+
+**A limit feed that doesn't call Anthropic.** Claude Code passes its
+statusline the 5-hour and weekly windows (Pro, Max and Ultra, after a
+session's first response). The command hands them to the daemon, which
+stores them as limit readings and, while they keep arriving, asks Anthropic's
+usage endpoint every 15 minutes instead of every 3. The endpoint still
+supplies the model caps, usage credits and product shares. An idle session
+keeps repeating its last numbers, so a reading lower than the one held for
+the same window is ignored.
+
+**Cheap to run.** The command opens no database and never ingests. It makes
+one loopback request with an 800 ms limit, sends the token only after the
+port answers as your own daemon, and prints `—` when it has nothing to say.
+The daemon refreshes the ledger at most every 30 seconds however often the
+statusline runs, so start it first (the menu-bar app does). The command
+ignores the open project's `.env`. Claude Code redraws the line after each
+response and when the cache expires. For a countdown that ticks between
+responses, add `"refreshInterval": 30`.
 
 ## Cursor integration
 

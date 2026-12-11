@@ -45,6 +45,7 @@ export async function runDashboard(opts: DashboardOptions): Promise<void> {
       try { alertSettings = readSettings().alerts; } catch { alertSettings = { runOut: true, useItOrLoseIt: false, reset: false }; }
       return withLimitAlerts(getDb(), withWeeklyForecast(getDb(), l, now), now, alertSettings);
     },
+    observeLimits: (windows, at) => limits.observe(windows, at),
   });
   try {
     await app.listen({ port: opts.port, host: '127.0.0.1' });

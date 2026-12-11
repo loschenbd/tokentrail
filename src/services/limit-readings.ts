@@ -81,38 +81,52 @@ export type LimitExtras = {
   breakdown: ProductShare[] | null;
 };
 
+type WindowReading = { pct: number; resetsAt: string | null };
+
+// Inserts the windows that changed (or went an hour unrecorded), keeps the
+// week's peak in limit_weeks, and prunes old readings. Caller holds the
+// transaction.
+function storeWindows(
+  db: DatabaseType.Database,
+  windows: Array<[string, WindowReading]>,
+  fetchedAt: string,
+  week: { pct: number; resetsAt: string; claudeCodeShare: number | null } | null,
+): void {
+  const last = db.prepare(
+    `SELECT fetched_at AS fetchedAt, pct, resets_at AS resetsAt FROM limit_readings
+     WHERE window = ? ORDER BY fetched_at DESC LIMIT 1`
+  );
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO limit_readings (window, fetched_at, pct, resets_at) VALUES (?, ?, ?, ?)`
+  );
+  const at = Date.parse(fetchedAt);
+  for (const [window, w] of windows) {
+    const prev = last.get(window) as { fetchedAt: string; pct: number; resetsAt: string | null } | undefined;
+    // Never write behind a newer reading: the two sources can arrive out of order.
+    if (prev && Date.parse(prev.fetchedAt) >= at) continue;
+    const changed = !prev || prev.pct !== w.pct || prev.resetsAt !== w.resetsAt;
+    if (changed || at - Date.parse(prev.fetchedAt) >= KEEP_HOURLY_MS) {
+      insert.run(window, fetchedAt, w.pct, w.resetsAt);
+    }
+  }
+  if (week) {
+    db.prepare(UPSERT_WEEK).run({
+      key: weekKey(week.resetsAt), resetsAt: week.resetsAt, pct: week.pct, share: week.claudeCodeShare, at: fetchedAt,
+    });
+  }
+  db.prepare(`DELETE FROM limit_readings WHERE fetched_at < ?`).run(
+    new Date(at - KEEP_DAYS * 86_400_000).toISOString()
+  );
+}
+
 /** Stores a fresh reading. Never throws: the readings only feed the forecast. */
 export function recordLimitReadings(db: DatabaseType.Database, l: ClaudeLimits): void {
   if (l.stale || !l.fetchedAt) return;
   try {
-    const last = db.prepare(
-      `SELECT fetched_at AS fetchedAt, pct, resets_at AS resetsAt FROM limit_readings
-       WHERE window = ? ORDER BY fetched_at DESC LIMIT 1`
-    );
-    const insert = db.prepare(
-      `INSERT OR IGNORE INTO limit_readings (window, fetched_at, pct, resets_at) VALUES (?, ?, ?, ?)`
-    );
-    const at = Date.parse(l.fetchedAt);
     db.transaction(() => {
-      for (const [window, w] of windowsOf(l)) {
-        const prev = last.get(window) as { fetchedAt: string; pct: number; resetsAt: string | null } | undefined;
-        const changed = !prev || prev.pct !== w.pct || prev.resetsAt !== w.resetsAt;
-        if (changed || at - Date.parse(prev.fetchedAt) >= KEEP_HOURLY_MS) {
-          insert.run(window, l.fetchedAt, w.pct, w.resetsAt);
-        }
-      }
-      if (l.weekly?.resetsAt) {
-        db.prepare(UPSERT_WEEK).run({
-          key: weekKey(l.weekly.resetsAt),
-          resetsAt: l.weekly.resetsAt,
-          pct: l.weekly.pct,
-          share: l.breakdown?.find((s) => s.key === 'claude_code')?.pct ?? null,
-          at: l.fetchedAt,
-        });
-      }
-      db.prepare(`DELETE FROM limit_readings WHERE fetched_at < ?`).run(
-        new Date(at - KEEP_DAYS * 86_400_000).toISOString()
-      );
+      storeWindows(db, windowsOf(l), l.fetchedAt!, l.weekly?.resetsAt
+        ? { pct: l.weekly.pct, resetsAt: l.weekly.resetsAt, claudeCodeShare: l.breakdown?.find((s) => s.key === 'claude_code')?.pct ?? null }
+        : null);
       const extras: LimitExtras = { fetchedAt: l.fetchedAt!, plan: l.plan, credits: l.credits ?? null, breakdown: l.breakdown ?? null };
       db.prepare(
         `INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
@@ -120,6 +134,31 @@ export function recordLimitReadings(db: DatabaseType.Database, l: ClaudeLimits):
     })();
   } catch {
     // A locked or older database: the forecast falls back to the week's pace.
+  }
+}
+
+/**
+ * Stores the 5-hour and weekly windows Claude Code hands its statusline.
+ * Only those two: the plan, credits, product shares and model caps still
+ * come from the usage endpoint. Never throws.
+ */
+export function recordWindowReadings(
+  db: DatabaseType.Database,
+  r: { session: WindowReading | null; weekly: WindowReading | null },
+  fetchedAt: string,
+): void {
+  const windows: Array<[string, WindowReading]> = [];
+  if (r.session) windows.push(['session', r.session]);
+  if (r.weekly) windows.push(['weekly', r.weekly]);
+  if (windows.length === 0) return;
+  try {
+    db.transaction(() => {
+      storeWindows(db, windows, fetchedAt, r.weekly?.resetsAt
+        ? { pct: r.weekly.pct, resetsAt: r.weekly.resetsAt, claudeCodeShare: null }
+        : null);
+    })();
+  } catch {
+    // As above.
   }
 }
 

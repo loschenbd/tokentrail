@@ -36,6 +36,7 @@ describe('settings', () => {
       hiddenProjects: [],
       pricing: { autoRefresh: false },
       alerts: { runOut: false, useItOrLoseIt: true, reset: true },
+      mutedAnomalyKinds: ['cache_rebuild'],
       network: { offline: true, claudeLimits: false, cursorCloud: true },
     };
     writeSettings(next);

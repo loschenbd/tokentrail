@@ -110,7 +110,13 @@ export async function seedLedger(db: DatabaseType.Database): Promise<void> {
     `INSERT INTO anomalies (kind, date, feature_key, session_id, amount, baseline, multiplier, reason)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   );
-  an.run('runaway_agent', localDay(new Date()), null, 'sess-alpha-1111', 3.5, 0.7, 5, `general-purpose "${RUNAWAY_REASON_TASK}" · $4, 5.0× a typical big run.`);
+  an.run('runaway_agent', localDay(new Date()), null, 'sess-alpha-1111', 3.5, 0.7, 5, `general-purpose "${RUNAWAY_REASON_TASK}" · $3.50, ~$2.80 above a typical big run (5.0×).`);
+  // Mechanical waste carries its severity, the extra and the evidence behind it.
+  db.prepare(
+    `UPDATE anomalies SET severity = 'high', extra_usd = 2.8, first_seen_at = ?, last_seen_at = ?,
+            evidence_json = '{"runId":"agent-1","runKind":"subagent","agents":1,"othersFlagged":0}'
+     WHERE kind = 'runaway_agent'`
+  ).run(new Date().toISOString(), new Date().toISOString());
   an.run('burning_feature', localDay(new Date()), 'quiet', null, 9, 0, Number.POSITIVE_INFINITY, 'quiet — $9 this week (new this period).');
   an.run('burning_feature', localDay(new Date()), 'alpha', null, 8.25, 2, 4.1, 'alpha — $8 this week, up from $2.');
 

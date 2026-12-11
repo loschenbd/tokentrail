@@ -489,7 +489,7 @@ tokentrail pricing     # Show the Claude rates costs are estimated with (refresh
 tokentrail commits     # Capture or show git commits authored per session.
 tokentrail prs         # Capture GitHub PRs per session, or show one session's PRs and receipt.
 tokentrail label       # Set, clear, or list per-session feature overrides.
-tokentrail anomaly     # List, dismiss, or restore anomalies (also doable inline on the dashboard).
+tokentrail anomaly     # List, dismiss, snooze, or restore anomalies, or mute a kind (dismiss and restore also inline on the dashboard).
 tokentrail attribute   # Show how attribution would bucket a given (repo, branch).
 tokentrail sync        # Sync the latest ledger entries to Notion.
 tokentrail export      # Write the ledger as a FinOps FOCUS CSV (--focus).
@@ -641,7 +641,8 @@ transcript, at Anthropic's published API rates:
   costliest runs by what they were asked to do. A subagent started by a
   forked skill is named after the skill, such as `/code-review (forked
   skill)`. A run that costs several times your typical big run of its kind
-  is flagged as a `runaway_agent` anomaly in the dashboard and menu bar.
+  is flagged as a `runaway_agent` anomaly, priced as its cost above that run
+  (see [Anomalies](#anomalies)).
 - **Context.** Every call re-sends the whole conversation. On a cache hit
   that's billed as cache reads, and when the cache has expired or been
   invalidated the whole context is written again at the cache-write rate.
@@ -652,7 +653,9 @@ transcript, at Anthropic's published API rates:
   - **cache rebuilds**: calls that re-wrote most of a 100k+ context. Each
     is grouped by what came before it: an idle gap that outlived the 5-minute
     or 1-hour cache, a compaction or trim, or neither (a model, setting or
-    instruction change).
+    instruction change). Past a floor, the last 7 days' rebuilds become a
+    `cache_rebuild` anomaly priced against a warm cache (see
+    [Anomalies](#anomalies)).
   - the sessions where context cost the most
 
 Rates change, so they're dated. Tokentrail ships a rate card
@@ -829,7 +832,7 @@ Tools (all read-only):
 | `top_features` | The features that cost the most over N days. |
 | `feature_detail` | One feature: daily spend, models, branches, what shipped, top sessions. |
 | `claude_limits` | The Claude subscription windows, the plan, each product's share of the week, usage credits, the weekly-limit forecast, limit alerts, and use by project. |
-| `active_anomalies` | Open anomalies (spike days, burning features, hot sessions, runaway agents). |
+| `active_anomalies` | Open anomalies (spike days, burning features, hot sessions, meter drift) and mechanical waste (runaway agents, cache rebuilds), each with its severity, state, extra and fix. |
 | `explain_cost` | Why a day or a feature cost what it did: ranked sessions, models, features, sources. |
 
 Privacy defaults:
@@ -1228,7 +1231,8 @@ burn days. Click it for:
   is redrawn from the baseline with a day/value tooltip).
 - Today / Yesterday / Last 7d / Last 30d totals, a 30-day per-project
   breakdown with an expandable tail, and a `⚠ Worth a look` row that links
-  to `/worth-a-look` when there are active anomalies.
+  to `/worth-a-look` when there are current anomalies (see
+  [Anomalies](#anomalies)).
 - **Running now**: the live Claude Code sessions, with their cost so far,
   the last hour, and each prompt cache's countdown and rebuild cost (see
   [Running now](#running-now)).
@@ -1268,18 +1272,50 @@ daemon up across reboots; manage it with `launchctl unload`/`load` on
 
 Anomalies are recomputed at the end of every `tokentrail rollup` and surfaced
 both in the dashboard sidebar / `/worth-a-look` page and in Notion (`Anomaly` /
-`Anomaly reason` columns + the weekly digest page). Dismiss or restore one
-with:
+`Anomaly reason` columns + the weekly digest page). There are two sorts:
+
+- **Unusual spend**: a day well above the prior week's typical day
+  (`spike_day`), a feature spending much faster than the week before
+  (`burning_feature`), one session past the cost threshold (`hot_session`),
+  and a weekly limit that buys less than it used to (`meter_drift`, see
+  [Meter audit](#meter-audit)).
+- **Mechanical waste**, priced as what a mechanical fix would have saved
+  (`extraUsd`) and given with the fix:
+  - `runaway_agent`: a subagent or Workflow run that cost several times
+    your typical big run of its kind; the extra is its cost above that run.
+  - `cache_rebuild`: over the last 7 days, calls that wrote a large context
+    to the cache again instead of reading it, after a pause past the cache
+    lifetime, a resume, or a change of model or settings mid-session. The
+    extra is the write rate minus the read rate on the part of the context
+    that was already cached. Compaction's rewrite is left out, since it
+    shrinks the context on purpose. It needs at least 3 rebuilds and $5
+    extra.
+
+Each anomaly has a **severity**: high when its dollar impact is at least $50
+and a tenth of a typical week's spend, medium at $10 and 3%, low below
+that. It keeps its row while it's detected: **new** when first seen this
+week, **raised** when its severity went up, **settled** when a rollup no
+longer finds it (then cleared after 30 days), and **reopened** when it comes
+back. A dismissed cache-rebuild or burning-feature finding returns if it
+reopens or rises; a dismissed day stays dismissed.
+
+The menu bar and Today count only current anomalies: medium or high, not
+muted, and dated in the last 7 days or raised or reopened in them.
+`/worth-a-look` and `tokentrail anomaly list` show every active one, low
+included.
 
 ```
 tokentrail anomaly dismiss <id>
-tokentrail anomaly restore <id>
+tokentrail anomaly snooze <id> [--days 7]   # hidden until then; comes back on its own
+tokentrail anomaly restore <id>             # undoes a dismiss or a snooze
+tokentrail anomaly mute cache_rebuild       # leave a kind out of the menu bar and Today
+tokentrail anomaly unmute cache_rebuild
 ```
 
 Or click the inline `dismiss` / `restore` button on each row in
-`/worth-a-look`; toggle **Show dismissed** in the header to see the dismissed
-rows alongside the active ones. Dismissed anomalies survive future rollup
-runs.
+`/worth-a-look`; toggle **Show dismissed** in the header to see dismissed and
+snoozed rows alongside the active ones. `anomaly list --json` and the MCP
+`active_anomalies` tool carry each one's severity, state, extra and fix.
 
 ### Meter audit
 

@@ -55,17 +55,25 @@ function renderRow(a: WorthALookVM['items'][number]): string {
   const href = a.featureKey
     ? `/feature/${encodeURIComponent(a.featureKey)}`
     : a.kind === 'meter_drift' ? '/meter' : null;
+  const sessionLink = (id: string) =>
+    `<a class="sha" href="/session/${encodeURIComponent(id)}">${escapeHtml(id.slice(0, 8))}…</a>`;
+  const sessions = a.sessions.length > 0 ? a.sessions : a.sessionId ? [a.sessionId] : [];
   const target = href
     ? `<a href="${escapeHtml(href)}">${escapeHtml(a.featureKey ?? 'meter audit')}</a>`
-    : (a.sessionId ? `<span class="sha">${escapeHtml(a.sessionId.slice(0, 8))}…</span>` : '');
+    : sessions.slice(0, 3).map(sessionLink).join(' ');
   const action = a.dismissed ? 'restore' : 'dismiss';
   const dismissedClass = a.dismissed ? ' dismissed' : '';
+  // Severity and where it is in its life, under the kind: "high · new".
+  const status = [a.severity, a.state === 'ongoing' ? null : a.state, a.snoozedUntil ? `snoozed to ${a.snoozedUntil.slice(0, 10)}` : null]
+    .filter(Boolean)
+    .join(' · ');
+  const fix = a.fix ? `<br><span class="muted">${escapeHtml(a.fix)}</span>` : '';
   return `
-    <div class="anomaly-row anomaly-full${dismissedClass}" data-anomaly-id="${a.id}">
+    <div class="anomaly-row anomaly-full${dismissedClass}" data-anomaly-id="${a.id}" data-severity="${a.severity}">
       <span class="anomaly-date">${escapeHtml(a.date)}</span>
-      <span class="anomaly-kind">${escapeHtml(a.kind)}</span>
+      <span class="anomaly-kind">${escapeHtml(a.kind)}<br>${escapeHtml(status)}</span>
       <span class="anomaly-target">${target}</span>
-      <span class="anomaly-reason">${escapeHtml(a.reason)}</span>
+      <span class="anomaly-reason">${escapeHtml(a.reason)}${fix}</span>
       <button type="button" class="anomaly-action" data-action="${action}">${action}</button>
     </div>
   `;

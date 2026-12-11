@@ -1,6 +1,14 @@
-import { ANOMALY, ANOMALY_KIND_PRIORITY, type AnomalyKind } from '../../config/anomaly.js';
+import {
+  ANOMALY,
+  ANOMALY_KIND_PRIORITY,
+  CURRENT_DAYS,
+  SEVERITY,
+  type AnomalyKind,
+  type Severity,
+} from '../../config/anomaly.js';
 import { median, percentile, percentileExcluding } from '../lib/stats.js';
 import type { AgentRun } from './agent-costs.js';
+import type { RebuildCall, RebuildCause } from './context-costs.js';
 import type { MeterComparison } from './meter-audit.js';
 
 export type DailyTotal = { date: string; total: number };
@@ -20,6 +28,8 @@ export type AnomalyInput = {
   labeledWorkUnitBranches: Set<string>;
   agentRuns?: AgentRun[];              // 30-day window
   meter?: MeterComparison | null;      // latest closed week vs the weeks before
+  rebuilds?: RebuildCall[];            // ANOMALY.cacheRebuild.windowDays window
+  today?: string;                      // local date the rolling windows end on
 };
 
 export type DetectedAnomaly = {
@@ -31,6 +41,13 @@ export type DetectedAnomaly = {
   baseline: number;
   multiplier: number;
   reason: string;
+  // The dollars severity is judged on (see severityOf).
+  impact_usd: number;
+  // Mechanical waste only: what a mechanical fix would have saved. Null for
+  // spend changes, which may be work worth doing.
+  extra_usd: number | null;
+  // The sessions and counts behind it, stored as JSON.
+  evidence: Record<string, unknown> | null;
 };
 
 export function detectAnomalies(input: AnomalyInput): DetectedAnomaly[] {
@@ -40,8 +57,107 @@ export function detectAnomalies(input: AnomalyInput): DetectedAnomaly[] {
   out.push(...detectHotSessions(input.sessions, input.labeledWorkUnitBranches));
   out.push(...detectRunawayAgents(input.agentRuns ?? []));
   out.push(...detectMeterDrift(input.meter ?? null));
+  out.push(...detectCacheRebuilds(input.rebuilds ?? [], input.today ?? isoTodayUtc()));
   return out;
 }
+
+/** low, medium or high: a tier needs its dollar floor and its share of a typical week. */
+export function severityOf(impactUsd: number, weeklySpendUsd: number): Severity {
+  const clears = (t: { floorUsd: number; shareOfWeek: number }) =>
+    impactUsd >= Math.max(t.floorUsd, t.shareOfWeek * weeklySpendUsd);
+  if (clears(SEVERITY.high)) return 'high';
+  if (clears(SEVERITY.medium)) return 'medium';
+  return 'low';
+}
+
+export type AnomalyState = 'reopened' | 'raised' | 'new' | 'ongoing' | 'settled';
+
+type LifecycleRow = {
+  date: string;
+  first_seen_at: string | null;
+  raised_at: string | null;
+  reopened_at: string | null;
+  resolved_at: string | null;
+};
+
+/** Where an anomaly is in its life, as of `now`; the most recent change wins. */
+export function anomalyState(row: LifecycleRow, now: Date = new Date()): AnomalyState {
+  if (row.resolved_at) return 'settled';
+  const recent = (iso: string | null) => iso !== null && now.getTime() - Date.parse(iso) < CURRENT_DAYS * 86_400_000;
+  if (recent(row.reopened_at)) return 'reopened';
+  if (recent(row.raised_at)) return 'raised';
+  if (recent(row.first_seen_at) && recent(`${row.date}T23:59:59`)) return 'new';
+  return 'ongoing';
+}
+
+// What a cache rebuild's main cause was, in words.
+const REBUILD_WHEN: Record<Exclude<RebuildCause, 'trimmed'>, string> = {
+  idle_short: 'after 5–60 minutes idle',
+  idle_long: 'after over an hour idle, or a resume',
+  other: 'with no pause, after a model or setting change',
+};
+
+/** A plain fix for a mechanical-waste finding, or null for a spend change. */
+export function fixFor(kind: string, evidence: Record<string, unknown> | null): string | null {
+  if (kind === 'cache_rebuild') {
+    return evidence?.mainCause === 'other'
+      ? 'Changing model or settings mid-session re-writes the cache; change them at the start of a session.'
+      : 'A pause past the cache lifetime re-sends the whole context at the write rate. Compact before a long break, or start fresh when the old context is not needed.';
+  }
+  if (kind === 'runaway_agent') {
+    return 'Open the session to see what the run did; a narrower brief keeps a run in bounds.';
+  }
+  return null;
+}
+
+// Calls that re-wrote a large context instead of reading it, over the
+// window: one finding, priced as the extra over a warm cache. Compaction is
+// left out (it rewrites a smaller context on purpose).
+export function detectCacheRebuilds(calls: RebuildCall[], today: string): DetectedAnomaly[] {
+  const { floorUsd, minRebuilds, windowDays } = ANOMALY.cacheRebuild;
+  const counted = calls.filter((c) => c.cause !== 'trimmed');
+  const extra = counted.reduce((s, c) => s + (c.costUsd - c.warmUsd), 0);
+  const warm = counted.reduce((s, c) => s + c.warmUsd, 0);
+  if (counted.length < minRebuilds || extra < floorUsd) return [];
+
+  const bySession = new Map<string, { sessionId: string; rebuilds: number; extraUsd: number }>();
+  const byCause = new Map<string, { rebuilds: number; extraUsd: number }>();
+  for (const c of counted) {
+    const s = bySession.get(c.sessionId) ?? { sessionId: c.sessionId, rebuilds: 0, extraUsd: 0 };
+    s.rebuilds++;
+    s.extraUsd += c.costUsd - c.warmUsd;
+    bySession.set(c.sessionId, s);
+    const k = byCause.get(c.cause) ?? { rebuilds: 0, extraUsd: 0 };
+    k.rebuilds++;
+    k.extraUsd += c.costUsd - c.warmUsd;
+    byCause.set(c.cause, k);
+  }
+  const mainCause = [...byCause.entries()].sort((a, b) => b[1].extraUsd - a[1].extraUsd)[0]![0] as Exclude<RebuildCause, 'trimmed'>;
+  const sessions = [...bySession.values()].sort((a, b) => b.extraUsd - a.extraUsd);
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return [{
+    kind: 'cache_rebuild',
+    date: today,
+    feature_key: null,
+    session_id: null,
+    amount: extra,
+    baseline: warm,
+    multiplier: warm > 0 ? (extra + warm) / warm : 9999,
+    impact_usd: extra,
+    extra_usd: extra,
+    evidence: {
+      windowDays,
+      rebuilds: counted.length,
+      mainCause,
+      byCause: Object.fromEntries([...byCause.entries()].map(([k, v]) => [k, { rebuilds: v.rebuilds, extraUsd: round2(v.extraUsd) }])),
+      sessions: sessions.slice(0, 5).map((s) => ({ ...s, extraUsd: round2(s.extraUsd) })),
+    },
+    reason: `${plural(counted.length, 'cache rebuild')} in ${plural(sessions.length, 'session')} over ${windowDays} days cost `
+      + `~$${extra.toFixed(2)} more than a warm cache would have; most came ${REBUILD_WHEN[mainCause]}.`,
+  }];
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 // A closed week whose points bought markedly less Claude Code use than the
 // weeks before. Worded as a correlation: Anthropic doesn't publish how it
@@ -58,6 +174,10 @@ function detectMeterDrift(c: MeterComparison | null): DetectedAnomaly[] {
     amount: c.week.usdPerPoint!,
     baseline: c.baselineUsdPerPoint,
     multiplier: c.baselineUsdPerPoint / c.week.usdPerPoint!,
+    // A rate, not dollars at stake: it stays low, and the meter page has it.
+    impact_usd: 0,
+    extra_usd: null,
+    evidence: null,
     reason: `A point of the weekly limit bought ${usd(c.week.usdPerPoint!)} of Claude Code use in the week to ${day}, `
       + `${Math.round(-c.change * 100)}% less than the ${c.baselineWeeks} weeks before (${usd(c.baselineUsdPerPoint)}). `
       + 'Estimated; see `tokentrail meter` for the model mix and cache split.',
@@ -95,6 +215,7 @@ function detectRunawayAgents(runs: AgentRun[]): DetectedAnomaly[] {
         ? `Workflow ${run.id} (${run.agents} agent${run.agents === 1 ? '' : 's'})`
         : `${run.agentType ?? 'Subagent'} "${run.description ?? run.id.slice(0, 8)}"`;
     const more = others > 0 ? ` +${others} more` : '';
+    const extra = run.cost - baseline;
     return {
       kind: 'runaway_agent' as const,
       date: run.date,
@@ -103,7 +224,10 @@ function detectRunawayAgents(runs: AgentRun[]): DetectedAnomaly[] {
       amount: run.cost,
       baseline,
       multiplier: mult,
-      reason: `${what} · $${Math.round(run.cost)}, ${mult.toFixed(1)}× a typical big run${more}.`,
+      impact_usd: extra,
+      extra_usd: extra,
+      evidence: { runId: run.id, runKind: run.kind, agents: run.agents, othersFlagged: others },
+      reason: `${what} · $${Math.round(run.cost)}, ~$${Math.round(extra)} above a typical big run (${mult.toFixed(1)}×)${more}.`,
     };
   });
 }
@@ -129,6 +253,9 @@ function detectSpikeDays(daily: DailyTotal[]): DetectedAnomaly[] {
       amount: day.total,
       baseline,
       multiplier: mult,
+      impact_usd: day.total - baseline,
+      extra_usd: null,
+      evidence: null,
       reason: `$${Math.round(day.total)} — ${mult.toFixed(1)}× the prior week's typical day.`,
     });
   }
@@ -150,6 +277,9 @@ function detectBurningFeatures(rows: FeatureWeekly[]): DetectedAnomaly[] {
       amount: r.thisWeek,
       baseline: r.priorWeek,
       multiplier: mult,
+      impact_usd: r.thisWeek - r.priorWeek,
+      extra_usd: null,
+      evidence: null,
       reason: r.priorWeek === 0
         ? `${r.featureKey} — $${Math.round(r.thisWeek)} this week (new this period).`
         : `${r.featureKey} — $${Math.round(r.thisWeek)} this week, up from $${Math.round(r.priorWeek)}.`,
@@ -187,6 +317,9 @@ function detectHotSessions(
       amount: s.cost,
       baseline,
       multiplier: mult,
+      impact_usd: s.cost - baseline,
+      extra_usd: null,
+      evidence: null,
       reason: `\`${idShort}…\` · $${Math.round(s.cost)} in one session.`,
     });
   }

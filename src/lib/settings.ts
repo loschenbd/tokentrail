@@ -32,6 +32,10 @@ export type Settings = {
     autoRefresh: boolean;
   };
   alerts: AlertSettings;
+  // Anomaly kinds (config/anomaly.ts) left out of the menu bar's count and
+  // Today. The Worth a look page still lists them. `tokentrail anomaly mute
+  // <kind>` and `unmute` edit this. Absent means none.
+  mutedAnomalyKinds?: string[];
   // What Tokentrail may contact (lib/network.ts). `tokentrail network
   // <switch> on|off` edits these; every call site reads them live.
   network: {
@@ -56,6 +60,7 @@ const DEFAULTS: Settings = {
   hiddenProjects: [],
   pricing: { autoRefresh: true },
   alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+  mutedAnomalyKinds: [],
   network: { offline: false, claudeLimits: true, cursorCloud: false },
 };
 
@@ -149,6 +154,10 @@ function mergeWithDefaults(parsed: unknown): Settings {
     for (const k of ['offline', 'claudeLimits', 'cursorCloud'] as const) {
       if (typeof n[k] === 'boolean') merged.network[k] = n[k] as boolean;
     }
+  }
+  const muted = (parsed as { mutedAnomalyKinds?: unknown }).mutedAnomalyKinds;
+  if (Array.isArray(muted)) {
+    merged.mutedAnomalyKinds = [...new Set(muted.filter((k): k is string => typeof k === 'string' && k.length > 0))];
   }
   const hidden = (parsed as { hiddenProjects?: unknown }).hiddenProjects;
   if (Array.isArray(hidden)) {

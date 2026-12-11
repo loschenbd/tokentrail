@@ -1,10 +1,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildServer } from '../src/dashboard/server.js';
 import { getDb, closeDb } from '../src/db/db.js';
+import { _setSettingsDirForTest, readSettings, writeSettings } from '../src/lib/settings.js';
 
 // Test harness: each test gets its own real temp-file SQLite DB via
 // TRACKER_DB_PATH (the in-memory `:memory:` route would conflict with the
@@ -157,6 +158,78 @@ describe('POST /api/anomalies/:id/restore', () => {
       assert.equal(res.statusCode, 400);
     } finally {
       await app.close();
+      t.restore();
+    }
+  });
+
+  test('also brings back a snoozed anomaly', async () => {
+    const t = withTempDb();
+    const app = buildServer({ defaultDays: 30, authToken: null });
+    try {
+      const id = insertAnomaly({ dismissed: false });
+      getDb().prepare(`UPDATE anomalies SET snoozed_until = '2099-01-01T00:00:00Z' WHERE id = ?`).run(id);
+      const res = await app.inject({ method: 'POST', url: `/api/anomalies/${id}/restore` });
+      assert.equal(res.statusCode, 204);
+      const row = getDb().prepare('SELECT snoozed_until FROM anomalies WHERE id = ?').get(id) as { snoozed_until: string | null };
+      assert.equal(row.snoozed_until, null);
+    } finally {
+      await app.close();
+      t.restore();
+    }
+  });
+});
+
+describe('findings on the dashboard', () => {
+  function insertFinding(o: { kind: string; extra?: number; evidence?: object; snoozed?: string; severity?: string }): number {
+    const today = (getDb().prepare(`SELECT date('now','localtime') AS d`).get() as { d: string }).d;
+    const info = getDb().prepare(
+      `INSERT INTO anomalies (kind, date, feature_key, session_id, amount, baseline, multiplier, reason,
+                              severity, extra_usd, evidence_json, first_seen_at, last_seen_at, snoozed_until)
+       VALUES (?, ?, NULL, NULL, 12, 0.5, 25, 'r-' || ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now'), ?)`,
+    ).run(o.kind, today, o.kind, o.severity ?? 'medium', o.extra ?? null, o.evidence ? JSON.stringify(o.evidence) : null, o.snoozed ?? null);
+    return Number(info.lastInsertRowid);
+  }
+
+  test('Worth a look shows severity, state, the fix and the sessions behind a finding', async () => {
+    const t = withTempDb();
+    const app = buildServer({ defaultDays: 30, authToken: null });
+    try {
+      insertFinding({
+        kind: 'cache_rebuild', extra: 11.5,
+        evidence: { mainCause: 'idle_short', sessions: [{ sessionId: 'aaaa1111-0000', rebuilds: 3, extraUsd: 8 }, { sessionId: 'bbbb2222-0000', rebuilds: 1, extraUsd: 3.5 }] },
+      });
+      insertFinding({ kind: 'spike_day', snoozed: '2099-01-01T00:00:00Z' });
+      const page = (await app.inject({ url: '/worth-a-look' })).body;
+      assert.match(page, /medium · new/);
+      assert.match(page, /Compact before a long break/);
+      assert.match(page, /href="\/session\/aaaa1111-0000"/);
+      assert.match(page, /href="\/session\/bbbb2222-0000"/);
+      assert.doesNotMatch(page, /r-spike_day/, 'snoozed rows wait for Show dismissed');
+      assert.match(page, /Show dismissed \(1\)/);
+      const all = (await app.inject({ url: '/worth-a-look?showDismissed=1' })).body;
+      assert.match(all, /snoozed to 2099-01-01/);
+    } finally {
+      await app.close();
+      t.restore();
+    }
+  });
+
+  test("the menu bar leaves out kinds muted in settings.json", async () => {
+    const t = withTempDb();
+    const dir = mkdtempSync(join(tmpdir(), 'tokentrail-anom-settings-'));
+    _setSettingsDirForTest(dir);
+    const app = buildServer({ defaultDays: 30, authToken: null });
+    try {
+      insertFinding({ kind: 'cache_rebuild', extra: 11.5 });
+      insertFinding({ kind: 'spike_day', severity: 'high' });
+      const count = async () => (JSON.parse((await app.inject({ url: '/api/today' })).body) as { anomalyCount: number }).anomalyCount;
+      assert.equal(await count(), 2);
+      writeSettings({ ...readSettings(), mutedAnomalyKinds: ['spike_day'] });
+      assert.equal(await count(), 1);
+    } finally {
+      await app.close();
+      _setSettingsDirForTest(null);
+      rmSync(dir, { recursive: true, force: true });
       t.restore();
     }
   });

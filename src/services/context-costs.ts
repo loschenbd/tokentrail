@@ -2,7 +2,8 @@ import type DatabaseType from 'better-sqlite3';
 import type { CostParts } from '../lib/cost.js';
 import type { RateBook } from '../lib/rate-book.js';
 import { loadRateBook } from '../db/model-rates.js';
-import { costPartsOfRow, type CostedRow } from '../db/reprice.js';
+import { costOfRow, costPartsOfRow, type CostedRow } from '../db/reprice.js';
+import type { UsageIteration } from '../lib/cost.js';
 import { eventsVisiblePredicate, hiddenFeatureKeys } from '../dashboard/lib/hidden-projects.js';
 
 // What context size costs in Claude Code. Every call re-sends the whole
@@ -94,6 +95,98 @@ export function rebuildCause(
   if (gap > SHORT_TTL_MS) return 'idle_short';
   if (cur.promptTokens < prev.promptTokens * TRIM_SHARE) return 'trimmed';
   return 'other';
+}
+
+export type RebuildCall = {
+  sessionId: string;
+  agentId: string | null;
+  at: string;
+  cause: RebuildCause;
+  // What the call cost, and what it would have cost had the context it
+  // re-wrote been read from a warm cache.
+  costUsd: number;
+  warmUsd: number;
+};
+
+/**
+ * Every rebuild (see REBUILD) since `since`, priced against a warm cache.
+ * A warm cache could have served what the thread's previous call sent, so
+ * only that much of the write counts as re-paid; the rest is new content.
+ * When the previous call is past the lookback (a resume), the whole write
+ * counts. A thread's first call ever builds its context, so it isn't one.
+ */
+export function rebuildCalls(
+  db: DatabaseType.Database,
+  opts: { since: Date; now?: Date; book?: RateBook; hidden?: string[] }
+): RebuildCall[] {
+  const book = opts.book ?? loadRateBook(db);
+  const sinceMs = opts.since.getTime();
+  const since = opts.since.toISOString();
+  const until = (opts.now ?? new Date()).toISOString();
+  const hidden = opts.hidden ?? [];
+  const visible = hidden.length > 0 ? eventsVisiblePredicate(hidden, hiddenFeatureKeys(db, hidden)) : '1=1';
+  const rows = db
+    .prepare(
+      `SELECT session_id, agent_id, timestamp, model, input_tokens, output_tokens, cache_write_tokens,
+              cache_write_1h_tokens, cache_read_tokens, speed, inference_geo, web_search_requests,
+              refusal_category, iterations_json, estimated_cost_usd
+       FROM usage_events
+       WHERE source = 'jsonl' AND timestamp >= ? AND timestamp <= ? AND ${visible}
+       ORDER BY session_id, COALESCE(agent_id, ''), timestamp`
+    )
+    .all(new Date(sinceMs - LOOKBACK_MS).toISOString(), until) as Row[];
+  const earlier = db.prepare(
+    `SELECT 1 FROM usage_events
+     WHERE source = 'jsonl' AND session_id = ? AND COALESCE(agent_id, '') = ? AND timestamp < ? LIMIT 1`
+  );
+
+  const out: RebuildCall[] = [];
+  let prev: { thread: string; timestamp: string; promptTokens: number } | null = null;
+  for (const row of rows) {
+    const thread = `${row.session_id}\u0000${row.agent_id ?? ''}`;
+    const promptTokens = row.input_tokens + row.cache_read_tokens + row.cache_write_tokens;
+    const before = prev?.thread === thread ? prev : null;
+    prev = { thread, timestamp: row.timestamp, promptTokens };
+    if (row.timestamp < since) continue;
+    if (promptTokens < REBUILD.minPromptTokens || row.cache_write_tokens < promptTokens * REBUILD.minWriteShare) continue;
+    if (!before && !earlier.get(row.session_id, row.agent_id ?? '', row.timestamp)) continue;
+    const servable = before ? Math.min(before.promptTokens, row.cache_read_tokens + row.cache_write_tokens) : promptTokens;
+    const repaid = Math.min(row.cache_write_tokens, Math.max(0, servable - row.cache_read_tokens));
+    if (repaid <= 0) continue;
+    out.push({
+      sessionId: row.session_id,
+      agentId: row.agent_id,
+      at: row.timestamp,
+      cause: rebuildCause(before, { timestamp: row.timestamp, promptTokens }),
+      costUsd: costOfRow(row, book),
+      warmUsd: costOfRow(warmed(row, repaid), book),
+    });
+  }
+  return out;
+}
+
+// The row as it would have been had `tokens` of its cache writes been reads,
+// taken from each cache lifetime in proportion. With per-attempt iterations,
+// the attempt that wrote the most carries the change.
+function warmed(row: CostedRow, tokens: number): CostedRow {
+  const shift = (read: number, write: number, write1h: number) => {
+    const n = Math.min(tokens, write);
+    const n1h = write > 0 ? Math.round((n * write1h) / write) : 0;
+    return { read: read + n, write: write - n, write1h: write1h - n1h };
+  };
+  const s = shift(row.cache_read_tokens, row.cache_write_tokens, row.cache_write_1h_tokens);
+  let iterations = row.iterations_json;
+  if (iterations) {
+    const its = JSON.parse(iterations) as UsageIteration[];
+    const i = its.reduce((best, it, j) => (it.cacheWriteTokens > its[best]!.cacheWriteTokens ? j : best), 0);
+    const it = its[i];
+    if (it) {
+      const t = shift(it.cacheReadTokens, it.cacheWriteTokens, it.cacheWrite1hTokens ?? 0);
+      its[i] = { ...it, cacheReadTokens: t.read, cacheWriteTokens: t.write, cacheWrite1hTokens: t.write1h };
+      iterations = JSON.stringify(its);
+    }
+  }
+  return { ...row, cache_read_tokens: s.read, cache_write_tokens: s.write, cache_write_1h_tokens: s.write1h, iterations_json: iterations };
 }
 
 /**

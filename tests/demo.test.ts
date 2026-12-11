@@ -8,7 +8,15 @@ import type DatabaseType from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import { _setDbForTest } from '../src/db/db.js';
 import { runRollup } from '../src/commands/rollup.js';
-import { DEMO_HIDDEN_PATTERN, demoCacheReports, demoLimits, seedDemoLedger, writeDemoTranscripts } from '../src/demo/ledger.js';
+import {
+  DEMO_HIDDEN_PATTERN,
+  demoCacheReports,
+  demoLimits,
+  seedDemoFindingStates,
+  seedDemoLedger,
+  writeDemoTranscripts,
+} from '../src/demo/ledger.js';
+import { buildWorthALook } from '../src/dashboard/data/worth-a-look.js';
 import { buildRunning, RUNNING_IDLE_MS } from '../src/dashboard/data/running.js';
 import { DEMO_MARKER, prepareDemoDir, runDemo } from '../src/commands/demo.js';
 import { readFileSync } from 'node:fs';
@@ -91,6 +99,25 @@ describe('the demo ledger covers the edge states', () => {
 
   test("the app's own rules find an anomaly", () => {
     assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM anomalies WHERE dismissed_at IS NULL`).n > 0);
+  });
+
+  test('both kinds of mechanical waste, priced: a runaway subagent and cache rebuilds', () => {
+    const waste = db
+      .prepare(`SELECT kind, severity, extra_usd AS extra FROM anomalies WHERE kind IN ('runaway_agent', 'cache_rebuild') ORDER BY kind`)
+      .all() as Array<{ kind: string; severity: string; extra: number }>;
+    assert.deepEqual(waste.map((w) => w.kind), ['cache_rebuild', 'runaway_agent']);
+    for (const w of waste) assert.ok(w.extra > 5, `${w.kind} is priced`);
+    // One loud, one quiet: the menu bar counts the runaway, only Worth a look lists the rebuilds.
+    assert.deepEqual(waste.map((w) => w.severity), ['low', 'high']);
+  });
+
+  test('findings in every state after the demo step', () => {
+    seedDemoFindingStates(db, NOW);
+    const items = buildWorthALook(db, { showDismissed: true, hidden: [DEMO_HIDDEN_PATTERN], now: NOW }).items;
+    const states = new Set(items.map((i) => i.state));
+    for (const s of ['new', 'raised', 'reopened', 'ongoing']) assert.ok(states.has(s as never), `a ${s} finding`);
+    assert.ok(items.some((i) => i.snoozedUntil !== null), 'a snoozed finding');
+    assert.ok(items.some((i) => i.dismissed && i.snoozedUntil === null), 'a dismissed finding');
   });
 
   test('a feature last worked on before the 30-day window', () => {

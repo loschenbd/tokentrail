@@ -41,13 +41,23 @@ function insertRollup(db: Database.Database, params: {
   );
 }
 
-function insertAnomaly(db: Database.Database, opts: { date: string; dismissed: boolean; featureKey?: string; amount?: number }) {
+function insertAnomaly(
+  db: Database.Database,
+  opts: { date: string; dismissed: boolean; featureKey?: string; amount?: number; severity?: string | null }
+) {
   // Vary feature_key so the (kind, date, feature_key, session_id) dedupe
-  // index in src/db/schema.ts doesn't reject the 2nd/3rd insert.
+  // index in src/db/schema.ts doesn't reject the 2nd/3rd insert. Medium by
+  // default: the menubar counts medium and high only.
   db.prepare(
-    `INSERT INTO anomalies (kind, date, feature_key, session_id, amount, baseline, multiplier, reason, dismissed_at)
-     VALUES ('feature_spike', ?, ?, NULL, ?, 1, 10, '10x baseline', ?)`
-  ).run(opts.date, opts.featureKey ?? 'feat-x', opts.amount ?? 10, opts.dismissed ? "2026-06-16T00:00:00Z" : null);
+    `INSERT INTO anomalies (kind, date, feature_key, session_id, amount, baseline, multiplier, reason, dismissed_at, severity)
+     VALUES ('feature_spike', ?, ?, NULL, ?, 1, 10, '10x baseline', ?, ?)`
+  ).run(
+    opts.date,
+    opts.featureKey ?? 'feat-x',
+    opts.amount ?? 10,
+    opts.dismissed ? "2026-06-16T00:00:00Z" : null,
+    opts.severity === undefined ? 'medium' : opts.severity
+  );
 }
 
 describe('buildToday', () => {
@@ -330,6 +340,23 @@ describe('buildToday — menubar summary', () => {
     assert.equal(res.anomalyCount, 2);
     assert.equal(res.topAnomaly!.amount, 399);
     assert.equal(res.topAnomaly!.reason, '10x baseline');
+  });
+
+  test('the menubar counts current findings only: high leads, low and muted kinds are left out', () => {
+    const db = makeDb();
+    const today = (db.prepare(`SELECT date('now','localtime') AS d`).get() as { d: string }).d;
+    insertAnomaly(db, { date: today, dismissed: false, featureKey: 'm1', amount: 300 });
+    insertAnomaly(db, { date: today, dismissed: false, featureKey: 'h1', amount: 80, severity: 'high' });
+    insertAnomaly(db, { date: today, dismissed: false, featureKey: 'l1', amount: 900, severity: 'low' });
+    insertAnomaly(db, { date: today, dismissed: false, featureKey: 'n1', amount: 950, severity: null });
+    const res = buildToday(db, { baseUrl: BASE });
+    assert.equal(res.anomalyCount, 2);
+    assert.equal(res.topAnomaly!.amount, 80);
+    assert.equal(res.topAnomaly!.severity, 'high');
+
+    const muted = buildToday(db, { baseUrl: BASE, muted: ['feature_spike'] });
+    assert.equal(muted.anomalyCount, 0);
+    assert.equal(muted.topAnomaly, null);
   });
 
   test('topAnomaly is null when nothing is active', () => {

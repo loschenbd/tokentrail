@@ -43,7 +43,7 @@ import { pkgRoot } from '../lib/pkg-root.js';
 import { buildSettingsVM } from './data/settings.js';
 import { renderSettings } from './render/settings.js';
 import { readSettings, writeSettings, type Settings } from '../lib/settings.js';
-import { hiddenProjectPatterns } from './lib/hidden-projects.js';
+import { hiddenProjectPatterns, mutedAnomalyKinds } from './lib/hidden-projects.js';
 import { allowedHostsFromEnv, hostAllowed, HOST_DENIED } from './lib/host-check.js';
 import { getLLMClient } from '../lib/llm.js';
 import { saveBudgetConfig, type BudgetPatch, type SourceBudgets } from '../lib/config.js';
@@ -371,7 +371,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   app.get('/api/today', async (_req, reply) => {
     if (opts.freshen !== false) freshenIfStale();
-    const today = buildToday(getDb(), { hidden: hiddenProjectPatterns(), baseUrl });
+    const today = buildToday(getDb(), { hidden: hiddenProjectPatterns(), baseUrl, muted: mutedAnomalyKinds() });
     const limits = opts.limits ? await opts.limits().catch(() => null) : null;
     // Outside buildToday's cache: the countdowns move with the clock.
     const payload: TodayPayload = { ...today, limits, running: running() };
@@ -834,7 +834,8 @@ function setAnomalyDismissed(rawId: string, dismiss: boolean, reply: FastifyRepl
   // concurrent double-clicks.
   const updateSql = dismiss
     ? `UPDATE anomalies SET dismissed_at = datetime('now') WHERE id = ? AND dismissed_at IS NULL`
-    : `UPDATE anomalies SET dismissed_at = NULL WHERE id = ? AND dismissed_at IS NOT NULL`;
+    : `UPDATE anomalies SET dismissed_at = NULL, snoozed_until = NULL
+       WHERE id = ? AND (dismissed_at IS NOT NULL OR snoozed_until IS NOT NULL)`;
   const info = db.prepare(updateSql).run(id);
   if (info.changes === 1) {
     return reply.code(204).send();

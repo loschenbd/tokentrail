@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import type DatabaseType from 'better-sqlite3';
 import { buildOverview, bucketProject } from './overview.js';
 import { colorForProject } from '../lib/feature-colors.js';
-import { hiddenFeatureKeys, rollupVisiblePredicate, shownAnomalyPredicate } from '../lib/hidden-projects.js';
+import { currentAnomalyPredicate, hiddenFeatureKeys, rollupVisiblePredicate } from '../lib/hidden-projects.js';
 import { buildSources, type SourcesResponse } from './sources.js';
 import { buildBudget, type BudgetReport } from './budget.js';
 import { getConfig } from '../../lib/config.js';
@@ -57,10 +57,12 @@ export type MenubarSummary = {
 export type TodayResponse = {
   todayUsd: number;
   topProjects: TodayProject[];
+  // Current anomalies only (currentAnomalyPredicate): recent, medium or high,
+  // not muted. Older and low ones stay on the Worth a look page.
   anomalyCount: number;
-  // Largest active (undismissed) anomaly, so the menubar can lead with
-  // the dollar amount instead of a bare count. Null when none active.
-  topAnomaly: { amount: number; date: string; reason: string } | null;
+  // The most severe current anomaly, then the largest, so the menubar can
+  // lead with the dollar amount instead of a bare count. Null when none.
+  topAnomaly: { amount: number; date: string; reason: string; severity: 'medium' | 'high' } | null;
   // ISO timestamp of the most recent usage event we've ingested. Reflects
   // data freshness, NOT response time — "asOf = now" would always print
   // "0s ago" in the menubar and tell the user nothing.
@@ -112,15 +114,15 @@ function todayCacheKey(db: DatabaseType.Database): string {
 
 export function buildToday(
   db: DatabaseType.Database,
-  opts: { hidden?: string[]; baseUrl?: string } = {}
+  opts: { hidden?: string[]; baseUrl?: string; muted?: string[] } = {}
 ): TodayResponse {
   const hidden = opts.hidden ?? [];
   const baseUrl = opts.baseUrl ?? dashboardBaseUrl();
   const cfg = getConfig();
-  // Hidden patterns + budget config join the cache key so editing settings.json
-  // takes effect on the next poll without waiting for a DB write.
+  // Hidden patterns, muted kinds + budget config join the cache key so editing
+  // settings.json takes effect on the next poll without waiting for a DB write.
   const sb = cfg.sourceBudgets;
-  const cacheKey = `${todayCacheKey(db)};base=${baseUrl};hidden=${hidden.join(',')};budget=${cfg.monthlyBudgetUsd}:${cfg.budgetCycleStartDay}:${sb.claude},${sb.copilot},${sb.cursor}`;
+  const cacheKey = `${todayCacheKey(db)};base=${baseUrl};hidden=${hidden.join(',')};muted=${(opts.muted ?? []).join(',')};budget=${cfg.monthlyBudgetUsd}:${cfg.budgetCycleStartDay}:${sb.claude},${sb.copilot},${sb.cursor}`;
   const cached = todayCache.get(db);
   if (cached && cached.key === cacheKey) return cached.value;
 
@@ -128,9 +130,10 @@ export function buildToday(
   const visibleSql = rollupVisiblePredicate(hiddenKeys);
   const overview = buildOverview({ db, days: 1, hidden });
 
-  // Same canonical filter the Worth a look page uses: not dismissed AND not on
-  // a hidden project, so the menubar count can't disagree with the dashboard.
-  const shownAnomalies = shownAnomalyPredicate(hiddenKeys);
+  // Built on the filter the Worth a look page uses (not dismissed, snoozed,
+  // settled or on a hidden project), narrowed to what is current, so the
+  // menubar can't count something the dashboard doesn't list.
+  const shownAnomalies = currentAnomalyPredicate(hiddenKeys, opts.muted ?? []);
 
   const anomalyCount = (db
     .prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE ${shownAnomalies}`)
@@ -141,10 +144,10 @@ export function buildToday(
     .get() as { t: string | null }).t;
 
   const topAnomaly = (db
-    .prepare(`SELECT amount, date, reason FROM anomalies
+    .prepare(`SELECT amount, date, reason, severity FROM anomalies
               WHERE ${shownAnomalies}
-              ORDER BY amount DESC LIMIT 1`)
-    .get() ?? null) as { amount: number; date: string; reason: string } | null;
+              ORDER BY CASE severity WHEN 'high' THEN 0 ELSE 1 END, amount DESC LIMIT 1`)
+    .get() ?? null) as TodayResponse['topAnomaly'];
 
   // Build per-project feature lists from today's feature_rollups.
   // topProjects no longer carries feature details (new project-first shape),

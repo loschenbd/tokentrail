@@ -64,8 +64,9 @@ export type TokentrailConfig = {
   cursorStateDbPath: string | null;
   /** Manually-pasted WorkosCursorSessionToken cookie value. Null = derive locally. */
   cursorSessionCookie: string | null;
-  /** When false, skip the cursor.com network call entirely (local Source B still runs). */
-  cursorCloudSpend: boolean;
+  /** false forces the cursor.com call off; true opts in, like `tokentrail network cursor-cloud on`.
+   *  Null (unset): settings.json network.cursorCloud decides, and it's off by default. */
+  cursorCloudSpend: boolean | null;
   /** Override path to Copilot CLI's ~/.copilot/session-store.db. Null = default (honors $COPILOT_HOME). */
   copilotStorePath: string | null;
   /** Monthly spend budget in USD for burn-rate/forecast. Null = no budget set (feature off). */
@@ -89,7 +90,7 @@ const EMPTY_CONFIG: TokentrailConfig = {
   cursorTrackingDbPath: null,
   cursorStateDbPath: null,
   cursorSessionCookie: null,
-  cursorCloudSpend: true,
+  cursorCloudSpend: null,
   copilotStorePath: null,
   monthlyBudgetUsd: null,
   budgetCycleStartDay: 1,
@@ -170,7 +171,7 @@ function normalize(raw: unknown, source: string): TokentrailConfig {
     cursorTrackingDbPath: typeof obj.cursorTrackingDbPath === 'string' ? obj.cursorTrackingDbPath : null,
     cursorStateDbPath: typeof obj.cursorStateDbPath === 'string' ? obj.cursorStateDbPath : null,
     cursorSessionCookie: typeof obj.cursorSessionCookie === 'string' ? obj.cursorSessionCookie : null,
-    cursorCloudSpend: obj.cursorCloudSpend !== false,
+    cursorCloudSpend: typeof obj.cursorCloudSpend === 'boolean' ? obj.cursorCloudSpend : null,
     copilotStorePath: typeof obj.copilotStorePath === 'string' ? obj.copilotStorePath : null,
     monthlyBudgetUsd:
       typeof obj.monthlyBudgetUsd === 'number' && obj.monthlyBudgetUsd > 0

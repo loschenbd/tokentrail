@@ -1,6 +1,9 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { _setSettingsDirForTest } from '../src/lib/settings.js';
 import Database from 'better-sqlite3';
 import { bundledRateBook } from '../src/lib/rate-book.js';
 import { runMigrations } from '../src/db/migrations.js';
@@ -185,5 +188,52 @@ describe('refreshRatesFromAnthropic', () => {
     assert.equal(r.status, 'failed');
     assert.match(r.message, /ENOTFOUND/);
     assert.deepEqual(storedRates(db), []);
+  });
+});
+
+describe('the network switch for platform.claude.com', () => {
+  const now = new Date('2026-12-15T12:00:00Z');
+  let db: Database.Database;
+  let fetched: string[];
+  const origFetch = global.fetch;
+  const savedOffline = process.env.TOKENTRAIL_OFFLINE;
+  const settingsWith = (obj: unknown): void => {
+    const dir = mkdtempSync(join(tmpdir(), 'tt-rates-net-'));
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify(obj));
+    _setSettingsDirForTest(dir);
+  };
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    fetched = [];
+    global.fetch = (async (url: string) => { fetched.push(String(url)); return new Response(FIXTURE); }) as unknown as typeof fetch;
+    delete process.env.TOKENTRAIL_OFFLINE;
+  });
+  afterEach(() => {
+    global.fetch = origFetch;
+    _setSettingsDirForTest(null);
+    if (savedOffline === undefined) delete process.env.TOKENTRAIL_OFFLINE; else process.env.TOKENTRAIL_OFFLINE = savedOffline;
+    db.close();
+  });
+  const attempted = () => db.prepare(`SELECT value FROM app_meta WHERE key = 'pricing_refresh_attempted_at'`).get();
+
+  test('offline: no request, and no attempt recorded (so the next online run still checks)', async () => {
+    settingsWith({});
+    process.env.TOKENTRAIL_OFFLINE = '1';
+    const r = await refreshRatesFromAnthropic(db, { now, explicit: true });
+    assert.equal(r.status, 'off');
+    assert.deepEqual(fetched, []);
+    assert.equal(attempted(), undefined);
+  });
+  test('daily checks off: the daily run asks nothing', async () => {
+    settingsWith({ pricing: { autoRefresh: false } });
+    assert.equal((await refreshRatesFromAnthropic(db, { now })).status, 'off');
+    assert.deepEqual(fetched, []);
+  });
+  test('daily checks off: `tokentrail pricing refresh` still checks when asked', async () => {
+    settingsWith({ pricing: { autoRefresh: false } });
+    const r = await refreshRatesFromAnthropic(db, { now, explicit: true });
+    assert.equal(r.status, 'unchanged', JSON.stringify(r));
+    assert.equal(fetched.length, 1);
   });
 });

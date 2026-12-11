@@ -1,4 +1,5 @@
 import type DatabaseType from 'better-sqlite3';
+import { offlineReason, readNetworkInputs } from '../lib/network.js';
 import { getDb } from '../db/db.js';
 import { prLinkStands } from '../lib/attribution.js';
 import { buildReceipts, type Receipt } from '../dashboard/data/pr-receipts.js';
@@ -140,6 +141,12 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
     console.log(
       'GITHUB_TOKEN not set. Add it to .env to enrich sessions with PR data.'
     );
+    return;
+  }
+  // Offline leaves the last lookup on record, so nothing reads as freshly checked.
+  const offline = offlineReason(readNetworkInputs());
+  if (offline) {
+    console.log(`GitHub: skipped PR lookups (${offline}).`);
     return;
   }
 

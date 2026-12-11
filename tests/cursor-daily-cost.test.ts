@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import { runCursorUsage } from '../src/commands/cursor.js';
+import { mkdtempSync as mkdtempOn, writeFileSync as writeOn } from 'node:fs';
+import { tmpdir as tmpOn } from 'node:os';
+import { join as joinOn } from 'node:path';
+import { _setSettingsDirForTest } from '../src/lib/settings.js';
+
+// cursor.com is opt-in; these tests cover what happens once it's turned on.
+const cursorOnDir = mkdtempOn(joinOn(tmpOn(), 'tt-cursor-on-'));
+writeOn(joinOn(cursorOnDir, 'settings.json'), JSON.stringify({ network: { cursorCloud: true } }));
+_setSettingsDirForTest(cursorOnDir);
 
 describe('cursor_daily_cost schema', () => {
   test('table exists with date PK', () => {

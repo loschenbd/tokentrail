@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { daemonNetworkView, isLoopbackUrl, offlineReason, readNetworkInputs } from '../lib/network.js';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -158,6 +159,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     pid: process.pid,
     port,
   }));
+
+  // What this daemon may contact, as its own environment and settings.json
+  // decide (`tokentrail doctor --network`). Booleans and reasons only.
+  app.get('/api/network', async () => ({ app: 'tokentrail', uid, ...daemonNetworkView() }));
 
   app.get('/', async (req, reply) => {
     const days = parseDays(req.query, opts.defaultDays);
@@ -589,6 +594,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     // OpenAI-compat /v1 subpath. Strip a trailing /v1 if the user configured
     // the OpenAI-compat base URL (which is what Save writes by default).
     const tagsUrl = baseUrl.replace(/\/v1\/?$/, '').replace(/\/$/, '') + '/api/tags';
+    const offline = offlineReason(readNetworkInputs());
+    if (offline && !isLoopbackUrl(tagsUrl)) return { ok: false, error: `Tokentrail is ${offline}` };
     try {
       const r = await fetch(tagsUrl);
       if (!r.ok) return { ok: false, error: `tags ${r.status}` };
@@ -602,7 +609,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.post('/api/settings/test', async (req) => {
     const { backend, model } = req.body as { backend: string; model?: string };
     const c = getLLMClient({ backend: backend as any, model });
-    if (!c) return { ok: false, error: 'backend not configured' };
+    if (!c) {
+      const offline = offlineReason(readNetworkInputs());
+      return { ok: false, error: offline ? `Tokentrail is ${offline}` : 'backend not configured' };
+    }
     const t0 = Date.now();
     try {
       await c.client.chat.completions.create({

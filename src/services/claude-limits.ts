@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { networkAllowed } from '../lib/network.js';
 import { getDb } from '../db/db.js';
 import { recordLimitReadings, recordWindowReadings } from './limit-readings.js';
 
@@ -250,6 +251,9 @@ function resetIfPassed(w: LimitWindow | null, now: number): LimitWindow | null {
 }
 
 export type LimitsDeps = {
+  // May the monitor ask api.anthropic.com? Checked before every refresh,
+  // ahead of the Keychain read. Absent means yes (tests).
+  allowed?: () => boolean;
   readCredentials: () => Promise<ClaudeCredentials | null>;
   fetchImpl: typeof fetch;
   now: () => number;
@@ -385,6 +389,13 @@ export class ClaudeLimitsMonitor {
 
   private async refresh(): Promise<void> {
     const now = this.deps.now();
+    if (this.deps.allowed && !this.deps.allowed()) {
+      // Turned off, or offline: no Keychain read, no request. The
+      // statusline's feed comes from Claude Code itself, so its numbers stay.
+      if (!this.fedRecently(now)) this.current = null;
+      this.nextAttemptAt = now + TICK_MS;
+      return;
+    }
     let creds: ClaudeCredentials | null = null;
     try { creds = await this.deps.readCredentials(); } catch { creds = null; }
     if (!creds) {
@@ -444,6 +455,7 @@ let monitor: ClaudeLimitsMonitor | null = null;
 
 export function claudeLimitsMonitor(): ClaudeLimitsMonitor {
   monitor ??= new ClaudeLimitsMonitor({
+    allowed: () => networkAllowed('claude-limits'),
     readCredentials: readKeychainCredentials,
     fetchImpl: fetch,
     now: Date.now,

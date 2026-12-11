@@ -1,4 +1,5 @@
 import { getDb } from '../db/db.js';
+import { offlineReason, readNetworkInputs } from '../lib/network.js';
 import { GitHubService, parseRepoOwnerName } from '../services/github.js';
 import { attribute } from '../lib/attribution.js';
 
@@ -22,6 +23,11 @@ export async function runEnrich(opts: EnrichOptions = {}): Promise<EnrichSummary
     console.log(
       'GITHUB_TOKEN not set. Add it to .env to enrich work units with PR metadata.'
     );
+    return { scanned: 0, enriched: 0, prFound: 0, skippedNoPr: 0 };
+  }
+  const offline = offlineReason(readNetworkInputs());
+  if (offline) {
+    console.log(`GitHub: skipped PR lookups (${offline}).`);
     return { scanned: 0, enriched: 0, prFound: 0, skippedNoPr: 0 };
   }
 

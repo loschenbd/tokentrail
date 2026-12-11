@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { networkGate, offlineReason, readNetworkInputs } from '../lib/network.js';
 import type DatabaseType from 'better-sqlite3';
 import { commitExistsIn, commitsPresentIn, isGitRepo, repoContextFor } from '../services/git.js';
 import { getDb } from '../db/db.js';
@@ -207,10 +208,27 @@ export async function runCursorIngest(
 
 export async function runCursorUsage(
   dbArg?: DatabaseType.Database,
-  deps?: { cookie?: string | null; util?: CursorUtilization | null; metered?: CursorMetered | null }
+  deps?: { cookie?: string | null; util?: CursorUtilization | null; metered?: CursorMetered | null },
+  // explicit: `tokentrail cursor --spend`, which asks for the cloud call by name.
+  opts: { explicit?: boolean } = {}
 ): Promise<'updated' | 'stale' | 'skipped'> {
   const db = dbArg ?? getDb();
-  if (!getConfig().cursorCloudSpend) { console.log('Cursor: cloud usage disabled by config.'); return 'skipped'; }
+  // cursor.com is opt-in (lib/network.ts). Off, nothing is read from
+  // Cursor's local storage or sent anywhere, and the last stored figures are
+  // marked stale so no screen passes them off as current.
+  const gate = networkGate('cursor-cloud', { explicit: opts.explicit });
+  if (!gate.on) {
+    const had = db.prepare('UPDATE cursor_usage SET stale = 1 WHERE id = 1').run().changes > 0;
+    console.log(`Cursor: skipped account spend from cursor.com (${gate.why}).`);
+    // Not when it's off by choice (offline, or the config says false).
+    if (had && !offlineReason(readNetworkInputs()) && getConfig().cursorCloudSpend !== false) {
+      console.log(
+        'Cursor: account spend is opt-in now, so the figures shown are from the last check. ' +
+        '`tokentrail network cursor-cloud on` turns it back on.'
+      );
+    }
+    return 'skipped';
+  }
   const cookie = deps?.cookie !== undefined ? deps.cookie : deriveSessionCookie();
   if (!cookie) { console.log('Cursor: no session cookie found; skipping cloud usage.'); return 'skipped'; }
 
@@ -311,5 +329,5 @@ export async function runCursor(
 ): Promise<void> {
   const both = !opts.ingest && !opts.spend;
   if (both || opts.ingest) await runCursorIngest();
-  if (both || opts.spend) await runCursorUsage();
+  if (both || opts.spend) await runCursorUsage(undefined, undefined, { explicit: !!opts.spend });
 }

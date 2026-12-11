@@ -32,6 +32,19 @@ export type Settings = {
     autoRefresh: boolean;
   };
   alerts: AlertSettings;
+  // What Tokentrail may contact (lib/network.ts). `tokentrail network
+  // <switch> on|off` edits these; every call site reads them live.
+  network: {
+    // Nothing leaves this Mac: every outbound call is skipped, and a fence
+    // refuses any non-loopback connection. TOKENTRAIL_OFFLINE=1 and
+    // --offline do the same for one process.
+    offline: boolean;
+    // The daemon reads your Claude plan's limits from api.anthropic.com.
+    claudeLimits: boolean;
+    // Cursor's account-wide spend from cursor.com, signed in with the token
+    // in Cursor's local storage. Opt-in.
+    cursorCloud: boolean;
+  };
 };
 
 const DEFAULTS: Settings = {
@@ -43,6 +56,7 @@ const DEFAULTS: Settings = {
   hiddenProjects: [],
   pricing: { autoRefresh: true },
   alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+  network: { offline: false, claudeLimits: true, cursorCloud: false },
 };
 
 let testDir: string | null = null;
@@ -127,6 +141,13 @@ function mergeWithDefaults(parsed: unknown): Settings {
     const a = alerts as Record<string, unknown>;
     for (const k of ['runOut', 'useItOrLoseIt', 'reset'] as const) {
       if (typeof a[k] === 'boolean') merged.alerts[k] = a[k] as boolean;
+    }
+  }
+  const network = (parsed as { network?: unknown }).network;
+  if (network && typeof network === 'object') {
+    const n = network as Record<string, unknown>;
+    for (const k of ['offline', 'claudeLimits', 'cursorCloud'] as const) {
+      if (typeof n[k] === 'boolean') merged.network[k] = n[k] as boolean;
     }
   }
   const hidden = (parsed as { hiddenProjects?: unknown }).hiddenProjects;

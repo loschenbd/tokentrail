@@ -8,6 +8,23 @@ Tokentrail is a local-first CLI for tracing Claude Code token usage across
 branches, features, and pull requests. It follows the trail from raw session
 logs to feature-level cost rollups, then optionally syncs that ledger to Notion.
 
+Tokentrail reads Claude Code's session logs and a few other files on your Mac
+([the full list](#what-tokentrail-reads-and-contacts)) without changing them,
+sends no telemetry, and can contact only the hosts below:
+`tokentrail doctor --network` shows which are on now, and
+`tokentrail network offline on` turns them all off.
+
+<!-- network-table:start -->
+| Host | What for, and what it sends | When | Default | Off switch |
+|---|---|---|---|---|
+| api.anthropic.com | Your Claude plan's 5-hour and weekly limits. Sends Claude Code's saved login token, read from the Keychain and never refreshed. | The daemon, every 3 minutes (every 15 while the statusline reports the limits) | On, when Claude Code is logged in on this Mac | `tokentrail network claude-limits off` |
+| platform.claude.com | Anthropic's public pricing page, for new models and price changes. Sends nothing about you. | The daemon and `run-all`, at most once a day; `tokentrail pricing refresh` | On | `tokentrail network rates off` |
+| api.github.com | Pull requests for the branches in your ledger: titles, states, merge dates. Sends repo and branch names, with your token. | The daemon, hourly; `enrich`, `prs --backfill`, `run-all` | Off until you set `GITHUB_TOKEN` | Unset `GITHUB_TOKEN` |
+| api.notion.com | Writes each day's cost by feature to your Notion database. | `tokentrail sync`; `run-all` without `--skip-sync` | Off until you set `NOTION_TOKEN` and `NOTION_DATABASE_ID` | Unset `NOTION_TOKEN` |
+| cursor.com | Cursor's account-wide spend this billing cycle. Sends the session token Cursor keeps in its local storage. | `tokentrail cursor`, `run-all` | Off; `tokentrail network cursor-cloud on` turns it on | `tokentrail network cursor-cloud off` |
+| openrouter.ai | Names and groups features. Sends session titles, commit subjects and hashes, and feature names. | `rollup`, `cluster`, `infer-mainline`, `run-all`; the dashboard's infer-mainline button | Off until you add an OpenRouter key | Remove the key, or set `TOKENTRAIL_LLM_BACKEND=none` |
+<!-- network-table:end -->
+
 Site: <https://tokentrail.benjaminloschen.com>
 
 <p align="center">
@@ -172,6 +189,59 @@ menu bar showed "dashboard not running". `init` rewrites that setting.
 - Renders a clean local report from the terminal.
 - Optionally syncs daily rollups to a Notion database.
 
+## What Tokentrail reads and contacts
+
+### What it reads
+
+It reads these and never changes them.
+
+| What | Where | Why |
+|---|---|---|
+| Claude Code's session logs | `~/.claude/projects/**/*.jsonl` (`$CLAUDE_CONFIG_DIR/projects`) | Every cost figure. |
+| The session-end hook's log | `~/.claude-cost-tracker/session-hooks.jsonl` (`$TRACKER_LOG_DIR`) | The branch and remote each session ended on. The hook `tokentrail init` installs writes it. |
+| Your git repos | The repos your sessions ran in | Commits, branches and the `origin` remote, through local `git log`, `rev-parse`, `merge-base`, `cat-file`, `remote get-url` and `config user.email`. It never fetches, pulls or pushes. |
+| Cursor's AI-line tracking | `~/.cursor/ai-tracking/ai-code-tracking.db` | AI-written lines per branch (`tokentrail cursor`). |
+| Cursor's local storage | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | Only with `cursor-cloud` on: the session token it sends to cursor.com. |
+| GitHub Copilot CLI's store | `~/.copilot/session-store.db` (`$COPILOT_HOME`) | `tokentrail copilot`. |
+| The Keychain item `Claude Code-credentials` | Your login keychain | Only with `claude-limits` on: the login token it sends to api.anthropic.com. It never refreshes or stores it. |
+| What Claude Code passes the statusline | Standard input | The 5-hour and weekly percentages, which go to the daemon on this Mac. |
+| Its own files | `.env`, `~/.config/tokentrail/config.json`, `settings.json` | Your settings and tokens. |
+
+### What it writes
+
+- Its ledger, `tracker.db`, and `settings.json`, in `~/Library/Application Support/Tokentrail/`
+  (`$TRACKER_DB_PATH` and `$TOKENTRAIL_SETTINGS_DIR` move them).
+- With `tokentrail init`: a LaunchAgent for the daemon, Claude Code skills in
+  `~/.claude/skills`, a session-end hook in the `.claude/settings.json` of the
+  repo you run it from, and the menu-bar app in `~/Applications` with its own
+  LaunchAgent.
+
+### What it contacts
+
+Only the hosts in [the table at the top](#tokentrail). Each call checks its
+switch first, and the switches live in `settings.json`, so a change applies
+to the next call without a restart.
+
+```bash
+tokentrail doctor --network         # Every host, and whether it's on now here and in the daemon.
+tokentrail network cursor-cloud on  # Switches: offline, claude-limits, rates, cursor-cloud.
+tokentrail network offline on       # Nothing leaves your Mac, the daemon included.
+tokentrail --offline run-all        # One command (and what it starts) offline. Same as TOKENTRAIL_OFFLINE=1.
+```
+
+GitHub, Notion and OpenRouter have no switch: each is on only while its
+token or key is set.
+
+While Tokentrail is offline, it also refuses any connection that isn't to
+your Mac, in case a check is ever missed, and logs
+`[offline] Refused a connection to …` when it does. The dashboard, menu-bar
+app, statusline and MCP server keep working, since they only talk to the
+daemon on 127.0.0.1. So does Ollama, when it runs on your Mac.
+
+Links in the dashboard, such as a commit on GitHub, open in your browser only
+when you click them. `tokentrail doctor` asks Homebrew whether it trusts the
+formula, which Homebrew answers from a local file.
+
 ## How the trail is mapped
 
 1. **Ingest.** Walk `~/.claude/projects/`, subagent transcripts included, and
@@ -299,8 +369,10 @@ session's total. All figures are estimated.
 ```
 tokentrail init        # One-shot setup: daemon + Claude skills + hook + Tokentrail.app menu-bar app.
 tokentrail doctor      # Check the install, such as whether `brew upgrade` will update Tokentrail.
+                       # --network lists every host Tokentrail can contact, and which are on.
+tokentrail network     # Turn a network switch on or off: offline, claude-limits, rates, cursor-cloud.
 tokentrail ingest      # Load new usage events into the local ledger.
-tokentrail cursor      # Track Cursor AI usage (local lines + cloud account spend).
+tokentrail cursor      # Track Cursor AI usage (local lines, plus cloud account spend when it's on).
 tokentrail copilot     # Ingest GitHub Copilot CLI usage into the ledger.
 tokentrail enrich      # Pull PR metadata for branches we've seen.
 tokentrail rollup      # Aggregate events into daily feature rollups.
@@ -324,7 +396,8 @@ tokentrail demo        # Serve a made-up ledger on its own port, to try it out o
 tokentrail run-all     # Walk the full trail end-to-end.
 ```
 
-See `tokentrail <command> --help` for flags.
+See `tokentrail <command> --help` for flags. `--offline`, before or after any
+command, runs it without contacting anything outside your Mac.
 
 ### Structured output (`--json`, `--csv`)
 
@@ -684,9 +757,10 @@ counts and account-wide cloud utilization.
 - **Local lines (Source B)** — reads Cursor's local tracking database
   (`~/.cursor/ai-tracking/ai-code-tracking.db`) and attributes line counts to
   repo/branch → feature. Metric: lines of code. Offline; no network calls.
-- **Cloud account spend (Source A)** — reads your Cursor web session and calls
-  cursor.com for account-wide utilization and metered USD cost. Metric: dollars
-  (estimated). Requires internet and a valid session.
+- **Cloud account spend (Source A)** — off until you turn it on with
+  `tokentrail network cursor-cloud on`. It reads the session token in Cursor's
+  local storage and calls cursor.com for account-wide utilization and metered
+  USD cost. Metric: dollars (estimated). Requires internet and a valid session.
 
 Unlike token-based features (Claude Code), **Cursor spend is account-wide and not
 attributable per feature** — only per session day. Cursor metrics live in their own
@@ -699,28 +773,29 @@ Set these keys in `.tokentrail.json` (repo root or `~/.config/tokentrail/config.
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
 | `cursorTrackingDbPath` | string | `~/.cursor/ai-tracking/ai-code-tracking.db` | Override local tracking database path. |
-| `cursorStateDbPath` | string | `~/.cursor/state.vscdb` | Override Cursor state database path (source for session cookie derivation). |
+| `cursorStateDbPath` | string | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | Override Cursor state database path (source for session cookie derivation). |
 | `cursorSessionCookie` | string | (derived) | Paste a session cookie directly instead of deriving from state.vscdb. |
-| `cursorCloudSpend` | boolean | `true` | Set `false` to disable cloud API calls. Source B (local lines) still works offline. |
+| `cursorCloudSpend` | boolean | unset | `true` turns cloud spend on, like `tokentrail network cursor-cloud on`. `false` keeps it off even when that switch is on. |
 
 ### Privacy note
 
-The cloud spend call is optional. Set `"cursorCloudSpend": false` in your config to
-keep Cursor usage analysis entirely local and offline. Source B (line attribution)
-requires no network access.
+The cloud spend call is opt-in. Until you turn it on, Tokentrail doesn't read
+Cursor's session token or contact cursor.com, and Source B (line attribution)
+needs no network access. If you had cloud spend before it became opt-in, the
+last figures stay, marked stale, and `tokentrail cursor` says how to turn it
+back on.
 
 ### Running the command
 
 ```bash
-tokentrail cursor          # Both sources (local lines + cloud spend)
+tokentrail cursor          # Local lines, plus cloud spend when it's on
 tokentrail cursor --ingest # Source B only (local AI-authored lines)
-tokentrail cursor --spend  # Source A only (cloud account usage)
+tokentrail cursor --spend  # Source A only: asks cursor.com this once, even with the switch off
 ```
 
-`tokentrail run-all` includes Cursor automatically (both sources) as a
-non-fatal stage — if Cursor isn't installed or the cloud call fails, the
-rest of the pipeline is unaffected. To turn off the network path, set
-`cursorCloudSpend: false` (local line attribution still runs).
+`tokentrail run-all` includes Cursor automatically as a non-fatal stage — if
+Cursor isn't installed or the cloud call fails, the rest of the pipeline is
+unaffected. It calls cursor.com only when `cursor-cloud` is on.
 
 ## GitHub Copilot integration
 

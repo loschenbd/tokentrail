@@ -1,4 +1,5 @@
 import type { RateEntry } from '../../config/pricing.js';
+import { offlineReason, readNetworkInputs } from '../lib/network.js';
 import { getDb } from '../db/db.js';
 import { loadRateBook, saveRate } from '../db/model-rates.js';
 import { repriceUsageEvents } from '../db/reprice.js';
@@ -46,25 +47,30 @@ export function runPricingShow(): void {
 
   console.log('');
   const last = lastRefreshResult(db);
-  const auto = readSettings().pricing.autoRefresh;
+  const offline = offlineReason(readNetworkInputs());
   console.log(
     last
       ? `Last checked against Anthropic's pricing page ${last.at.slice(0, 16).replace('T', ' ')} UTC: ${last.status} (${last.message}).`
       : "Not yet checked against Anthropic's pricing page."
   );
   console.log(
-    auto
-      ? 'The dashboard daemon re-checks daily. `tokentrail pricing refresh` checks now.'
-      : 'Daily checks are off (settings.json pricing.autoRefresh). `tokentrail pricing refresh` checks now.'
+    offline
+      ? `No checks run while Tokentrail is ${offline}.`
+      : readSettings().pricing.autoRefresh
+        ? 'The dashboard daemon re-checks daily. `tokentrail pricing refresh` checks now.'
+        : 'Daily checks are off (`tokentrail network rates on` turns them back on). `tokentrail pricing refresh` checks now.'
   );
 }
 
 /** `tokentrail pricing refresh`: compare with Anthropic's pricing page now. */
 export async function runPricingRefresh(opts: { force?: boolean; ifEnabled?: boolean }): Promise<void> {
-  if (opts.ifEnabled && !readSettings().pricing.autoRefresh) return;
   const db = getDb();
-  const r = await refreshRatesFromAnthropic(db, { force: opts.force });
+  const r = await refreshRatesFromAnthropic(db, { force: opts.force, explicit: !opts.ifEnabled });
   switch (r.status) {
+    case 'off':
+      // --if-enabled is the daemon's daily run: quiet when it's off.
+      if (!opts.ifEnabled) console.log(`Skipped the check against Anthropic's pricing page (${r.message}).`);
+      return;
     case 'skipped':
       console.log(`Rates were checked recently (${r.message}). Use --force to check again.`);
       return;

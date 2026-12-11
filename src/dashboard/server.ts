@@ -76,6 +76,12 @@ export type ServerOptions = {
   allowedHosts?: string[];
   /** Feeds the 5-hour and weekly windows a statusline run passed along. */
   observeLimits?: (windows: ObservedWindows, at: number) => void;
+  /**
+   * Ingest, roll up and enrich on page loads (default true). `tokentrail
+   * demo` turns it off: its ledger is made up, and refreshing would read the
+   * real transcripts and call GitHub.
+   */
+  freshen?: boolean;
 };
 
 const EDIT_DENIED =
@@ -253,7 +259,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   });
 
   app.get('/today', async (_req, reply) => {
-    freshenIfStale();
+    if (opts.freshen !== false) freshenIfStale();
     const vm = buildTodayVM(getDb(), { hidden: hiddenProjectPatterns() });
     reply.type('text/html; charset=utf-8');
     return renderShell(
@@ -293,7 +299,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.get('/api/plan-fit', async () => ({ schema: 'tokentrail.plan.v1', ...planFit(getDb()) }));
 
   app.get('/api/today', async (_req, reply) => {
-    freshenIfStale();
+    if (opts.freshen !== false) freshenIfStale();
     const today = buildToday(getDb(), { hidden: hiddenProjectPatterns(), baseUrl });
     const limits = opts.limits ? await opts.limits().catch(() => null) : null;
     const payload: TodayPayload = { ...today, limits };
@@ -310,7 +316,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     if (input.rateLimits && opts.observeLimits) {
       try { opts.observeLimits(input.rateLimits, now); } catch { /* the line still prints */ }
     }
-    freshenIfStale();
+    if (opts.freshen !== false) freshenIfStale();
     const limits = opts.limits ? ((await opts.limits().catch(() => null)) as TodayPayload['limits']) : null;
     reply.type('application/json; charset=utf-8');
     return buildStatusline(getDb(), input, { now, limits, hidden: hiddenProjectPatterns(), baseUrl });

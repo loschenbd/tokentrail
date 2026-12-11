@@ -576,6 +576,23 @@ program
   });
 
 program
+  .command('demo')
+  .description('Serve a made-up ledger on its own port, for trying Tokentrail out or taking screenshots. Never touches your own.')
+  .option('--port <n>', 'Port to bind (default: your dashboard port + 1000)')
+  .option('--dir <path>', 'Build in this folder and keep it (default: a temp folder, deleted on exit)')
+  .option('--no-open', "Don't launch the browser automatically.")
+  .option('--no-serve', 'Build the ledger and stop.')
+  .action(async (opts: { port?: string; dir?: string; open?: boolean; serve?: boolean }) => {
+    const { runDemo } = await import('./commands/demo.js');
+    await runDemo({
+      port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
+      dir: opts.dir,
+      open: opts.open !== false,
+      serve: opts.serve !== false,
+    });
+  });
+
+program
   .command('dashboard-url')
   .description("Print this user's dashboard base URL (the port differs per macOS user).")
   .action(async () => {

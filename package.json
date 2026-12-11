@@ -21,7 +21,8 @@
     "start": "node dist/src/index.js",
     "tokentrail": "tsx src/index.ts",
     "test": "node --import tsx --test $(find tests -name '*.test.ts')",
-    "test:watch": "node --import tsx --test --watch $(find tests -name '*.test.ts')"
+    "test:watch": "node --import tsx --test --watch $(find tests -name '*.test.ts')",
+    "capture": "node scripts/capture.mjs"
   },
   "engines": {
     "node": ">=20"

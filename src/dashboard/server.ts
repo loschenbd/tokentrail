@@ -10,6 +10,7 @@ import { materializeScopedRollup, presentScopes, isSourceScope, type SourceScope
 import { renderOverview } from './render/overview.js';
 import { escapeHtml, renderShell } from './render/shell.js';
 import { tokensCss } from './tokens.js';
+import { clientEntryFor, devClientBundle } from './client-bundle.js';
 import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
 import { renderFeature } from './render/feature.js';
 import { buildProjectDetail } from './data/project.js';
@@ -694,7 +695,16 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.get('/static/:name', async (req, reply) => {
     const name = (req.params as { name: string }).name;
     if (!STATIC_ALLOW.has(name)) return reply.code(404).send('not found');
-    const data = await readFile(join(STATIC_DIR, name));
+    let data: Buffer | string;
+    try {
+      data = await readFile(join(STATIC_DIR, name));
+    } catch (err) {
+      // A source checkout has no prebuilt client bundles (the build makes
+      // them), so bundle the page script from its TypeScript source.
+      const entry = clientEntryFor(name);
+      if (!entry) throw err;
+      data = await devClientBundle(entry);
+    }
     if (name.endsWith('.css')) reply.type('text/css; charset=utf-8');
     else if (name.endsWith('.js')) reply.type('application/javascript; charset=utf-8');
     else if (name.endsWith('.png')) reply.type('image/png');

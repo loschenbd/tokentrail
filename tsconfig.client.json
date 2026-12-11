@@ -1,0 +1,17 @@
+{
+  // Typecheck for the browser bundles in src/dashboard/client (esbuild bundles
+  // them; it does not typecheck). DOM types and no Node types, so client code
+  // can't reach for a Node API by mistake. noUncheckedIndexedAccess is off here
+  // only: this code indexes DOM lists and chart arrays whose bounds the loop
+  // already guarantees, and the server code keeps it on.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "noEmit": true,
+    "noUncheckedIndexedAccess": false,
+    "allowUmdGlobalAccess": true
+  },
+  "include": ["src/dashboard/client/**/*.ts"],
+  "exclude": []
+}

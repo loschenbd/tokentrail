@@ -17,7 +17,8 @@
   },
   "scripts": {
     "dev": "tsx src/index.ts",
-    "build": "tsc && rm -rf dist/src/dashboard/static && cp -R src/dashboard/static dist/src/dashboard/static",
+    "build": "tsc && tsc -p tsconfig.client.json && rm -rf dist/src/dashboard/static && cp -R src/dashboard/static dist/src/dashboard/static && node --import tsx scripts/build-client.ts dist/src/dashboard/static",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json",
     "start": "node dist/src/index.js",
     "tokentrail": "tsx src/index.ts",
     "test": "node --import tsx --test $(find tests -name '*.test.ts')",
@@ -53,6 +54,7 @@
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.11",
     "@types/node": "^22.9.0",
+    "esbuild": "~0.28.1",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "uplot": "^1.6.32"

@@ -1,0 +1,75 @@
+// Shapes of the JSON the server inlines into pages for the client bundles
+// (<script type="application/json">). Types only, no imports: the renderers
+// annotate their payloads with these and the client scripts read them, so a
+// change on one side that the other doesn't expect fails the typecheck.
+
+/** The session page's trail (render/session-trail.ts → client/session-trail.ts). */
+export type SessionTrailPayload = {
+  mode: 'call' | 'minute';
+  /** Real epoch ms of the trail's first instant. */
+  start: number;
+  /** The server's time zone, so the chart's clock agrees with the receipt. */
+  tz: string;
+  /** [compressed ms, real epoch ms] corners; linear between them. */
+  knots: Array<[number, number]>;
+  gaps: Array<{ at: number; width: number; ms: number; from: string; to: string; label: string }>;
+  /** [real ms from start, compressed ms from start, main $, subagents $, calls] */
+  points: Array<[number, number, number, number, number]>;
+  rebuilds: Array<{ t: number; c: number; text: string; thread: string }>;
+  agents: SessionTrailRun[];
+  workflows: Array<SessionTrailRun & { agents: number }>;
+  commits: Array<{ t: number; c: number; sha: string; subject: string }>;
+  prs: Array<{ t: number; c: number; number: number; title: string; url: string | null }>;
+};
+
+export type SessionTrailRun = {
+  id: string;
+  label: string;
+  t0: number;
+  t1: number;
+  c0: number;
+  c1: number;
+  calls: number;
+  usd: number;
+};
+
+/** The Overview's stacked trend chart (render/overview.ts #trend-data). */
+export type TrendPayload = {
+  days: Array<{
+    date: string;
+    total: number;
+    /** projectKey -> $ that day */
+    bands: Record<string, number>;
+    /** projectKey -> featureKey (or "__unattributed__") -> $ that day */
+    featureBands?: Record<string, Record<string, number>>;
+  }>;
+  projects: Array<{ key: string; name: string; color: string; clickable: boolean; stackPosition: number }>;
+  /** Canonical light colours by project key (see canonicalProjectColors). */
+  projectColors?: Record<string, string>;
+  unattributed: {
+    totalUsd: number;
+    pctOfTrail: number;
+    sparkline: Array<{ date: string; usd: number }>;
+    topProjects: Array<{ key: string; name: string; color: string; unattributedUsd: number; projectTotalUsd: number }>;
+  } | null;
+};
+
+/** Burn-path sub-bars (#burn-paths-data on Overview and Today). */
+export type BurnPathsPayload = Array<{
+  projectKey: string;
+  features: Array<{ key: string; name: string; color: string; totalUsd: number }>;
+}>;
+
+/** Today's hour strip tooltips (#hour-burn-data); hours with spend only. */
+export type HourBurnPayload = Array<{
+  hour: number;
+  usd: number;
+  projects: Array<{ name: string; usd: number; color: string }>;
+}>;
+
+/** A feature page's cost and activity chart (#feature-activity-data). */
+export type FeatureActivityPayload = {
+  activeDays?: number;
+  dailySeries: Array<{ date: string; total: number }>;
+  events: Array<{ date: string; type: 'commit' | 'pr' | 'release' | string; label: string }>;
+};

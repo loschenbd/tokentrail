@@ -3,32 +3,31 @@
 // the pause that caused them, and lanes for subagents, Workflow runs, commits
 // and PRs. The server sends the compressed and the real x for every point, and
 // the corners ("knots") that map one onto the other.
-(function () {
+import { escapeHtml } from '../ui/html.js';
+import type { SessionTrailPayload } from './payload-types.js';
+import { cssVar } from './theme.js';
+
+const esc = (s: string | number): string => escapeHtml(String(s));
+
+function main(): void {
   const node = document.getElementById('session-trail');
   const dataNode = document.getElementById('session-trail-data');
   const lanesNode = document.getElementById('session-trail-lanes');
   const tip = document.getElementById('session-trail-tip');
   const toggle = document.querySelector('[data-trail-toggle]');
   if (!node || !dataNode || typeof uPlot === 'undefined') return;
-  let d;
-  try { d = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
-  if (!d || !Array.isArray(d.points) || d.points.length === 0) return;
+  let parsed: SessionTrailPayload | null;
+  try { parsed = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
+  if (!parsed || !Array.isArray(parsed.points) || parsed.points.length === 0) return;
+  const d: SessionTrailPayload = parsed;
 
   let wall = false;   // false: compressed time; true: the real clock
-  let u = null;
+  let u: uPlot | null = null;
   const MIN = 60000;
   const HEIGHT = () => (window.innerWidth < 600 ? 180 : 230);
 
-  function cssVar(name, fallback) {
-    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return v || fallback;
-  }
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
-
   // Piecewise-linear maps between compressed ms and real epoch ms.
-  function interp(v, from, to) {
+  function interp(v: number, from: 0 | 1, to: 0 | 1): number {
     const k = d.knots;
     if (!k.length) return v;
     if (v <= k[0][from]) return k[0][to] + (v - k[0][from]);
@@ -42,9 +41,9 @@
     const last = k[k.length - 1];
     return last[to] + (v - last[from]);
   }
-  const realAt = (x) => (wall ? d.start + x : interp(x, 0, 1));
-  const xAt = (realMs) => (wall ? realMs - d.start : interp(realMs, 1, 0));
-  const xOf = (item, cKey, tKey) => (wall ? item[tKey || 't'] : item[cKey || 'c']);
+  const realAt = (x: number) => (wall ? d.start + x : interp(x, 0, 1));
+  const xAt = (realMs: number) => (wall ? realMs - d.start : interp(realMs, 1, 0));
+  const xOf = (item: { t: number; c: number }) => (wall ? item.t : item.c);
 
   // Clock times in the server's zone, so the chart agrees with the notes and
   // the receipt below it (a phone elsewhere still reads the ledger's clock).
@@ -53,43 +52,43 @@
   })();
   const partsFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   // Local wall time minus UTC, in ms, at the given instant.
-  function tzOffset(ms) {
-    const p = {};
+  function tzOffset(ms: number): number {
+    const p: Record<string, number> = {};
     partsFmt.formatToParts(new Date(ms)).forEach((x) => { p[x.type] = +x.value; });
     return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
   }
-  function dayKey(ms) { return new Date(ms).toLocaleDateString('en-US', { timeZone: TZ }); }
-  function fmtClock(ms, withDay) {
+  function dayKey(ms: number): string { return new Date(ms).toLocaleDateString('en-US', { timeZone: TZ }); }
+  function fmtClock(ms: number, withDay: boolean): string {
     const dt = new Date(ms);
     const hm = dt.toLocaleTimeString('en-US', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
     return withDay ? dt.toLocaleDateString('en-US', { timeZone: TZ, month: 'short', day: 'numeric' }) + '\n' + hm : hm;
   }
-  function fmtUsd(n) { return n === 0 ? '$0' : '$' + (n >= 10 ? n.toFixed(0) : n >= 0.01 ? n.toFixed(2) : n.toFixed(4)); }
+  function fmtUsd(n: number): string { return n === 0 ? '$0' : '$' + (n >= 10 ? n.toFixed(0) : n >= 0.01 ? n.toFixed(2) : n.toFixed(4)); }
 
   // Ticks at round clock times, spaced for the visible span; none inside a collapsed gap.
   const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map((m) => m * MIN);
   // Round clock times on each active stretch (between collapsed gaps), so the
   // time after a gap is labelled too; a stretch too short for the chart's step
   // takes a finer one. Labels stay at least 56px apart.
-  function roundTicks(a, b, step) {
+  function roundTicks(a: number, b: number, step: number): number[] {
     const off = tzOffset(a);
-    const out = [];
+    const out: number[] = [];
     for (let r = Math.ceil((a + off) / step) * step - off; r <= b && out.length < 60; r += step) out.push(r);
     return out;
   }
-  function splits(self, _axis, min, max) {
+  function splits(self: uPlot, _axis: number, min: number, max: number): number[] {
     const width = self.bbox.width / devicePixelRatio || 600;
     const want = Math.max(2, Math.floor(width / 90));
     const base = STEPS.find((s) => (max - min) / s <= want) || STEPS[STEPS.length - 1];
     const r0 = realAt(min), r1 = realAt(max);
-    const stretches = [];
+    const stretches: Array<[number, number]> = [];
     let from = r0;
     if (!wall) {
       d.gaps.forEach((g) => { stretches.push([from, Date.parse(g.from)]); from = Date.parse(g.to); });
     }
     stretches.push([from, r1]);
     const pxPer = width / (max - min);
-    const out = [];
+    const out: number[] = [];
     stretches.forEach(([a, b]) => {
       const steps = STEPS.filter((s) => s <= base).reverse();
       for (let i = 0; i < steps.length; i++) {
@@ -104,7 +103,7 @@
     });
     return out;
   }
-  function values(_self, ticks) {
+  function values(_self: uPlot, ticks: number[]): string[] {
     let lastDay = '';
     return ticks.map((x) => {
       const r = realAt(x);
@@ -115,8 +114,8 @@
     });
   }
 
-  function seriesData() {
-    const xs = [], total = [], main = [];
+  function seriesData(): uPlot.AlignedData {
+    const xs: number[] = [], total: number[] = [], main: number[] = [];
     d.points.forEach((p) => {
       xs.push(wall ? p[0] : p[1]);
       main.push(p[2]);
@@ -126,10 +125,10 @@
   }
 
   // Overlays positioned from the chart's own scale, redrawn after every draw.
-  function placeOverlays(self) {
+  function placeOverlays(self: uPlot): void {
     const over = self.over;
     over.querySelectorAll('.st-mark').forEach((el) => el.remove());
-    const px = (x) => self.valToPos(x, 'x');
+    const px = (x: number) => self.valToPos(x, 'x');
     d.gaps.forEach((g) => {
       const x0 = wall ? Date.parse(g.from) - d.start : g.at;
       const x1 = wall ? Date.parse(g.to) - d.start : g.at + g.width;
@@ -156,17 +155,17 @@
     placeLanes(self);
   }
 
-  function placeLanes(self) {
+  function placeLanes(self: uPlot): void {
     if (!lanesNode) return;
     const left = self.over.offsetLeft;
     const width = self.over.clientWidth;
-    const px = (x) => Math.max(0, Math.min(width, self.valToPos(x, 'x')));
-    const lanes = [];
-    const row = (label, items, rows) => '<div class="st-lane" style="margin-left:' + left + 'px;width:' + width + 'px"><div class="st-lane-label">' + esc(label) + '</div><div class="st-lane-track" style="height:' + (12 * (rows || 1)) + 'px">' + items + '</div></div>';
+    const px = (x: number) => Math.max(0, Math.min(width, self.valToPos(x, 'x')));
+    const lanes: string[] = [];
+    const row = (label: string, items: string, rows?: number) => '<div class="st-lane" style="margin-left:' + left + 'px;width:' + width + 'px"><div class="st-lane-label">' + esc(label) + '</div><div class="st-lane-track" style="height:' + (12 * (rows || 1)) + 'px">' + items + '</div></div>';
     // Runs that overlap in time stack into rows (at most four), so none hides another.
-    const runRow = (runs, cls, label) => {
+    const runRow = (runs: Array<SessionTrailPayload['agents'][number] & { agents?: number }>, cls: string, label: string): void => {
       if (!runs.length) return;
-      const ends = [];
+      const ends: number[] = [];
       const items = runs.slice().sort((a, b) => (wall ? a.t0 - b.t0 : a.c0 - b.c0)).map((r) => {
         const x0 = px(wall ? r.t0 : r.c0), x1 = px(wall ? r.t1 : r.c1);
         let lane = ends.findIndex((e) => e < x0 - 1);
@@ -197,7 +196,7 @@
   }
 
   // One tip for bars, marks and lane items: hover on a mouse, tap on touch.
-  function showTip(text, anchor) {
+  function showTip(text: string, anchor: Element): void {
     if (!tip) return;
     tip.textContent = text;
     tip.hidden = false;
@@ -209,25 +208,27 @@
     tip.style.left = x + 'px';
     tip.style.top = (ar.top - cr.top - tip.offsetHeight - 8) + 'px';
   }
-  function hideTip() { if (tip) tip.hidden = true; }
+  function hideTip(): void { if (tip) tip.hidden = true; }
   const card = node.closest('.st-card');
   if (card) {
+    const tipOf = (e: Event, selector: string): HTMLElement | null =>
+      e.target instanceof Element ? e.target.closest<HTMLElement>(selector) : null;
     card.addEventListener('mouseover', (e) => {
-      const el = e.target instanceof Element ? e.target.closest('[data-tip]') : null;
-      if (el) showTip(el.dataset.tip, el);
+      const el = tipOf(e, '[data-tip]');
+      if (el) showTip(el.dataset.tip ?? '', el);
     });
     card.addEventListener('focusin', (e) => {
-      const el = e.target instanceof Element ? e.target.closest('[data-tip]') : null;
-      if (el) showTip(el.dataset.tip, el);
+      const el = tipOf(e, '[data-tip]');
+      if (el) showTip(el.dataset.tip ?? '', el);
     });
     card.addEventListener('click', (e) => {
-      const el = e.target instanceof Element ? e.target.closest('button[data-tip]') : null;
-      if (el) showTip(el.dataset.tip, el);
+      const el = tipOf(e, 'button[data-tip]');
+      if (el) showTip(el.dataset.tip ?? '', el);
     });
     card.addEventListener('mouseleave', hideTip);
   }
 
-  function barTip(self) {
+  function barTip(self: uPlot): void {
     const i = self.cursor.idx;
     if (i == null || i < 0 || !tip) return;
     const p = d.points[i];
@@ -239,31 +240,31 @@
     const left = self.over.offsetLeft + self.valToPos(self.data[0][i], 'x');
     const cardW = tip.offsetParent ? tip.offsetParent.clientWidth : 600;
     tip.style.left = Math.max(8, Math.min(left - tip.offsetWidth / 2, cardW - tip.offsetWidth - 8)) + 'px';
-    tip.style.top = (node.offsetTop - tip.offsetHeight + 4) + 'px';
+    tip.style.top = (node!.offsetTop - tip.offsetHeight + 4) + 'px';
   }
 
   // The x range covers everything drawn on or under the chart, not just the
   // bars: a PR merged days later sits past the last call, after its gap.
-  function xRange() {
+  function xRange(): [number, number] {
     const xs = d.points.map((p) => (wall ? p[0] : p[1]));
     d.gaps.forEach((g) => xs.push(wall ? Date.parse(g.to) - d.start : g.at + g.width));
-    d.commits.concat(d.prs, d.rebuilds).forEach((m) => xs.push(xOf(m)));
-    d.agents.concat(d.workflows).forEach((r) => xs.push(wall ? r.t1 : r.c1));
+    [...d.commits, ...d.prs, ...d.rebuilds].forEach((m) => xs.push(xOf(m)));
+    [...d.agents, ...d.workflows].forEach((r) => xs.push(wall ? r.t1 : r.c1));
     const max = Math.max.apply(null, xs);
     const pad = Math.max(MIN / 2, max * 0.01);
     return [-pad, max + pad];
   }
 
-  function build() {
+  function build(): void {
     if (u) { u.destroy(); u = null; }
     const range = xRange();
     const main = cssVar('--color-accent', '#5c7a52');
     const agents = cssVar('--color-warm', '#c08a5a');
     const axis = cssVar('--color-chart-axis', '#524d46');
     const grid = cssVar('--color-chart-grid', 'rgba(60,58,54,0.09)');
-    const bars = uPlot.paths.bars({ size: [0.8, 14, 1.5], align: 0 });
-    const opts = {
-      width: node.clientWidth || 600,
+    const bars = uPlot.paths.bars!({ size: [0.8, 14, 1.5], align: 0 });
+    const opts: uPlot.Options = {
+      width: node!.clientWidth || 600,
       height: HEIGHT(),
       legend: { show: false },
       cursor: { drag: { x: false, y: false }, points: { show: false } },
@@ -282,7 +283,7 @@
         setCursor: [barTip],
       },
     };
-    u = new uPlot(opts, seriesData(), node);
+    u = new uPlot(opts, seriesData(), node!);
     u.over.addEventListener('mouseleave', hideTip);
   }
 
@@ -296,13 +297,15 @@
       build();
     });
   }
-  let resizeTimer = null;
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (u) u.setSize({ width: node.clientWidth, height: HEIGHT() }); }, 120);
+    resizeTimer = setTimeout(() => { if (u) u.setSize({ width: node!.clientWidth, height: HEIGHT() }); }, 120);
   });
   // uPlot bakes colours into the canvas: rebuild on a theme change too.
   const prior = window.__ttRerenderChart;
   window.__ttRerenderChart = function () { if (prior) prior(); build(); };
   build();
-})();
+}
+
+main();

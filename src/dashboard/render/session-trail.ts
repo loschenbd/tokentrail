@@ -2,6 +2,7 @@ import type { SessionTrail } from '../data/session-trail.js';
 import { idleText } from '../data/session-trail.js';
 import { inferred } from './honest.js';
 import { escapeHtml, jsonForScriptTag } from './shell.js';
+import type { SessionTrailPayload } from '../client/payload-types.js';
 
 // The trail card at the top of /session/:id. The chart and lanes are drawn by
 // static/session-trail.js from the JSON below; the notes list says the same
@@ -33,7 +34,7 @@ export function renderSessionTrail(trail: SessionTrail, opts: { filtered?: boole
   // A receipt opened from a feature lists only its calls; the trail is the whole session.
   const whole = opts.filtered ? ' · all of this session' : '';
   // The page script reads only what it draws; titles and paths stay out.
-  const payload = {
+  const payload: SessionTrailPayload = {
     mode: trail.mode,
     start: trail.start,
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,

@@ -346,7 +346,8 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   font-size: var(--size-small);
   padding: 4px 0;
 }
-.anomaly-date { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
+/* A date never breaks across lines; the reason beside it wraps instead. */
+.anomaly-date { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
 .anomaly-reason { text-align: right; color: var(--color-ink); }
 
 .commit-row { font-size: var(--size-small); padding: 3px 0; }

@@ -208,6 +208,9 @@ describe('meter output', () => {
     assert.match(renderMarkdown(audit, new Date('2026-12-09T00:00:00Z')), /\| \$100\.00 \| \$2\.50 \|/);
     const page = renderMeter(audit);
     assert.match(page, /\$2\.50/);
+    // A model and its share never split across lines; the list wraps at the dots.
+    assert.match(page, /opus-5-5&nbsp;100%/);
+    assert.doesNotMatch(page, /opus-5-5 \d+%/);
     assert.match(page, /tokentrail meter --markdown/);
   });
 });

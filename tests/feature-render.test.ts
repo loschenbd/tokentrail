@@ -15,7 +15,19 @@ function baseVm(over: Partial<FeatureDetailVM> = {}): FeatureDetailVM {
     mergedPrCount: 8,
     commitCount: 21,
     releaseCount: 8,
-    costPerPr: 33,
+    costPerPr: {
+      medianUsd: 33,
+      prsCounted: 5,
+      prsSettling: 2,
+      prsReverted: 1,
+      prsReverts: 0,
+      survivalDays: 14,
+      method: 'session-joined',
+      methodText: 'each PR gets the spend of the sessions that made its commits, up to each commit and its merge',
+      priceBasis: 'list-price',
+      priceBasisText: 'API list prices on the day of use',
+      coverage: { countedUsd: 165, scopeUsd: 262, share: 165 / 262 },
+    },
     costPerCommit: 12,
     activeDays: 2,
     dailySeries: [{ date: '2026-08-01', total: 250, commits: 3, prs: 2 }],
@@ -47,7 +59,12 @@ test('renders the two-column shell + statement header with efficiency chips', ()
   const html = renderFeature(baseVm());
   assert.match(html, /fp-grid/);
   assert.match(html, /fp-chip-eff/); // efficiency chip present
-  assert.match(html, /~\$33/); // cost per PR
+  assert.match(html, /~\$33<\/b><span class="fp-chip-k">median \/ PR/); // cost per PR
+  // ...never without what it counts, its method, price basis and coverage.
+  assert.match(
+    html,
+    /Per PR: median of 5 PRs merged 14\+ days ago with no revert seen · session-joined · API list prices on the day of use · 63% of this feature&#39;s spend/
+  );
   assert.match(html, /8<\/b><span class="fp-chip-k">PRs shipped/);
   assert.match(html, /fp-status-closed/); // lifecycle glyph
   assert.match(html, /estimated/); // cost stays labeled estimated

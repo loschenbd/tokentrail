@@ -83,14 +83,15 @@ export function featureEventsBySession(
   sessionIds: readonly string[],
   featureKey: string,
   sinceDateSql: string
-): Map<string, Array<{ atMs: number; usd: number }>> {
-  const out = new Map<string, Array<{ atMs: number; usd: number }>>();
+): Map<string, Array<{ atMs: number; usd: number; source: string }>> {
+  const out = new Map<string, Array<{ atMs: number; usd: number; source: string }>>();
   if (sessionIds.length === 0) return out;
   const rows = db
     .prepare(
       `SELECT e.session_id                              AS session_id,
               e.timestamp                               AS timestamp,
               e.estimated_cost_usd                      AS usd,
+              e.source                                  AS source,
               COALESCE(e.repo, '')                      AS repo,
               COALESCE(e.branch, '')                    AS branch,
               COALESCE(e.project_dir, '')               AS project_dir,
@@ -106,7 +107,7 @@ export function featureEventsBySession(
           AND date(e.timestamp, 'localtime') >= ${sinceDateSql}`
     )
     .all(JSON.stringify([...new Set(sessionIds)])) as Array<
-    FeatureSignals & { session_id: string; timestamp: string; usd: number }
+    FeatureSignals & { session_id: string; timestamp: string; usd: number; source: string }
   >;
   const memo = new Map<string, string>();
   for (const r of rows) {
@@ -118,7 +119,7 @@ export function featureEventsBySession(
     }
     if (key !== featureKey) continue;
     const list = out.get(r.session_id) ?? [];
-    list.push({ atMs: Date.parse(r.timestamp), usd: r.usd });
+    list.push({ atMs: Date.parse(r.timestamp), usd: r.usd, source: r.source });
     out.set(r.session_id, list);
   }
   return out;

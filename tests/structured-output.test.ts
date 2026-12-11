@@ -210,13 +210,19 @@ describe('--json / --csv on the reporting commands', () => {
     const p = parseEnvelope(await captureStdout(() => showPrs('sess-alpha-1111', 'json')), 'prs');
     assert.deepEqual((p.prs as Array<{ prNumber: number; state: string }>).map((x) => [x.prNumber, x.state]), [[7, 'merged']]);
     // The receipt: its parts add up to the session's spend.
-    const r = p.receipt as { totalUsd: number; shipped: Array<{ usd: number }>; otherCommitsUsd: number; notShippedUsd: number };
+    const r = p.receipt as { totalUsd: number; shipped: Array<{ usd: number }>; otherCommitsUsd: number; afterLastCommitUsd: number };
     assert.ok(r && r.totalUsd > 0);
-    const parts = r.shipped.reduce((a, s) => a + s.usd, 0) + r.otherCommitsUsd + r.notShippedUsd;
+    const parts = r.shipped.reduce((a, s) => a + s.usd, 0) + r.otherCommitsUsd + r.afterLastCommitUsd;
     assert.ok(Math.abs(parts - r.totalUsd) < 0.001, `${parts} vs ${r.totalUsd}`);
+    // Its per-PR figures say how they were made.
+    const json = p.receipt as { method: string; priceBasis: string | null; costPerPr: { method: string; coverage: object } };
+    assert.equal(json.method, 'session-joined');
+    assert.equal(json.costPerPr.method, 'session-joined');
+    assert.ok('share' in json.costPerPr.coverage);
     const pc = csvParts(await captureStdout(() => showPrs('sess-alpha-1111', 'csv')));
     assertCsvComment(pc.comment);
-    assert.deepEqual(pc.header, ['repo', 'pr_number', 'state', 'merged_at', 'title', 'url', 'receipt_usd']);
+    assert.match(pc.comment, /session-joined/);
+    assert.deepEqual(pc.header, ['repo', 'pr_number', 'state', 'merged_at', 'title', 'url', 'receipt_usd', 'outcome']);
   });
 
   test('budget --json always carries the envelope', async () => {

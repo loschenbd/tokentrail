@@ -423,15 +423,43 @@ Each session's spend is sliced at its commits and merges. Spend up to a
 commit goes to the merged PR that commit belongs to: its squash commit, the
 raw commit a squash collapsed, or a commit on the PR's branch. Spend up to a
 PR's merge goes to that PR. Spend before a commit in no merged PR counts as
-other commits. Spend after a session's last commit or merge counts as not
-shipped. Every event lands in one bucket, so the buckets add up to the
-session's total. All figures are estimated.
+other commits. Spend after a session's last commit or merge is counted on
+its own: exploration, review, or work not committed yet. Every event lands
+in one bucket, so the buckets add up to the session's total. All figures are
+estimated.
 
-- `tokentrail prs <session-id-prefix>` prints the session's receipt.
-  `--json` adds it as `receipt`, and `--csv` adds a `receipt_usd` column.
-- The feature page shows each PR's figure in **What shipped**, with the
-  other-commits and not-shipped parts below. A PR's figure covers the
-  sessions on that page only.
+Every per-PR figure says how it was made:
+
+- **Method:** session-joined. A PR gets the spend of the sessions that made
+  its commits, cut as above. It isn't a time window or a share of the day.
+- **Price basis:** Claude Code calls are priced at API list prices on the
+  day of use. Copilot turns carry Copilot's own recorded cost. Both are
+  estimates, not bills.
+- **Coverage:** the share of the page's spend that the counted PRs hold.
+  The rest went to newer or reverted PRs, other commits, or came after a
+  session's last commit.
+
+A cost per PR is the median over PRs merged at least 14 days ago (by date)
+with no revert seen. Set `prSurvivalDays` in the config to change the
+window. A PR merged more recently shows as *new*. A PR that a later commit
+reverted shows as *reverted*, and a PR that is itself a revert shows as
+*revert*. None of these is counted. Reverts are found in the commits
+Tokentrail has linked to any session: git's `Revert "…"` subject, "This
+reverts commit …", or GitHub's "Reverts owner/repo#N". A revert made outside
+every session isn't seen. This is a unit cost, not a productivity score:
+smaller PRs lower it without anyone getting more done.
+
+- `tokentrail prs <session-id-prefix>` prints the session's receipt, marking
+  each PR new, reverted, or a revert where it applies. `--json` adds it as
+  `receipt`, with `method`, `priceBasis`, `afterLastCommitUsd`, each PR's
+  `outcome`, and `costPerPr`. `--csv` adds `receipt_usd` and `outcome`
+  columns.
+- The feature page shows the median as **median / PR**, with a line for
+  what it counts, its method, price basis, and coverage. Each PR's figure is
+  in **What shipped**, with the other-commits and after-the-last-commit
+  parts below. A PR's figure covers the sessions on that page only.
+- MCP's `feature_detail` returns `shipped.costPerPr` as an object with the
+  same labels.
 - Click a PR's figure in the dashboard for the calls behind it (see
   [Receipts](#receipts)).
 

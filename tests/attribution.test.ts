@@ -20,6 +20,7 @@ const EMPTY_CONFIG: TokentrailConfig = {
   sourceBudgets: { claude: null, copilot: null, cursor: null },
   plans: DEFAULT_PLANS,
   claudePlan: null,
+  prSurvivalDays: 14,
 };
 
 describe('attribute()', () => {

@@ -2,7 +2,8 @@ import type DatabaseType from 'better-sqlite3';
 import { offlineReason, readNetworkInputs } from '../lib/network.js';
 import { getDb } from '../db/db.js';
 import { prLinkStands } from '../lib/attribution.js';
-import { buildReceipts, type Receipt } from '../dashboard/data/pr-receipts.js';
+import { buildReceipts, costPerPr, costPerPrJson, loadPrStandings, type CostPerPr, type Receipt } from '../dashboard/data/pr-receipts.js';
+import type { PrStanding } from '../lib/attribution.js';
 import { GitHubService, parseRepoOwnerName } from '../services/github.js';
 import { envelope, openDbFor, printCsv, printJson, round4, toCsv, type OutputFormat } from '../lib/output-format.js';
 import { matchSession, reportSessionMatchError } from './session-match.js';
@@ -276,7 +277,9 @@ export async function showPrs(sessionPrefix: string, format: OutputFormat = 'tex
   const session = match.session;
   const prs = buildSessionPrs(db, session.sessionId);
   const receipt = buildReceipts(db, [session.sessionId]);
-  const shipped = receiptShipped(receipt);
+  const standings = loadPrStandings(db, receipt.assignment);
+  const perPr = costPerPr(receipt, standings);
+  const shipped = receiptShipped(receipt, standings);
 
   if (format === 'json') {
     printJson(
@@ -288,9 +291,14 @@ export async function showPrs(sessionPrefix: string, format: OutputFormat = 'tex
           receipt.totalUsd > 0
             ? {
                 totalUsd: round4(receipt.totalUsd),
+                method: perPr.method,
+                methodText: perPr.methodText,
+                priceBasis: perPr.priceBasis,
+                priceBasisText: perPr.priceBasisText,
                 shipped: shipped.map((s) => ({ ...s, usd: round4(s.usd) })),
                 otherCommitsUsd: round4(receipt.otherCommitsUsd),
-                notShippedUsd: round4(receipt.notShippedUsd),
+                afterLastCommitUsd: round4(receipt.notShippedUsd),
+                costPerPr: costPerPrJson(perPr),
               }
             : null,
       })
@@ -300,7 +308,7 @@ export async function showPrs(sessionPrefix: string, format: OutputFormat = 'tex
   if (format === 'csv') {
     printCsv(
       toCsv(
-        `# tokentrail prs · session ${session.sessionId} · PRs linked to the session · receipt_usd is the session's estimated spend up to each merged PR`,
+        `# tokentrail prs · session ${session.sessionId} · PRs linked to the session · receipt_usd is the session's estimated spend up to each merged PR (session-joined${perPr.priceBasisText ? `, at ${perPr.priceBasisText}` : ''}) · outcome: survived = merged ${perPr.survivalDays}+ days ago with no revert seen`,
         [
           { header: 'repo', value: (p: SessionPr) => p.repo },
           { header: 'pr_number', value: (p) => p.prNumber },
@@ -314,6 +322,10 @@ export async function showPrs(sessionPrefix: string, format: OutputFormat = 'tex
               const s = shipped.find((x) => x.repo === p.repo && x.prNumber === p.prNumber);
               return s ? round4(s.usd) : null;
             },
+          },
+          {
+            header: 'outcome',
+            value: (p) => shipped.find((x) => x.repo === p.repo && x.prNumber === p.prNumber)?.outcome ?? null,
           },
         ],
         prs
@@ -332,40 +344,71 @@ export async function showPrs(sessionPrefix: string, format: OutputFormat = 'tex
     console.log(`[${p.state.padEnd(6)}]  ${p.repo}#${p.prNumber}  ${p.title}`);
     console.log(`            ${p.url}`);
   }
-  const lines = receiptLines(receipt);
+  const lines = receiptLines(receipt, standings, perPr);
   if (lines.length > 0) {
     console.log('');
     for (const l of lines) console.log(l);
   }
 }
 
-// A receipt's shipped PRs in the order they shipped, with what each took.
+// A receipt's shipped PRs in the order they shipped, with what each took
+// and how each stands (survived, settling, reverted, revert).
 export function receiptShipped(
-  r: Receipt
-): Array<{ repo: string | null; prNumber: number | null; title: string | null; usd: number }> {
+  r: Receipt,
+  standings: Map<string, PrStanding> = new Map()
+): Array<{ repo: string | null; prNumber: number | null; title: string | null; usd: number; outcome: string | null; mergedOn: string | null }> {
   return [...r.byPr.entries()]
-    .map(([key, usd]) => ({ usd, at: r.assignment.shipped.get(key)?.at ?? '', pr: r.assignment.shipped.get(key)?.pr }))
+    .map(([key, usd]) => ({ key, usd, at: r.assignment.shipped.get(key)?.at ?? '', pr: r.assignment.shipped.get(key)?.pr }))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
-    .map((s) => ({ repo: s.pr?.repo ?? null, prNumber: s.pr?.prNumber ?? null, title: s.pr?.title ?? null, usd: s.usd }));
+    .map((s) => ({
+      repo: s.pr?.repo ?? null,
+      prNumber: s.pr?.prNumber ?? null,
+      title: s.pr?.title ?? null,
+      usd: s.usd,
+      outcome: standings.get(s.key)?.outcome ?? null,
+      mergedOn: standings.get(s.key)?.mergedOn ?? null,
+    }));
 }
+
+const STANDING_TAG: Record<string, string> = {
+  settling: ' (new)',
+  reverted: ' (reverted)',
+  revert: ' (a revert)',
+};
 
 // The session's spend sliced at its commits and merges: what each shipped PR
 // took, what went to other commits, and what came after the last one.
-export function receiptLines(r: Receipt): string[] {
+export function receiptLines(r: Receipt, standings: Map<string, PrStanding> = new Map(), perPr?: CostPerPr): string[] {
   if (r.totalUsd <= 0) return [];
   const usd = (n: number) => `$${n.toFixed(2)}`.padStart(10);
   const label = (s: string) => (s.length > 72 ? s.slice(0, 71) + '…' : s).padEnd(74);
   const rows: string[] = ['Receipt (estimated)'];
   const shipped = [...r.byPr.entries()]
-    .map(([key, cost]) => ({ cost, at: r.assignment.shipped.get(key)?.at ?? '', pr: r.assignment.shipped.get(key)?.pr }))
+    .map(([key, cost]) => ({ key, cost, at: r.assignment.shipped.get(key)?.at ?? '', pr: r.assignment.shipped.get(key)?.pr }))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   for (const s of shipped) {
+    const tag = STANDING_TAG[standings.get(s.key)?.outcome ?? ''] ?? '';
     const name = s.pr ? `${s.pr.repo}#${s.pr.prNumber}  ${s.pr.title}` : 'PR';
-    rows.push(`  ${label(name)}${usd(s.cost)}`);
+    // The tag stays visible when a long title is cut.
+    const room = 72 - tag.length;
+    rows.push(`  ${label((name.length > room ? name.slice(0, room - 1) + '…' : name) + tag)}${usd(s.cost)}`);
   }
   if (r.otherCommitsUsd > 0) rows.push(`  ${label('Commits outside merged PRs')}${usd(r.otherCommitsUsd)}`);
-  if (r.notShippedUsd > 0) rows.push(`  ${label('Not shipped (after the last commit)')}${usd(r.notShippedUsd)}`);
+  if (r.notShippedUsd > 0) rows.push(`  ${label('After the last commit (exploration, or work not committed yet)')}${usd(r.notShippedUsd)}`);
   rows.push(`  ${label('Session total')}${usd(r.totalUsd)}`);
+  if (shipped.length > 0) {
+    const c = perPr;
+    rows.push('');
+    rows.push(`  Each PR's figure is session-joined: ${c?.methodText ?? 'the spend up to each commit and its merge'}.`);
+    if (c?.priceBasisText) rows.push(`  Priced at ${c.priceBasisText}.`);
+    if (c) {
+      const pct = c.coverage.share === null ? 0 : Math.round(c.coverage.share * 100);
+      rows.push(
+        `  PRs merged ${c.survivalDays}+ days ago with no revert seen hold ${pct}% of this session's spend` +
+          `${c.prsCounted < shipped.length ? '; (new), (reverted) and (a revert) PRs are not counted' : ''}.`
+      );
+    }
+  }
   return rows;
 }
 

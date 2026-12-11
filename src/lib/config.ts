@@ -79,6 +79,8 @@ export type TokentrailConfig = {
   plans: PlanSpec[];
   /** Your Claude plan's name, for when Claude Code's login hasn't been read (the daemon reads it with the limits). */
   claudePlan: string | null;
+  /** Days a merged PR must stay in, with no revert seen, before a cost per PR counts it. Default 14; 0–365. */
+  prSurvivalDays: number;
 };
 
 const EMPTY_CONFIG: TokentrailConfig = {
@@ -97,6 +99,7 @@ const EMPTY_CONFIG: TokentrailConfig = {
   sourceBudgets: { claude: null, copilot: null, cursor: null },
   plans: DEFAULT_PLANS,
   claudePlan: null,
+  prSurvivalDays: 14,
 };
 
 let cached: TokentrailConfig | null = null;
@@ -181,6 +184,10 @@ function normalize(raw: unknown, source: string): TokentrailConfig {
     sourceBudgets: normalizeSourceBudgets(obj.sourceBudgets),
     plans: normalizePlans(obj.plans),
     claudePlan: typeof obj.claudePlan === 'string' && obj.claudePlan.trim() ? obj.claudePlan.trim() : null,
+    prSurvivalDays:
+      typeof obj.prSurvivalDays === 'number' && Number.isFinite(obj.prSurvivalDays)
+        ? Math.min(365, Math.max(0, Math.trunc(obj.prSurvivalDays)))
+        : 14,
   };
 }
 

@@ -1,4 +1,6 @@
 import type { FeatureDetailVM } from '../data/feature.js';
+import { COST_PER_PR_CAVEAT, type CostPerPr } from '../data/pr-receipts.js';
+import type { PrStanding } from '../../lib/attribution.js';
 import { escapeHtml, jsonForScriptTag } from './shell.js';
 import { colorFor, STRIPED_SENTINEL } from '../lib/feature-colors.js';
 import { honestCount, inferred, notFetched, notRecorded } from './honest.js';
@@ -65,7 +67,8 @@ function renderHeader(
   if (vm.releaseCount > 0) chips.push(chip(String(vm.releaseCount), vm.releaseCount === 1 ? 'release' : 'releases'));
   chips.push(chip(String(vm.sessionCount), vm.sessionCount === 1 ? 'session' : 'sessions'));
   // A per-PR cost over an incomplete PR count would overstate it.
-  if (vm.costPerPr !== null && !prsUnknown) chips.push(chip(`~${perUnit(vm.costPerPr)}`, '/ merged PR', true));
+  const cpp = vm.costPerPr && vm.costPerPr.medianUsd !== null && !prsUnknown ? vm.costPerPr : null;
+  if (cpp) chips.push(chip(`~${perUnit(cpp.medianUsd!)}`, 'median / PR', true));
   if (vm.costPerCommit !== null && !commitsUnknown) chips.push(chip(`~${perUnit(vm.costPerCommit)}`, '/ commit', true));
 
   const p = vm.provenance;
@@ -76,6 +79,8 @@ function renderHeader(
   }
   if (p?.inferred) notes.push(p.how);
   const note = notes.length > 0 ? `<div class="fp-note">${notes.map((n) => escapeHtml(n)).join('<br>')}</div>` : '';
+  // The cost per PR never shows without its method, price basis and coverage.
+  const perPr = cpp ? `<div class="fp-note fp-per-pr">${escapeHtml(perPrLabel(cpp))}</div>` : '';
 
   const delta = vm.deltaPct === null
     ? ''
@@ -87,6 +92,7 @@ function renderHeader(
     <div class="fp-name">${swatch}${name}<span class="fp-status fp-status-${vm.status}" aria-label="${st.label}" title="${st.label}">${st.glyph}</span></div>
     <div class="fp-total">${days ? receiptLink(`/receipt/feature/${encodeURIComponent(vm.featureKey)}?days=${days}`, `$${vm.totalUsd.toFixed(0)}`) : `$${vm.totalUsd.toFixed(0)}`}<span class="fp-est">estimated</span>${delta}</div>
     <div class="fp-chips">${chips.join('')}</div>
+    ${perPr}
     ${note}
   </div>`;
 }
@@ -122,7 +128,7 @@ function renderShipped(vm: FeatureDetailVM, days?: number): string {
             ? receiptLink(prReceiptHref(p.repo, p.prNumber, { featureKey: vm.featureKey, days }), escapeHtml(receiptUsd(p.estUsd)), { nested: !!p.url, cls: 'fp-pr-cost' })
             : `<span class="fp-pr-cost" title="Estimated spend that led to this PR">${escapeHtml(receiptUsd(p.estUsd))}</span>`
           : '';
-        const inner = `<span class="fp-pr-num">#${p.prNumber}</span><span class="fp-pr-title">${escapeHtml(p.title)}</span>${cost}<span class="fp-badge-merged">merged</span>`;
+        const inner = `<span class="fp-pr-num">#${p.prNumber}</span><span class="fp-pr-title">${escapeHtml(p.title)}</span>${cost}${standingMark(p.standing, vm.costPerPr?.survivalDays)}<span class="fp-badge-merged">merged</span>`;
         return p.url
           ? `<a class="fp-pr-row" href="${escapeHtml(p.url)}" target="_blank" rel="noopener">${inner}</a>`
           : `<div class="fp-pr-row">${inner}</div>`;
@@ -152,15 +158,72 @@ function renderShipped(vm: FeatureDetailVM, days?: number): string {
   </div>`;
 }
 
+// "Per PR: median of 3 PRs merged 14+ days ago with no revert seen ·
+// session-joined · API list prices on the day of use · 64% of this feature's
+// spend". With one PR counted it says "Per PR: 1 PR merged ...".
+export function perPrLabel(c: CostPerPr): string {
+  const counted = c.prsCounted === 1 ? '1 PR' : `median of ${c.prsCounted} PRs`;
+  return [
+    `Per PR: ${counted} merged ${c.survivalDays}+ days ago with no revert seen`,
+    c.method,
+    c.priceBasisText,
+    `${sharePct(c.coverage.share)} of this feature's spend`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function sharePct(share: number | null): string {
+  if (share === null) return '0%';
+  const pct = share * 100;
+  return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
+}
+
+// A word before the merged badge when the PR doesn't count toward the cost
+// per PR (yet), with the reason on hover.
+function standingMark(s: PrStanding | null | undefined, days = 14): string {
+  if (!s || s.outcome === 'survived') return '';
+  const mark = (word: string, why: string) => `<span class="muted" title="${escapeHtml(why)}">${word}</span>`;
+  if (s.outcome === 'settling') {
+    const when = s.daysIn === null ? 'Merged' : s.daysIn === 0 ? 'Merged today' : `Merged ${s.daysIn} day${s.daysIn === 1 ? '' : 's'} ago`;
+    return mark('new', `${when}; the cost per PR counts it after ${days} days.`);
+  }
+  if (s.outcome === 'reverted') return mark('reverted', `Reverted after merge${s.revertedBy ? ` by ${s.revertedBy.slice(0, 8)}` : ''}; not in the cost per PR.`);
+  return mark('revert', 'This PR reverts another; not in the cost per PR.');
+}
+
 // How the per-PR figures were cut, and where the rest of the spend went.
 function renderReceiptNote(vm: FeatureDetailVM): string {
   const r = vm.receipt;
+  const c = vm.costPerPr;
   const anyPrCost = vm.releases.some((g) => g.prs.some((p) => (p.estUsd ?? 0) > 0));
   if (!r || (!anyPrCost && r.notShippedUsd <= 0 && r.otherCommitsUsd <= 0)) return '';
   const parts: string[] = [];
-  if (anyPrCost) parts.push("PR figures are this feature's estimated spend up to each PR's commits and merge.");
+  if (anyPrCost) {
+    parts.push(
+      `PR figures are session-joined: this feature's estimated spend in the sessions that made each PR's commits, up to each commit and its merge${c?.priceBasisText ? `, at ${c.priceBasisText}` : ''}.`
+    );
+  }
+  if (c && anyPrCost) {
+    const held =
+      c.prsCounted > 0
+        ? `: ${c.prsCounted} here, holding ${sharePct(c.coverage.share)} of this feature's spend`
+        : c.prsSettling > 0
+          ? ': none here yet'
+          : ': none here';
+    parts.push(`The cost per PR counts PRs merged ${c.survivalDays}+ days ago with no revert seen${held}.`);
+    const rest = [
+      c.prsSettling > 0 ? `${c.prsSettling} merged in the last ${c.survivalDays} days` : '',
+      c.prsReverted > 0 ? `${c.prsReverted} reverted after merge` : '',
+      c.prsReverts > 0 ? `${c.prsReverts} ${c.prsReverts === 1 ? 'is a revert' : 'are reverts'}` : '',
+    ].filter(Boolean);
+    if (rest.length > 0) parts.push(`Not counted: ${rest.join(', ')}.`);
+  }
   if (r.otherCommitsUsd > 0) parts.push(`Commits outside merged PRs: ${receiptUsd(r.otherCommitsUsd)}.`);
-  if (r.notShippedUsd > 0) parts.push(`Not shipped, after a session's last commit: ${receiptUsd(r.notShippedUsd)}.`);
+  if (r.notShippedUsd > 0) {
+    parts.push(`After a session's last commit (exploration, review, or work not committed yet): ${receiptUsd(r.notShippedUsd)}.`);
+  }
+  if (c && c.prsCounted > 0 && !vm.knowledge.prs) parts.push(COST_PER_PR_CAVEAT);
   return `<div class="fp-receipt">${escapeHtml(parts.join(' '))}</div>`;
 }
 

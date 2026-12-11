@@ -9,7 +9,8 @@ import {
   type ShippedPr,
   type ShippedRelease,
 } from './feature-shipped.js';
-import { buildReceipts } from './pr-receipts.js';
+import { buildReceipts, costPerPr as costPerPrOf, loadPrStandings, type CostPerPr } from './pr-receipts.js';
+import { prKey } from './feature-shipped.js';
 import { featureEventsBySession } from '../../lib/feature-aggregate.js';
 import { listSessionRows } from './session-rows.js';
 import { STALE_DAYS } from './branches.js';
@@ -29,7 +30,9 @@ export type FeatureDetailVM = {
   mergedPrCount: number;
   commitCount: number; // deduped work items (squash twins collapsed, releases out)
   releaseCount: number;
-  costPerPr: number | null;
+  // The median survived PR's receipt, with its method, price basis and
+  // coverage; null when nothing merged. See pr-receipts.ts costPerPr.
+  costPerPr: CostPerPr | null;
   costPerCommit: number | null;
   activeDays: number;
   dailySeries: Array<{ date: string; total: number; commits: number; prs: number }>;
@@ -68,7 +71,7 @@ export type FeatureDetailVM = {
 
 export function buildFeatureDetail(
   db: DatabaseType.Database,
-  opts: { featureKey: string; days: number }
+  opts: { featureKey: string; days: number; now?: Date }
 ): FeatureDetailVM | null {
   const days = Math.max(1, opts.days);
   const startExpr = `date('now', '-${days - 1} days', 'localtime')`;
@@ -214,7 +217,11 @@ export function buildFeatureDetail(
     assignment,
     eventsBySession: featureEvents,
   });
-  const releases = deriveShipped(allCommits, prByNumber, allPrs, receipts.byPr);
+  const standings = loadPrStandings(db, receipts.assignment, { now: opts.now });
+  const releases = deriveShipped(allCommits, prByNumber, allPrs, receipts.byPr).map((g) => ({
+    ...g,
+    prs: g.prs.map((p) => ({ ...p, standing: standings.get(prKey(p.repo, p.prNumber)) ?? null })),
+  }));
   const receipt = receipts.totalUsd > 0
     ? { otherCommitsUsd: round2(receipts.otherCommitsUsd), notShippedUsd: round2(receipts.notShippedUsd) }
     : null;
@@ -222,7 +229,7 @@ export function buildFeatureDetail(
   const mergedPrCount = dedup.shippedPrCount;
   const commitCount = dedup.workItemCount;
   const total = round2(head.totalUsd);
-  const costPerPr = mergedPrCount > 0 ? round2(total / mergedPrCount) : null;
+  const costPerPr = mergedPrCount > 0 ? costPerPrOf(receipts, standings, { scopeUsd: total }) : null;
   const costPerCommit = commitCount > 0 ? round2(total / commitCount) : null;
 
   // Discrete events for the timeline: plain commits (ticks), merged PRs

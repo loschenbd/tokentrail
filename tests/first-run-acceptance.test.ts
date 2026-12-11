@@ -134,7 +134,9 @@ function run(w: World, args: string[], stdin = '', timeoutMs = 60_000): Promise<
       child.kill('SIGKILL');
       reject(new Error(`tokentrail ${args.join(' ')} timed out. stderr: ${stderr}`));
     }, timeoutMs);
-    child.on('exit', (code) => {
+    // 'close', not 'exit': at 'exit' the stdio pipes may still hold the last
+    // lines, and under a loaded test run they arrived late.
+    child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ code, stdout, stderr });
     });

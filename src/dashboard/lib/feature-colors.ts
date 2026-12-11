@@ -1,46 +1,34 @@
-// Midori MD "Color Dot" palette — series read as notebook color dots on
-// cream paper. Low chroma on purpose; distinguish by hue, not saturation.
+import { SERIES } from '../tokens.js';
+
+// Series colours come from the validated chart palette in tokens.ts: five hues
+// in a fixed order plus a grey for Other. These are the LIGHT steps; the
+// server can't know the theme (it resolves in the client), so dashboard.js
+// swaps each one for its validated dark step at paint time (seriesDarkFor
+// below). Anything off the palette (a long-tail project hue, a feature shade)
+// falls back to liftForDark's computed lift.
 //
-// All eight are now canonical benjaminloschen.com tokens. The last two used to
-// be local inventions ('#4a6a6b' teal-slate, '#8a6a8c' plum) made before the
-// site had mint and purple tokens; adopting the real ones raised the palette's
-// worst pairwise Oklab distance from dE 3.98 to 4.81 and the mean from 13.5 to
-// 15.1, because the invented plum sat at C 6.4 where the real purple sits at
-// 10.9.
-//
-// These are the LIGHT values, and they are correct as authored. colorFor() runs
-// server-side while the theme resolves in the client, so a server-emitted hex
-// can never be theme-correct on its own; dashboard.js closes that with
-// liftForDark(), which raises HSL lightness ~0.24 at paint time for BOTH the
-// uPlot canvas and the DOM swatches. Do not add a dark column here — the lift
-// is the mechanism, and a second source of truth would drift from it.
-//
-// The lift is well calibrated against the site: it takes purple #653f7f to
-// #a379bf, where benjaminloschen.com's hand-tuned dark token is #a079be — a
-// 3/255 difference. On the dark ground every series clears 5:1 (purple 5.06,
-// indigo 5.41, wine 5.73, up to ochre 10.01).
-//
-// The corollary is that a colour-bearing element only gets lifted if
-// liftDomBands can see it. Anything painting one of these hues must either
-// carry a class in that selector or be marked data-lift — see the note there.
-export const PALETTE: readonly string[] = [
-  '#3a5572', // indigo     --midori-indigo
-  '#b88a3a', // ochre      --midori-ochre
-  '#6c7d52', // olive      --midori-olive
-  '#7a4a4a', // wine       --midori-wine
-  '#5f6f5e', // sage       --midori-sage
-  '#b06d4a', // terracotta --accent-warm-strong
-  '#548373', // mint       --midori-mint   (was #4a6a6b, a local invention)
-  '#653f7f', // purple     --midori-purple (was #8a6a8c, a local invention)
-] as const;
+// A colour-bearing element only gets swapped if liftDomBands can see it.
+// Anything painting one of these hues must either carry a class in that
+// selector or be marked data-lift; see the note there.
+export const PALETTE: readonly string[] = SERIES.light;
 
 export const OTHER_KEY = '__other__' as const;
 export const OTHER_NAME = 'Other' as const;
-export const OTHER_COLOR = '#a8a29a' as const;
+export const OTHER_COLOR: string = SERIES.otherLight;
 
 export const UNCATEGORIZED_KEY = 'uncategorized-mainline' as const;
 export const UNCATEGORIZED_BASE_COLOR = '#78716a' as const;
 export const STRIPED_SENTINEL = '__striped__' as const;
+
+// The validated dark step for a light series colour (or Other's grey), or
+// undefined for a colour that isn't on the palette.
+const DARK_BY_LIGHT: ReadonlyMap<string, string> = new Map([
+  ...SERIES.light.map((hex, i): [string, string] => [hex, SERIES.dark[i]!]),
+  [SERIES.otherLight, SERIES.otherDark],
+]);
+export function seriesDarkFor(hex: string): string | undefined {
+  return DARK_BY_LIGHT.get(hex.toLowerCase());
+}
 
 function hash(s: string): number {
   let h = 0;
@@ -84,21 +72,31 @@ export function colorForProject(projectKey: string): string {
 const PROJECT_SAT = 28;
 const PROJECT_LIGHT = 40;
 
-// Given a set of project keys, return {key: hex} with no two projects
-// sharing a similar hue. First pass hashes each key to a hue; subsequent
-// collisions (within MIN_SEP degrees) get rotated forward until they fit.
-// Earlier keys win hue fights, so ORDER IS PRIORITY. Callers must pass a
-// canonical, view-independent order (see canonicalProjectColors — all-time
-// spend), never a windowed ranking: if per-view rank drove rotation, the
-// same project could land on different hues per view, and bars/swatches/
-// menubar dots would disagree.
+// Given the ledger's project keys in canonical order, return {key: hex}.
+// The first five projects take the five series colours, in order; they are
+// the ones on screen nearly all the time, and the palette is validated for
+// any two of them touching. Every later project gets a muted hashed hue kept
+// at least MIN_SEP degrees from the series hues and from each other (rotated
+// forward on a collision). Earlier keys win, so ORDER IS PRIORITY. Callers
+// must pass a canonical, view-independent order (see canonicalProjectColors:
+// all-time spend), never a windowed ranking: if per-view rank drove the
+// assignment, the same project could land on different colours per view,
+// and bars, swatches and menu-bar dots would disagree.
+//
+// The long tail is not validated against the series. It goes away when the
+// stacked trend chart does (project small multiples need no project colour).
 export function resolveProjectColors(projectKeys: readonly string[]): Record<string, string> {
   const MIN_SEP = 22;
   const out: Record<string, string> = {};
-  const used: number[] = [];
+  const used: number[] = SERIES.light.map((hex) => hexToHsl(hex)[0]);
+  let slot = 0;
   for (const key of projectKeys) {
     if (key === OTHER_KEY) {
       out[key] = OTHER_COLOR;
+      continue;
+    }
+    if (slot < SERIES.light.length) {
+      out[key] = SERIES.light[slot++]!;
       continue;
     }
     let h = hashProject(key) % 360;
@@ -115,17 +113,20 @@ export function resolveProjectColors(projectKeys: readonly string[]): Record<str
   return out;
 }
 
+// Lightness steps (HSL %) a feature shade takes from its project's colour.
+// Tight spread: segments must still read as the project's color, so the
+// subbar visibly matches the project's swatch/legend dot at a glance. The
+// client's dark mode reads these to rebuild a shade from the dark step.
+export const SHADE_SHIFTS: readonly number[] = [-10, -5, 0, 5, 10];
+
 export function shadeForFeature(baseHex: string, featureKey: string): string {
   const [h, s, l] = hexToHsl(baseHex);
-  // Tight spread: segments must still read as the project's color, so the
-  // subbar visibly matches the project's swatch/legend dot at a glance.
-  const shifts = [-10, -5, 0, 5, 10];
-  const shift = shifts[hash(featureKey) % shifts.length]!;
+  const shift = SHADE_SHIFTS[hash(featureKey) % SHADE_SHIFTS.length]!;
   const nl = Math.max(22, Math.min(78, l + shift));
   return hslToHex(h, s, nl);
 }
 
-function hexToHsl(hex: string): [number, number, number] {
+export function hexToHsl(hex: string): [number, number, number] {
   const h = hex.replace('#', '');
   const r = parseInt(h.slice(0, 2), 16) / 255;
   const g = parseInt(h.slice(2, 4), 16) / 255;
@@ -146,7 +147,7 @@ function hexToHsl(hex: string): [number, number, number] {
   return [hh, s * 100, l * 100];
 }
 
-function hslToHex(h: number, s: number, l: number): string {
+export function hslToHex(h: number, s: number, l: number): string {
   const S = s / 100;
   const L = l / 100;
   const c = (1 - Math.abs(2 * L - 1)) * S;

@@ -3,6 +3,7 @@ import { escapeHtml, jsonForScriptTag } from './shell.js';
 import { renderProjectRows } from './project-rows.js';
 import { honestCount, notFetched } from './honest.js';
 import { receiptLink, sessionReceiptHref } from './receipt.js';
+import type { BurnPathsPayload, HourBurnPayload } from '../client/payload-types.js';
 
 export function renderToday(vm: TodayVM): string {
   if (isEmpty(vm)) return renderEmptyState();
@@ -41,8 +42,8 @@ ${renderStrip(vm)}
     </div>
   </aside>
 </div>
-<script type="application/json" id="burn-paths-data">${jsonForScriptTag(vm.projectFeatureMix)}</script>
-<script type="application/json" id="hour-burn-data">${jsonForScriptTag(vm.hourly.filter((h) => h.usd > 0))}</script>
+<script type="application/json" id="burn-paths-data">${jsonForScriptTag(vm.projectFeatureMix satisfies BurnPathsPayload)}</script>
+<script type="application/json" id="hour-burn-data">${jsonForScriptTag(vm.hourly.filter((h) => h.usd > 0) satisfies HourBurnPayload)}</script>
   `;
 }
 

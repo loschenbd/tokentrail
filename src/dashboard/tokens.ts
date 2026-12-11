@@ -11,6 +11,8 @@ export const TOKENS = {
     ink:          '#2a2825',            // primary text / structure
     inkMuted:     '#524d46',            // secondary text
     inkSubtle:    '#6b5f52',            // eyebrows, tertiary structure
+    sageInk:      '#4a5749',            // small sage text and links (7.25:1 on card; accent is 5.09)
+    warnInk:      '#87601c',            // warning text (5.36:1 on card; ochre #9a6f22 was 4.27)
     border:       'rgba(60,58,54,0.1)', // hairline rules
     accent:       '#5f6f5e',            // muted sage — used like punctuation
     accentHover:  '#4a5749',
@@ -43,21 +45,28 @@ export const TOKENS = {
     dotOpacity:    '0.46',
   },
   font: {
-    // Same faces as benjaminloschen.com, self-hosted via /static/fonts.css:
-    // Spectral for headings, M PLUS 1p for UI text, M PLUS 1 Code for
-    // numerals/labels, PT Mono for code and commands.
+    // Self-hosted via /static/fonts.css: Spectral for headings, M PLUS 2 for
+    // UI text, M PLUS 1 Code for numerals/labels, PT Mono for code and
+    // commands. M PLUS 2 replaced M PLUS 1p (2026-12): one variable file for
+    // weights 400-700, and a Latin ellipsis on the baseline instead of
+    // mid-height. benjaminloschen.com still uses M PLUS 1p for its UI text.
     serif:  'Spectral, Georgia, "Iowan Old Style", ui-serif, serif',
-    sans:   '"M PLUS 1p", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+    sans:   '"M PLUS 2", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
     mono:   '"M PLUS 1 Code", ui-monospace, "SF Mono", Menlo, monospace',
     code:   '"PT Mono", ui-monospace, "SF Mono", Menlo, monospace',
   },
+  // Type scale. 12px is the floor: nothing on a page renders smaller.
+  // `small` and `label` were 11px and 10px; they now sit on the floor too.
   size: {
-    hero:   '32px',
-    h1:     '24px',
-    h2:     '18px',
-    body:   '14px',
-    small:  '11px',
-    label:  '10px',
+    hero:    '32px',
+    h1:      '24px',
+    h2:      '20px',
+    lead:    '16px',
+    body:    '14px',
+    meta:    '13px',
+    caption: '12px',
+    small:   '12px',
+    label:   '12px',
   },
   space: {
     s: '8px',
@@ -74,11 +83,13 @@ export const TOKENS = {
 // derived from those same site colors (accent = #9aab97 = rgb(154,171,151)).
 // A warm charcoal, never pure black, with the sage/clay accents lifted so
 // they read on the dark ground.
-const DARK_COLORS: Record<keyof typeof TOKENS.color, string> = {
+export const DARK_COLORS: Record<keyof typeof TOKENS.color, string> = {
   paper:         '#1a1917',            // site --background
   ink:           '#ebe8e2',            // site --foreground
   inkMuted:      '#9c958a',            // site --muted
-  inkSubtle:     '#857e73',            // derived: tertiary text (site has no direct token), dimmer than muted
+  inkSubtle:     '#938b7f',            // derived: tertiary text, dimmer than muted. Was #857e73 (4.01:1 on card, under AA); now 4.78
+  sageInk:       '#b4c0b0',            // site --accent-hover
+  warnInk:       '#d8b06a',
   border:        'rgba(235,232,226,0.1)',  // site --border
   accent:        '#9aab97',            // site --accent (lifted sage)
   accentHover:   '#b4c0b0',            // site --accent-hover
@@ -108,16 +119,35 @@ const DARK_COLORS: Record<keyof typeof TOKENS.color, string> = {
   dotOpacity:    '0.46',               // site keeps the .page-grid-overlay layer opacity in both themes
 };
 
+// Chart series: five hues in a fixed order, plus a grey for "Other". The
+// hues are the Midori indigo, ochre, mint, purple and wine, each stepped to
+// chart strength; light and dark are separate steps of the same hue, not a
+// computed lift. Validated over EVERY pair, not just neighbours, because a
+// series keeps its slot while the order on screen follows the data: under
+// simulated protan and deutan vision every pair is at least OKLab dE 9.3
+// apart, under normal vision at least 17.4, and each hue is at least 3:1
+// against its card. Other is under 3:1 by design (it is always labelled).
+// tests/series-palette.test.ts reruns those checks, so edit with care.
+export const SERIES = {
+  light: ['#4f8ee1', '#ae720f', '#309e7a', '#6e3ca5', '#982230'],
+  dark:  ['#66a0ec', '#d28c20', '#2ba981', '#8256b9', '#b05456'],
+  otherLight: '#b0aba3',
+  otherDark:  '#524e47',
+} as const;
+
 // Map a token camelCase key to its CSS custom-property name.
 // paper -> --color-paper, hoverBgStrong -> --color-hover-bg-strong.
 function cssVarName(key: string): string {
   return '--color-' + key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 }
 
-function colorVars(source: Record<string, string>): string {
-  return Object.entries(source)
-    .map(([k, v]) => `    ${cssVarName(k)}: ${v};`)
-    .join('\n');
+function colorVars(source: Record<string, string>, mode: 'light' | 'dark'): string {
+  const series = mode === 'light' ? SERIES.light : SERIES.dark;
+  return [
+    ...Object.entries(source).map(([k, v]) => `    ${cssVarName(k)}: ${v};`),
+    ...series.map((hex, i) => `    --series-${i + 1}: ${hex};`),
+    `    --series-other: ${mode === 'light' ? SERIES.otherLight : SERIES.otherDark};`,
+  ].join('\n');
 }
 
 // Emits light tokens on :root, plus dark overrides that (a) auto-apply under
@@ -132,7 +162,10 @@ export function tokensCss(): string {
     --size-hero: ${TOKENS.size.hero};
     --size-h1: ${TOKENS.size.h1};
     --size-h2: ${TOKENS.size.h2};
+    --size-lead: ${TOKENS.size.lead};
     --size-body: ${TOKENS.size.body};
+    --size-meta: ${TOKENS.size.meta};
+    --size-caption: ${TOKENS.size.caption};
     --size-small: ${TOKENS.size.small};
     --size-label: ${TOKENS.size.label};
     --space-s: ${TOKENS.space.s};
@@ -140,8 +173,8 @@ export function tokensCss(): string {
     --space-l: ${TOKENS.space.l};
     --space-xl: ${TOKENS.space.xl};`;
 
-  const light = colorVars(TOKENS.color as Record<string, string>);
-  const dark = colorVars(DARK_COLORS as Record<string, string>);
+  const light = colorVars(TOKENS.color as Record<string, string>, 'light');
+  const dark = colorVars(DARK_COLORS as Record<string, string>, 'dark');
 
   return `:root {
 ${light}

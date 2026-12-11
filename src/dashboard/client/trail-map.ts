@@ -1,6 +1,11 @@
-(function() {
-  const root = document.querySelector('[data-trail-map]');
-  if (!root) return;
+// The welcome page: an animated ASCII trail map, then the setup checklist.
+
+type Step = { type: string; r: number; c: number; ch?: string; text?: string; pr?: string };
+
+function trailMap(): void {
+  const found = document.querySelector<HTMLElement>('[data-trail-map]');
+  if (!found) return;
+  const root: HTMLElement = found;
 
   // ═══════════════════════════════════════════════════════════════════
   //  GEOGRAPHY: 78 × 22  (lifted from user-supplied HTML — do not edit)
@@ -31,7 +36,7 @@
   ];
 
   // ── TRAIL (lifted from user-supplied HTML — do not edit) ─────────────
-  const TRAIL = [
+  const TRAIL: Step[] = [
     {type:'label', r:11, c:0, text:'project*'},
     {type:'path',  r:11, c:8, ch:'─'},
     {type:'path',  r:11, c:9, ch:'─'},
@@ -155,10 +160,10 @@
   ];
 
   // ─── BUILD FRAME ──────────────────────────────────────────────────────
-  function baseGrid() {
+  function baseGrid(): string[][] {
     return BG.map(l => l.padEnd(80, ' ').split(''));
   }
-  function buildFrame(visible, flash) {
+  function buildFrame(visible: number, flash: boolean): { html: string; mergedCount: number; anomCount: number } {
     const grid = baseGrid();
     let mergedCount = 0, anomCount = 0;
     for (let i = 0; i < visible && i < TRAIL.length; i++) {
@@ -173,18 +178,21 @@
       } else if (s.type === 'branch') {
         grid[s.r][s.c] = `\x01BR${s.ch}\x01`;
       } else if (s.type === 'label') {
-        for (let ci = 0; ci < s.text.length && s.c+ci < 80; ci++)
-          grid[s.r][s.c+ci] = `\x01LA${s.text[ci]}\x01`;
+        const text = s.text ?? '';
+        for (let ci = 0; ci < text.length && s.c+ci < 80; ci++)
+          grid[s.r][s.c+ci] = `\x01LA${text[ci]}\x01`;
       } else if (s.type === 'cost') {
-        for (let ci = 0; ci < s.text.length && s.c+ci < 80; ci++)
-          grid[s.r][s.c+ci] = `\x01CO${s.text[ci]}\x01`;
+        const text = s.text ?? '';
+        for (let ci = 0; ci < text.length && s.c+ci < 80; ci++)
+          grid[s.r][s.c+ci] = `\x01CO${text[ci]}\x01`;
       } else if (s.type === 'anom') {
         grid[s.r][s.c] = `\x01AN${s.text}\x01`;
         anomCount++;
       } else if (s.type === 'trophy') {
         const glyph = flash ? 'TF' : 'TN';
-        for (let ci = 0; ci < s.text.length && s.c+ci < 80; ci++)
-          grid[s.r][s.c+ci] = `\x01${glyph}${s.text[ci]}\x01`;
+        const text = s.text ?? '';
+        for (let ci = 0; ci < text.length && s.c+ci < 80; ci++)
+          grid[s.r][s.c+ci] = `\x01${glyph}${text[ci]}\x01`;
       } else if (s.type === 'merge') {
         grid[s.r][s.c] = `\x01ME${f}X\x01`;
         const pr = s.pr || '';
@@ -226,13 +234,15 @@
   }
 
   // ─── DOM hooks (scoped to root) ──────────────────────────────────────
-  const el = root.querySelector('#ascii');
-  const prsEl = root.querySelector('#prs');
-  const anomEl = root.querySelector('#anom-count');
-  const anomSubEl = root.querySelector('#anom-sub');
-  const costTodayEl = root.querySelector('#cost-today');
-  const costSubEl = root.querySelector('#cost-sub');
-  const sessCountEl = root.querySelector('#sess-count');
+  // The renderer always emits these; textContent takes strings, so counts go
+  // through String() below.
+  const el = root.querySelector('#ascii')!;
+  const prsEl = root.querySelector('#prs')!;
+  const anomEl = root.querySelector('#anom-count')!;
+  const anomSubEl = root.querySelector('#anom-sub')!;
+  const costTodayEl = root.querySelector('#cost-today')!;
+  const costSubEl = root.querySelector('#cost-sub')!;
+  const sessCountEl = root.querySelector('#sess-count')!;
 
   // ─── Clipboard CTA ────────────────────────────────────────────────────
   root.querySelectorAll('[data-copy]').forEach(btn => {
@@ -255,15 +265,17 @@
   // hidden and settles on the final frame after MAX_CYCLES reveals, so a
   // tab left open doesn't rebuild 80×22 spans every 100ms forever.
   let step = 0, phase = 'reveal', cycles = 0;
-  let mapTimer = null, statsTimer = null, settled = false;
+  let mapTimer: ReturnType<typeof setTimeout> | null = null;
+  let statsTimer: ReturnType<typeof setInterval> | null = null;
+  let settled = false;
   const STEP_MS = 100, HOLD_MS = 2400, FLASH_MS = 220, RESET_MS = 1100;
   const MAX_CYCLES = 3;
 
   function renderFinalFrame() {
     const { html, mergedCount, anomCount } = buildFrame(TRAIL.length, false);
     el.innerHTML = html;
-    prsEl.textContent = mergedCount;
-    anomEl.textContent = anomCount;
+    prsEl.textContent = String(mergedCount);
+    anomEl.textContent = String(anomCount);
     anomSubEl.textContent = '1 hot_session · 1 spike_day';
   }
 
@@ -278,13 +290,13 @@
     root.classList.add('settled');
   }
 
-  function tick() {
-    let delay;
+  function tick(): void {
+    let delay: number;
     if (phase === 'reveal') {
       const { html, mergedCount, anomCount } = buildFrame(step, false);
       el.innerHTML = html;
-      prsEl.textContent = mergedCount;
-      anomEl.textContent = anomCount || '—';
+      prsEl.textContent = String(mergedCount);
+      anomEl.textContent = anomCount ? String(anomCount) : '—';
       anomSubEl.textContent = anomCount === 2 ? '1 hot_session · 1 spike_day' : anomCount === 1 ? '1 active' : 'none detected';
       step++;
       if (step > TRAIL.length) { phase = 'hold'; delay = HOLD_MS; }
@@ -293,20 +305,20 @@
       cycles++;
       if (cycles >= MAX_CYCLES) { settle(); return; }
       const { html, mergedCount, anomCount } = buildFrame(TRAIL.length, true);
-      el.innerHTML = html; prsEl.textContent = mergedCount;
-      anomEl.textContent = anomCount;
+      el.innerHTML = html; prsEl.textContent = String(mergedCount);
+      anomEl.textContent = String(anomCount);
       phase = 'flash'; delay = FLASH_MS;
     } else if (phase === 'flash') {
       const { html, mergedCount } = buildFrame(TRAIL.length, false);
-      el.innerHTML = html; prsEl.textContent = mergedCount;
+      el.innerHTML = html; prsEl.textContent = String(mergedCount);
       phase = 'flash2'; delay = FLASH_MS;
     } else if (phase === 'flash2') {
       const { html, mergedCount } = buildFrame(TRAIL.length, true);
-      el.innerHTML = html; prsEl.textContent = mergedCount;
+      el.innerHTML = html; prsEl.textContent = String(mergedCount);
       phase = 'reset'; delay = FLASH_MS;
     } else {
       const { html } = buildFrame(0, false);
-      el.innerHTML = html; prsEl.textContent = 0;
+      el.innerHTML = html; prsEl.textContent = '0';
       anomEl.textContent = '—'; anomSubEl.textContent = 'active';
       step = 0; phase = 'reveal'; delay = RESET_MS;
     }
@@ -316,13 +328,13 @@
   // ─── STATS animation ──────────────────────────────────────────────────
   let costToday = 0, sessToday = 4;
   costTodayEl.textContent = '—';
-  sessCountEl.textContent = sessToday;
-  function tickStats() {
+  sessCountEl.textContent = String(sessToday);
+  function tickStats(): void {
     costToday = Math.min(74.30, costToday + (Math.random() * 0.25 + 0.08));
     if (Math.random() < 0.012) sessToday++;
     costTodayEl.textContent = '$' + costToday.toFixed(2);
     costSubEl.textContent = 'of $429 total · all time';
-    sessCountEl.textContent = sessToday;
+    sessCountEl.textContent = String(sessToday);
   }
 
   function pause() {
@@ -346,39 +358,40 @@
       else resume();
     });
   }
-})();
+}
 
-(function setupChecklist() {
-  const root = document.querySelector('[data-tt-setup]');
-  if (!root) return;
+function setupChecklist(): void {
+  const found = document.querySelector<HTMLElement>('[data-tt-setup]');
+  if (!found) return;
+  const root: HTMLElement = found;
 
-  const ACTION_URLS = {
+  const ACTION_URLS: Record<string, string> = {
     menubarApp: '/api/setup/menubar-app',
     daemon: '/api/setup/daemon',
     skills: '/api/setup/skills',
   };
 
-  const SHOW_COMMANDS = {
+  const SHOW_COMMANDS: Record<string, string> = {
     hook: 'tokentrail install-hook --repo /path/to/your/repo',
   };
 
-  function setRowState(key, state) {
+  function setRowState(key: string, state: string): void {
     const row = root.querySelector(`[data-row="${key}"]`);
     if (!row) return;
     row.setAttribute('data-state', state);
   }
 
-  function clearError(key) {
+  function clearError(key: string): void {
     const slot = root.querySelector(`[data-error="${key}"]`);
     if (slot) slot.textContent = '';
   }
 
-  function setError(key, msg) {
+  function setError(key: string, msg: string): void {
     const slot = root.querySelector(`[data-error="${key}"]`);
     if (slot) slot.textContent = msg;
   }
 
-  function applyStatus(status) {
+  function applyStatus(status: Record<string, boolean> | undefined): void {
     if (!status) return;
     for (const key of Object.keys(status)) {
       setRowState(key, status[key] ? 'ok' : 'pending');
@@ -395,8 +408,8 @@
     const target = e.target;
     if (!(target instanceof HTMLElement)) return;
 
-    if (target.matches('.tt-action')) {
-      const key = target.getAttribute('data-action');
+    if (target instanceof HTMLButtonElement && target.matches('.tt-action')) {
+      const key = target.getAttribute('data-action') ?? '';
       const url = ACTION_URLS[key];
       if (!url) return;
       clearError(key);
@@ -405,7 +418,7 @@
       target.textContent = 'Running…';
       try {
         const res = await fetch(url, { method: 'POST' });
-        const body = await res.json();
+        const body: { ok: boolean; error?: string; status?: Record<string, boolean> } = await res.json();
         if (!body.ok) {
           setError(key, body.error || 'failed');
           target.disabled = false;
@@ -414,15 +427,16 @@
         }
         applyStatus(body.status);
       } catch (err) {
-        setError(key, err && err.message ? err.message : String(err));
+        setError(key, err instanceof Error && err.message ? err.message : String(err));
         target.disabled = false;
         target.textContent = originalText;
       }
     } else if (target.matches('.tt-show')) {
-      const key = target.getAttribute('data-show');
+      const key = target.getAttribute('data-show') ?? '';
       const cmd = SHOW_COMMANDS[key];
       if (!cmd) return;
       const row = target.closest('.tt-row');
+      if (!row) return;
       const existing = row.querySelector('.tt-cmd');
       if (existing) { existing.remove(); return; }
       const codeEl = document.createElement('code');
@@ -431,4 +445,7 @@
       row.appendChild(codeEl);
     }
   });
-})();
+}
+
+trailMap();
+setupChecklist();

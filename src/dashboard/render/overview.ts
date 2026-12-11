@@ -7,6 +7,7 @@ import { renderProjectRows } from './project-rows.js';
 import { renderBudgetCard } from './budget-card.js';
 import { isGithubSlug } from '../data/shipped-state.js';
 import { receiptLink } from './receipt.js';
+import type { BurnPathsPayload, TrendPayload } from '../client/payload-types.js';
 
 export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number; running?: string } = {}): string {
   if (isEmpty(vm)) return renderEmptyState();
@@ -21,12 +22,12 @@ export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number; run
           ${renderTrendLegend(vm.projects, vm.otherProjects, opts.receiptDays)}
         </ul>
       </div>
-      <script type="application/json" id="trend-data">${jsonForScriptTag({ days: vm.days, projects: vm.projects, unattributed: vm.unattributed, projectColors: vm.projectColors })}</script>
+      <script type="application/json" id="trend-data">${jsonForScriptTag({ days: vm.days, projects: vm.projects, unattributed: vm.unattributed, projectColors: vm.projectColors } satisfies TrendPayload)}</script>
     </div>
 
     <div class="card burn-card">
       <div class="label">Top burn paths</div>
-      <script type="application/json" id="burn-paths-data">${jsonForScriptTag(vm.projectFeatureMix)}</script>
+      <script type="application/json" id="burn-paths-data">${jsonForScriptTag(vm.projectFeatureMix satisfies BurnPathsPayload)}</script>
       ${renderTopProjects(vm.topProjects, opts.receiptDays)}
     </div>
   </section>

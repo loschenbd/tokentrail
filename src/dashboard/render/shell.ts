@@ -1,4 +1,5 @@
 import { SCOPE_LABELS, type SourceScope } from '../data/scoped-rollup.js';
+import { escapeHtml } from '../ui/html.js';
 
 export type ShellOptions = {
   title: string;
@@ -130,17 +131,6 @@ ${(opts.scripts ?? []).map((name) => `<script src="/static/${escapeHtml(name)}">
 </html>`;
 }
 
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-// One canonical copy — inline <script type="application/json"> payloads
-// must escape '<' so user data can never close the tag.
-export function jsonForScriptTag(data: unknown): string {
-  return JSON.stringify(data).replace(/</g, '\\u003c');
-}
+// The escaping helpers live with the html template in ../ui/html.ts; these
+// re-exports keep the renderers' existing imports working.
+export { escapeHtml, jsonForScriptTag } from '../ui/html.js';

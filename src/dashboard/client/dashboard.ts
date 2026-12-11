@@ -1,23 +1,35 @@
-(function () {
+// Every dashboard page: links that carry the window, receipts, the Overview
+// trend chart, burn-path sub-bars, tooltips, Running now, the theme control
+// and anomaly actions. Page-specific bundles (session-trail, settings,
+// trail-map) load after this one.
+import { shadeForFeature } from '../lib/feature-colors.js';
+import { escapeHtml } from '../ui/html.js';
+import { darkFor, liftDomBands } from './palette.js';
+import type { BurnPathsPayload, FeatureActivityPayload, HourBurnPayload, TrendPayload } from './payload-types.js';
+import { cssVar, isDark } from './theme.js';
+
+function main(): void {
   // Keep the chosen window (?days=) when following a link to a feature or a
   // project; without it a 90-day view's links opened 30-day pages, and an
   // older feature looked missing. Rewritten at click time so links drawn
   // later (chart tooltips) carry it too.
   const windowDays = new URLSearchParams(location.search).get('days');
-  function withWindow(href) {
+  function withWindow(href: string): string;
+  function withWindow(href: string | null): string | null;
+  function withWindow(href: string | null): string | null {
     if (!windowDays || !href) return href;
-    let url;
+    let url: URL;
     try { url = new URL(href, location.origin); } catch (e) { return href; }
     if (url.origin !== location.origin || !/^\/(feature|project)\//.test(url.pathname) || url.searchParams.has('days')) return href;
     url.searchParams.set('days', windowDays);
     return url.pathname + url.search + url.hash;
   }
-  function carryWindow(e) {
+  function carryWindow(e: MouseEvent): void {
     const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
     if (!a) return;
     const href = a.getAttribute('href');
     const next = withWindow(href);
-    if (next !== href) a.setAttribute('href', next);
+    if (next !== href && next) a.setAttribute('href', next);
   }
   document.addEventListener('click', carryWindow, true);
   document.addEventListener('auxclick', carryWindow, true);
@@ -25,7 +37,7 @@
   // Costs open their receipts. A cost inside a row that is itself a link is a
   // span (links can't nest), routed here. Either way the row's own handlers
   // (expand, legend focus) stay out of the click.
-  function openReceipt(e, el) {
+  function openReceipt(e: MouseEvent | KeyboardEvent, el: Element): void {
     const href = el.getAttribute('data-receipt');
     if (!href) return;
     e.preventDefault();
@@ -46,125 +58,23 @@
     openReceipt(e, el);
   }, true);
 
-  // Resolve a themed CSS custom property to its current value, with a fallback
-  // for the rare case the stylesheet hasn't applied yet. Read live (not cached)
-  // so a theme toggle picks up the new value on re-render.
-  function cssVar(name, fallback) {
-    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return v || fallback;
-  }
+  // The trend chart's node carries its live uPlot so a re-render can tear it
+  // down first.
+  type ChartNode = HTMLElement & { __uplot?: uPlot | null };
 
-  // Is the dark theme currently effective? Mirrors the tokens' resolution:
-  // explicit data-theme wins, else the OS preference.
-  function isDark() {
-    const t = document.documentElement.getAttribute('data-theme');
-    if (t === 'dark') return true;
-    if (t === 'light') return false;
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
-  }
-
-  // Lift a project/feature hue for dark mode — raise HSL lightness (and a
-  // touch of saturation) so the cream-tuned Midori hues become luminous on
-  // the dark ground, matching how benjaminloschen.com lifts its Midori
-  // palette in .dark. Non-#rrggbb inputs (stripes, rgba fallbacks) pass
-  // through untouched. Used for BOTH the chart canvas (via renderTrend) and
-  // the DOM swatches (via liftDomBands) so a band and its legend swatch match.
-  function liftForDark(hex) {
-    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
-    if (!m) return hex;
-    let r = parseInt(m[1], 16) / 255, g = parseInt(m[2], 16) / 255, b = parseInt(m[3], 16) / 255;
-    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    let h = 0, s = 0; const l = (mx + mn) / 2;
-    if (mx !== mn) {
-      const d = mx - mn;
-      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
-      if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
-      else if (mx === g) h = (b - r) / d + 2;
-      else h = (r - g) / d + 4;
-      h /= 6;
-    }
-    const L = Math.min(0.74, l + 0.24);        // the ~+0.23 lift the site uses
-    const S = Math.min(0.5, s * 1.05);
-    const c = (1 - Math.abs(2 * L - 1)) * S;
-    const x = c * (1 - Math.abs(((h * 6) % 2) - 1));
-    const mm = L - c / 2;
-    let rr = 0, gg = 0, bb = 0; const hh = h * 6;
-    if (hh < 1) { rr = c; gg = x; } else if (hh < 2) { rr = x; gg = c; }
-    else if (hh < 3) { gg = c; bb = x; } else if (hh < 4) { gg = x; bb = c; }
-    else if (hh < 5) { rr = x; bb = c; } else { rr = c; bb = x; }
-    const to = (v) => Math.round((v + mm) * 255).toString(16).padStart(2, '0');
-    return `#${to(rr)}${to(gg)}${to(bb)}`;
-  }
-
-  // Recolor every server/JS-rendered band swatch + burn-path sub-bar segment
-  // for the current theme. Idempotent: the untouched base color is stashed in
-  // data-base on first pass, so toggling back to light restores it exactly.
-  // The chart tooltip is skipped — renderTrend already source-lifts those.
-  function liftDomBands() {
-    const dark = isDark();
-    // background-color carriers. .pfeat-fill (project feature bars), .hour-seg
-    // (today's hour strip) paint a project hue exactly like a swatch does; they
-    // were missing here, so they stayed at the cream-tuned value on dark —
-    // 2.15-4.44:1 against the dark paper depending on hue, against 5.29-9.22:1
-    // once lifted.
-    document.querySelectorAll('.swatch, .subbar-segment, .pfeat-fill, .hour-seg').forEach((el) => {
-      if (el.closest('.chart-tooltip')) return;         // handled by renderTrend
-      let base = el.getAttribute('data-base');
-      if (base == null) {
-        base = el.style.backgroundColor || '';
-        el.setAttribute('data-base', base);
-      }
-      if (!base) return;                                // striped/empty segment
-      el.style.backgroundColor = dark ? liftForDark(rgbToHex(base)) : base;
-    });
-    // SVG carriers. A <rect fill="…"> has no backgroundColor, so the loop above
-    // cannot reach it; data-lift names which property to rewrite. Mark any new
-    // colour-bearing SVG node with data-lift rather than adding another class
-    // to the selector above.
-    document.querySelectorAll('[data-lift]').forEach((el) => {
-      const prop = el.getAttribute('data-lift');        // 'fill' | 'stroke'
-      let base = el.getAttribute('data-base');
-      if (base == null) {
-        base = (prop === 'stroke' ? el.style.stroke : el.getAttribute('fill')) || '';
-        el.setAttribute('data-base', base);
-      }
-      if (!base) return;
-      // liftForDark passes non-#rrggbb through untouched, so a caller handing
-      // in var(--color-…) — as the sparkline does — is left alone.
-      const next = dark ? liftForDark(rgbToHex(base)) : base;
-      if (prop === 'stroke') el.style.stroke = next;
-      else el.setAttribute('fill', next);
-    });
-    // Sub-bar hover tips read data-swatch — keep it in step with the segment.
-    document.querySelectorAll('.subbar-segment[data-swatch]').forEach((el) => {
-      let base = el.getAttribute('data-swatch-base');
-      if (base == null) { base = el.getAttribute('data-swatch') || ''; el.setAttribute('data-swatch-base', base); }
-      if (!base) return;
-      el.setAttribute('data-swatch', dark ? liftForDark(rgbToHex(base)) : base);
-    });
-  }
-
-  // Browsers report inline background-color back as "rgb(r, g, b)"; liftForDark
-  // wants #rrggbb. Hex passes straight through.
-  function rgbToHex(c) {
-    if (!c) return c;
-    if (c[0] === '#') return c;
-    const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/i.exec(c);
-    if (!m) return c;
-    const to = (n) => Number(n).toString(16).padStart(2, '0');
-    return `#${to(m[1])}${to(m[2])}${to(m[3])}`;
-  }
-
-  function renderTrend() {
-    const node = document.getElementById('trend-chart');
+  function renderTrend(): void {
+    const node = document.getElementById('trend-chart') as ChartNode | null;
     const dataNode = document.getElementById('trend-data');
     if (!node || !dataNode || typeof uPlot === 'undefined') return;
+    // Narrowed copy for the hoisted function declarations below, which don't
+    // see the null check above.
+    const chartNode: ChartNode = node;
     // Re-entrant: a theme toggle calls renderTrend again to recolor axes/grid.
     // Tear down the prior uPlot (it owns appended canvas + a resize listener)
     // before rebuilding, or they'd stack.
     if (node.__uplot) { try { node.__uplot.destroy(); } catch (e) { /* noop */ } node.__uplot = null; }
     node.innerHTML = '';
-    let payload;
+    let payload: TrendPayload | null;
     try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
     if (!payload || !Array.isArray(payload.days) || payload.days.length === 0) {
       node.innerHTML = '<div class="muted" style="padding:24px;text-align:center">No data in window.</div>';
@@ -178,78 +88,36 @@
       return;
     }
 
-    // In dark mode, lift every band hue at the source — the canvas bands,
-    // the tooltip swatches, and the feature shades (colorForFeatureInProject
-    // reads projectColors) all flow from these two, so lifting here keeps the
-    // whole chart consistent with the DOM swatches that liftDomBands lifts by
-    // the same function. Re-runs on toggle (renderTrend is re-entrant).
+    // In dark mode, every colour the chart paints (bands, tooltip swatches,
+    // feature shades) goes through `lift`, the same darkFor that liftDomBands
+    // applies to the DOM swatches, so chart and page always match. Re-runs on
+    // toggle (renderTrend is re-entrant).
     const dark = isDark();
-    const lift = (c) => (dark ? liftForDark(c) : c);
+    const lift = (c: string) => (dark ? darkFor(c) : c);
 
-    // Client-side twins of src/dashboard/lib/feature-colors.ts. Feature dots in
-    // the tooltip are within-hue shades of the SERVER-RESOLVED project color
-    // (payload.projectColors) so tooltip colors match the burn-paths sub-bar.
-    const rawProjectColors = (payload && payload.projectColors) || {};
-    const projectColors = {};
-    for (const k in rawProjectColors) projectColors[k] = lift(rawProjectColors[k]);
+    // Server-resolved LIGHT project colours, the base for feature shades.
+    const rawProjectColors = payload.projectColors || {};
     for (const p of projects) p.color = lift(p.color);
-    function hashFeat(k) {
-      let h = 0;
-      for (let i = 0; i < k.length; i++) h = ((h << 5) - h + k.charCodeAt(i)) | 0;
-      h = Math.imul(h ^ (h >>> 15), 0x9E3779B1);
-      return Math.abs(h >>> 0);
-    }
-    function hexToHsl(hex) {
-      const h = hex.replace('#', '');
-      const r = parseInt(h.slice(0, 2), 16) / 255;
-      const g = parseInt(h.slice(2, 4), 16) / 255;
-      const b = parseInt(h.slice(4, 6), 16) / 255;
-      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-      const l = (mx + mn) / 2;
-      let s = 0, hh = 0;
-      if (mx !== mn) {
-        const d = mx - mn;
-        s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
-        if (mx === r) hh = (g - b) / d + (g < b ? 6 : 0);
-        else if (mx === g) hh = (b - r) / d + 2;
-        else hh = (r - g) / d + 4;
-        hh *= 60;
-      }
-      return [hh, s * 100, l * 100];
-    }
-    function hslToHex(h, s, l) {
-      const S = s / 100, L = l / 100;
-      const c = (1 - Math.abs(2 * L - 1)) * S;
-      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-      const m = L - c / 2;
-      let r = 0, g = 0, b = 0;
-      if (h < 60) { r = c; g = x; }
-      else if (h < 120) { r = x; g = c; }
-      else if (h < 180) { g = c; b = x; }
-      else if (h < 240) { g = x; b = c; }
-      else if (h < 300) { r = x; b = c; }
-      else { r = c; b = x; }
-      const to = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
-      return `#${to(r)}${to(g)}${to(b)}`;
-    }
-    function colorForFeatureInProject(projectKey, featureKey) {
-      const base = projectColors[projectKey] || cssVar('--color-swatch-fallback','#a8a29a');
-      const [h, s, l] = hexToHsl(base);
-      const shifts = [-18, -9, 0, 9, 18];
-      const shift = shifts[hashFeat(featureKey) % shifts.length];
-      const nl = Math.max(22, Math.min(78, l + shift));
-      return hslToHex(h, s, nl);
+    // Feature dots in the tooltip take the same path as the burn-path
+    // sub-bars: shade the server-resolved LIGHT project colour, then swap for
+    // dark. So the two always match. (This used to be a hand-copied twin that
+    // had drifted to a wider ±18 spread.)
+    function colorForFeatureInProject(projectKey: string, featureKey: string): string {
+      const base = rawProjectColors[projectKey];
+      if (!base) return cssVar('--color-swatch-fallback', '#a8a29a');
+      return lift(shadeForFeature(base, featureKey));
     }
 
     // Stack order: bottom first (lowest stackPosition = largest project = bottom of stack).
+    type Project = TrendPayload['projects'][number];
     const stackOrder = projects.slice().sort((a, b) => a.stackPosition - b.stackPosition);
     const xs = days.map((d) => new Date(d.date + 'T00:00:00').getTime() / 1000);
 
     // Per-series cumulative ys (each series carries the running sum up to its band, inclusive).
-    const seriesYs = stackOrder.map((proj, idx) => {
+    const seriesYs = stackOrder.map((_proj, idx) => {
       return days.map((d) => {
         let sum = 0;
-        for (let i = 0; i <= idx; i++) sum += d.bands[stackOrder[i].key] || 0;
+        for (let i = 0; i <= idx; i++) sum += d.bands[stackOrder[i]!.key] || 0;
         return sum;
       });
     });
@@ -260,20 +128,20 @@
     node.style.position = 'relative';
     node.appendChild(tooltip);
 
-    function fmtDate(unixSec) {
+    function fmtDate(unixSec: number): string {
       return new Date(unixSec * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
     }
-    function hexToRgba(hex, alpha) {
+    function hexToRgba(hex: string, alpha: number): string {
       const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
       if (!m) return hex;
       return `rgba(${parseInt(m[1],16)},${parseInt(m[2],16)},${parseInt(m[3],16)},${alpha})`;
     }
 
     // Helper: determine which project band (if any) the y-value falls into at a given x-index.
-    function hitBand(yVal, idx) {
+    function hitBand(yVal: number, idx: number): Project | null {
       for (let i = 0; i < stackOrder.length; i++) {
-        const bandTop = seriesYs[i][idx];
-        const bandBot = i === 0 ? 0 : seriesYs[i - 1][idx];
+        const bandTop = seriesYs[i]![idx]!;
+        const bandBot = i === 0 ? 0 : seriesYs[i - 1]![idx]!;
         if (yVal >= bandBot && yVal <= bandTop) return stackOrder[i];
       }
       return null;
@@ -283,10 +151,10 @@
     // Top block: per-project $ totals for the hovered day, sorted $ desc.
     // Bottom block (only when activeProjectKey is a real project): up to 3 feature rows
     //   for that project on that day, with clickable <a> links.
-    function renderTooltip(idx, activeProjectKey) {
+    function renderTooltip(idx: number, activeProjectKey: string | null): string {
       const day = days[idx];
       if (!day || day.total === 0) {
-        return `<div class="chart-tooltip-header">${esc(fmtDate(xs[idx]))}</div>`;
+        return `<div class="chart-tooltip-header">${esc(fmtDate(xs[idx]!))}</div>`;
       }
       const perProject = Object.entries(day.bands)
         .filter(([, usd]) => usd > 0)
@@ -321,7 +189,7 @@
           bottom = `<div class="chart-tooltip-subhead">${esc(label)}</div>${rows}${more > 0 ? `<div class="chart-tooltip-more">+ ${more} more</div>` : ''}`;
         }
       }
-      return `<div class="chart-tooltip-header">${esc(fmtDate(xs[idx]))}</div><div class="chart-tooltip-label">Projects</div><div class="chart-tooltip-rows">${perProject}</div>${bottom}`;
+      return `<div class="chart-tooltip-header">${esc(fmtDate(xs[idx]!))}</div><div class="chart-tooltip-label">Projects</div><div class="chart-tooltip-rows">${perProject}</div>${bottom}`;
     }
 
     // uPlot series + bands wiring.
@@ -330,8 +198,8 @@
     // stroke/fill are FUNCTIONS so hover isolation re-resolves them per
     // draw: when a project is active (legend hover or cursor inside its
     // band), every other band ghosts to low opacity in place.
-    let activeKey = null;
-    const colorByKey = {};
+    let activeKey: string | null = null;
+    const colorByKey: Record<string, string> = {};
     stackOrder.forEach((proj) => { colorByKey[proj.key] = proj.color; });
     // Fills/strokes are FUNCTIONS of activeKey. uPlot re-resolves them via its
     // internal cacheStrokeFill on setData/setSize (e.g. a mobile-layout resize),
@@ -353,7 +221,7 @@
     // band is usually the gray "Other" project, that read as a light-gray
     // outline on the chart in dark mode. Only the focused overlay (below) draws
     // a crisp top line, exactly like the menu-bar chart's LineMark.
-    const series = [{}].concat(stackOrder.map((proj) => ({
+    const series: uPlot.Series[] = [{} as uPlot.Series].concat(stackOrder.map((proj) => ({
       label: proj.name,
       stroke: () => 'rgba(0,0,0,0)',
       fill: () => (activeKey ? hexToRgba(proj.color, 0.12) : hexToRgba(proj.color, 0.92)),
@@ -375,15 +243,18 @@
     // Bands: each band fills between series idx and idx-1 (stacked area). The
     // overlay series is intentionally outside every band so uPlot fills it to
     // the zero baseline.
-    const bands = [];
+    const bands: uPlot.Band[] = [];
     for (let i = 1; i < stackOrder.length; i++) {
       bands.push({ series: [i + 1, i] });
     }
 
     // The overlay column: the focused project's raw daily values, or nulls
     // (uPlot draws nothing) when nothing is focused.
-    const focusYs = () => (activeKey ? days.map((d) => d.bands[activeKey] || 0) : days.map(() => null));
-    const data = [xs].concat(seriesYs, [focusYs()]);
+    const focusYs = (): (number | null)[] => {
+      const key = activeKey;
+      return key ? days.map((d) => d.bands[key] || 0) : days.map(() => null);
+    };
+    const data: uPlot.AlignedData = [xs, ...seriesYs, focusYs()];
 
     // Re-resolve every series' cached _fill/_stroke by re-invoking its
     // fill/stroke FUNCTION (which reads activeKey). Runs from the uPlot
@@ -394,28 +265,30 @@
     // setActiveKey was fragile: hover masked it via continuous re-assertion on
     // every mouse move, but a single touch tap had none and a later resize
     // reverted it.)
-    function applyFocusFills(u) {
+    // _fill/_stroke are uPlot's resolved-value caches: internal, so untyped.
+    type CachedSeries = uPlot.Series & { _fill?: unknown; _stroke?: unknown };
+    function applyFocusFills(u: uPlot): void {
       for (let i = 1; i < u.series.length; i++) {
-        const s = u.series[i];
+        const s = u.series[i] as CachedSeries;
         if (typeof s.fill === 'function') s._fill = s.fill(u, i);
         if (typeof s.stroke === 'function') s._stroke = s.stroke(u, i);
       }
     }
 
     // Declare setActiveKey before opts so it can be safely called from hooks.
-    let chartCanvas;
-    function setActiveKey(key) {
+    let chartCanvas: HTMLCanvasElement | null = null;
+    function setActiveKey(key: string | null): void {
       if (!chartCanvas) return;
       if (key !== activeKey) {
         activeKey = key;
-        const u = node.__uplot;
+        const u = chartNode.__uplot;
         if (u) {
           // Swap the overlay column in place (the focused project's daily $,
           // un-stacked from the baseline) and repaint. Fills are re-derived by
           // the drawClear hook, so we only own the data + the redraw here.
           // Rebuild paths but DON'T recompute scales: the stack total always
           // sets y-max and the overlay can never exceed it.
-          u.data[stackOrder.length + 1] = focusYs();
+          (u.data as (number | null)[][])[stackOrder.length + 1] = focusYs();
           u.redraw(true, false);
         }
       }
@@ -433,7 +306,7 @@
     // tap-driven focus — hence gate cursor focus on canHover.
     const canHover = window.matchMedia('(hover: hover)').matches;
 
-    const opts = {
+    const opts: uPlot.Options = {
       width: node.clientWidth,
       height: 280,
       legend: { show: false },     // we render our own
@@ -447,13 +320,13 @@
         const gridStroke = cssVar('--color-chart-grid', 'rgba(60,58,54,0.09)');
         return [
           { stroke: axisStroke, grid: { stroke: gridStroke } },
-          { stroke: axisStroke, grid: { stroke: gridStroke }, values: (_s, ticks) => ticks.map((t) => '$' + Math.round(t)) },
+          { stroke: axisStroke, grid: { stroke: gridStroke }, values: (_s: uPlot, ticks: number[]) => ticks.map((t) => '$' + Math.round(t)) },
         ];
       })(),
       hooks: {
         // Re-derive focus fills from activeKey before every draw, so no
         // internal uPlot redraw can revert the ghost/overlay effect.
-        drawClear: [(u) => applyFocusFills(u)],
+        drawClear: [(u: uPlot) => applyFocusFills(u)],
         setCursor: [
           (() => {
             // Track prior state so we only re-render on real changes. Every
@@ -461,9 +334,9 @@
             // on (idx, activeProjectKey) — re-rendering on every rAF makes
             // the tooltip flicker/rewrite while the user tries to reach a
             // drill-down link, and the link disappears out from under them.
-            let lastIdx = null;
-            let lastKey = null;
-            return (self) => {
+            let lastIdx: number | null = null;
+            let lastKey: string | null = null;
+            return (self: uPlot) => {
               const idx = self.cursor.idx;
               if (idx == null || idx < 0 || idx >= days.length) {
                 // Don't hide the tooltip — cursor.idx = null also fires when
@@ -472,7 +345,7 @@
                 // node.mouseleave owns actual dismissal.
                 return;
               }
-              const yVal = self.posToVal(self.cursor.top, 'y');
+              const yVal = self.posToVal(self.cursor.top!, 'y');
               const band = hitBand(yVal, idx);
               const activeProjectKey = band ? band.key : null;
               // Only let the chart cursor drive focus on hover devices. On
@@ -492,8 +365,8 @@
               // horizontally to the current x. It never moves in y, so it
               // never overlaps the cursor and the drill-down link never
               // steals mouseleave events from u-over as the user reaches it.
-              const left = self.valToPos(xs[idx], 'x');
-              const rect = node.getBoundingClientRect();
+              const left = self.valToPos(xs[idx]!, 'x');
+              const rect = chartNode.getBoundingClientRect();
               const tw = tooltip.offsetWidth;
               let px = left + 12;
               if (px + tw > rect.width) px = left - tw - 12;
@@ -507,11 +380,10 @@
         ],
       },
     };
-    // eslint-disable-next-line no-undef
     const u = new uPlot(opts, data, node);
     node.__uplot = u;
 
-    const legend = document.getElementById('trend-legend');
+    const legend: HTMLElement | null = document.getElementById('trend-legend');
     chartCanvas = node.querySelector('canvas');
 
     if (legend) {
@@ -527,7 +399,7 @@
           // Desktop click navigates (the nav chevron is hidden on desktop).
           if (clickable && key) {
             li.addEventListener('click', (e) => {
-              if (e.target.closest('.legend-nav')) return;
+              if ((e.target as Element).closest('.legend-nav')) return;
               window.location.href = withWindow('/project/' + encodeURIComponent(key));
             });
           }
@@ -536,22 +408,24 @@
           // (or another row) clears/switches. The chevron (.legend-nav) still
           // navigates to the project page.
           li.addEventListener('click', (e) => {
-            if (e.target.closest('.legend-nav')) return;
+            if ((e.target as Element).closest('.legend-nav')) return;
             setActiveKey(activeKey === key ? null : key);
           });
         }
       });
       // Expandable Other row: toggle the tail-project sub-list.
+      const legendEl = legend;
       const otherRow = legend.querySelector('[data-expandable="1"]');
       if (otherRow) {
-        function toggleOther() {
-          const expanded = legend.classList.toggle('other-expanded');
+        const toggleOther = (): void => {
+          const expanded = legendEl.classList.toggle('other-expanded');
           otherRow.setAttribute('aria-expanded', expanded ? 'true' : 'false');
           const chevron = otherRow.querySelector('.chevron');
           if (chevron) chevron.textContent = expanded ? '▾' : '▸';
-        }
+        };
         otherRow.addEventListener('click', toggleOther);
-        otherRow.addEventListener('keydown', (e) => {
+        otherRow.addEventListener('keydown', (e: Event) => {
+          if (!(e instanceof KeyboardEvent)) return;
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleOther(); }
         });
       }
@@ -572,7 +446,7 @@
       if (!cu) return;
       const clickIdx = cu.cursor.idx;
       if (clickIdx == null) return;
-      const yVal = cu.posToVal(cu.cursor.top, 'y');
+      const yVal = cu.posToVal(cu.cursor.top!, 'y');
       const active = hitBand(yVal, clickIdx);
       if (active && active.clickable !== false && active.key !== '__other__') {
         window.location.href = withWindow('/project/' + encodeURIComponent(active.key));
@@ -595,12 +469,9 @@
     });
   }
 
-  function escHtml(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-  function featureDayMs(d) { return new Date(String(d) + 'T12:00:00').getTime(); }
+  function featureDayMs(d: string): number { return new Date(String(d) + 'T12:00:00').getTime(); }
   // Semver-ish compare so "v0.9.0" sorts before "v0.10.0" (lexicographic wouldn't).
-  function cmpVer(a, b) {
+  function cmpVer(a: string, b: string): number {
     const A = String(a).replace(/^v/, '').split('.').map(Number);
     const B = String(b).replace(/^v/, '').split('.').map(Number);
     for (let i = 0; i < Math.max(A.length, B.length); i++) {
@@ -613,11 +484,14 @@
   // Adaptive cost & activity view: a full daily-cost chart with commits/PRs/
   // releases overlaid when the feature spans enough active days, else a compact
   // event strip for sparse features. Replaces the old cumulative "trail elevation".
-  function renderFeatureActivity() {
+  type DailyPoint = FeatureActivityPayload['dailySeries'][number];
+  type ActivityEvent = FeatureActivityPayload['events'][number];
+
+  function renderFeatureActivity(): void {
     const node = document.getElementById('feature-activity');
     const dataNode = document.getElementById('feature-activity-data');
     if (!node || !dataNode) return;
-    let payload;
+    let payload: FeatureActivityPayload | null;
     try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
     if (!payload || !Array.isArray(payload.dailySeries)) return;
     const events = Array.isArray(payload.events) ? payload.events : [];
@@ -630,7 +504,7 @@
     }
   }
 
-  function featureLegend() {
+  function featureLegend(): string {
     return '<div class="fp-strip-legend">' +
       '<span><i class="fp-lg-commit"></i> commit</span>' +
       '<span><i class="fp-lg-pr"></i> merged PR</span>' +
@@ -642,12 +516,12 @@
   // so a timeline reads as empty with markers piled at the edges. Instead show a
   // per-day breakdown: one row per active day with a cost bar (magnitude) + that
   // day's event summary. Shows cost, groups events sensibly, never looks broken.
-  function renderFeatureDaysList(node, dailySeries, events) {
+  function renderFeatureDaysList(node: HTMLElement, dailySeries: DailyPoint[], events: ActivityEvent[]): void {
     if (!dailySeries.length) {
       node.innerHTML = '<div class="muted" style="padding:16px">No activity in this window yet.</div>';
       return;
     }
-    const byDay = {};
+    const byDay: Record<string, { commit: number; pr: number; rel: string[] }> = {};
     events.forEach((e) => {
       const d = String(e.date).slice(0, 10);
       const b = byDay[d] || (byDay[d] = { commit: 0, pr: 0, rel: [] });
@@ -670,27 +544,27 @@
       const summary = parts.length ? parts.join(' · ') : 'no commits or PRs';
       return '<div class="fp-day">' +
         '<div class="fp-day-head">' +
-          '<span class="fp-day-date">' + escHtml(fmtTickDate(featureDayMs(d.date))) + '</span>' +
+          '<span class="fp-day-date">' + esc(fmtTickDate(featureDayMs(d.date))) + '</span>' +
           '<span class="fp-day-bar"><i style="width:' + w.toFixed(1) + '%"></i></span>' +
           '<span class="fp-day-amt">$' + Math.round(d.total) + '</span>' +
         '</div>' +
-        '<div class="fp-day-events">' + escHtml(summary) + '</div>' +
+        '<div class="fp-day-events">' + esc(summary) + '</div>' +
       '</div>';
     }).join('');
     node.innerHTML = '<div class="fp-days">' + rows + '</div>';
   }
 
-  function renderFeatureChart(node, dailySeries, events) {
+  function renderFeatureChart(node: HTMLElement, dailySeries: DailyPoint[], events: ActivityEvent[]): void {
     const W = node.clientWidth || 640, H = 200;
     const pad = { l: 44, r: 12, t: 16, b: 26 };
     const innerW = W - pad.l - pad.r, innerH = H - pad.t - pad.b;
     const days = dailySeries.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
     const times = days.map((d) => featureDayMs(d.date));
-    let xMin = times[0], xMax = times[times.length - 1];
+    let xMin = times[0]!, xMax = times[times.length - 1]!;
     if (xMin === xMax) { xMin -= 86400000; xMax += 86400000; }
     const yMax = Math.max.apply(null, days.map((d) => d.total).concat([1])) * 1.15;
-    const xPos = (t) => pad.l + ((t - xMin) / (xMax - xMin)) * innerW;
-    const yPos = (v) => pad.t + innerH - (v / yMax) * innerH;
+    const xPos = (t: number) => pad.l + ((t - xMin) / (xMax - xMin)) * innerW;
+    const yPos = (v: number) => pad.t + innerH - (v / yMax) * innerH;
     const baseline = pad.t + innerH;
     const bw = Math.max(3, Math.min(28, (innerW / days.length) * 0.55));
 
@@ -701,37 +575,37 @@
       svg += '<text class="fp-chart-axis-label" x="' + (pad.l - 6) + '" y="' + (yPos(v) + 3).toFixed(1) + '" text-anchor="end">$' + Math.round(v) + '</text>';
     });
     niceTimeTicks(xMin, xMax, 6).forEach((t) => {
-      svg += '<text class="fp-chart-axis-label" x="' + xPos(t).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + escHtml(fmtTickDate(t)) + '</text>';
+      svg += '<text class="fp-chart-axis-label" x="' + xPos(t).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(fmtTickDate(t)) + '</text>';
     });
     days.forEach((d) => {
       const x = xPos(featureDayMs(d.date)) - bw / 2;
       const y = yPos(d.total);
-      svg += '<rect class="fp-chart-bar" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, baseline - y).toFixed(1) + '" rx="2"><title>' + escHtml(fmtTickDate(featureDayMs(d.date))) + ' · $' + d.total.toFixed(2) + '</title></rect>';
+      svg += '<rect class="fp-chart-bar" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, baseline - y).toFixed(1) + '" rx="2"><title>' + esc(fmtTickDate(featureDayMs(d.date))) + ' · $' + d.total.toFixed(2) + '</title></rect>';
     });
     events.forEach((e) => {
       const x = xPos(featureDayMs(e.date));
       if (e.type === 'release') {
-        svg += '<line class="fp-chart-rel" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + pad.t + '" y2="' + baseline + '"><title>' + escHtml(e.label) + '</title></line>';
+        svg += '<line class="fp-chart-rel" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + pad.t + '" y2="' + baseline + '"><title>' + esc(e.label) + '</title></line>';
       } else if (e.type === 'pr') {
         const cy = pad.t + 4;
-        svg += '<rect class="fp-chart-di" x="' + (x - 4).toFixed(1) + '" y="' + (cy - 4) + '" width="8" height="8" transform="rotate(45 ' + x.toFixed(1) + ' ' + cy + ')"><title>' + escHtml(e.label) + '</title></rect>';
+        svg += '<rect class="fp-chart-di" x="' + (x - 4).toFixed(1) + '" y="' + (cy - 4) + '" width="8" height="8" transform="rotate(45 ' + x.toFixed(1) + ' ' + cy + ')"><title>' + esc(e.label) + '</title></rect>';
       } else {
-        svg += '<line class="fp-chart-tick" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + (baseline - 8) + '" y2="' + baseline + '"><title>' + escHtml(e.label) + '</title></line>';
+        svg += '<line class="fp-chart-tick" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + (baseline - 8) + '" y2="' + baseline + '"><title>' + esc(e.label) + '</title></line>';
       }
     });
     svg += '</svg>';
     node.innerHTML = svg + featureLegend();
   }
 
-  function renderBurnPathsSubBars() {
+  function renderBurnPathsSubBars(): void {
     const dataNode = document.getElementById('burn-paths-data');
     if (!dataNode) return;
-    let payload;
+    let payload: BurnPathsPayload | null;
     try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
     if (!Array.isArray(payload)) return;
 
     payload.forEach((entry) => {
-      const container = document.querySelector(`.subbar[data-project-key="${cssEscape(entry.projectKey)}"]`);
+      const container = document.querySelector<HTMLElement>(`.subbar[data-project-key="${cssEscape(entry.projectKey)}"]`);
       if (!container) return;
       const total = entry.features.reduce((s, f) => s + f.totalUsd, 0);
       if (total <= 0) return;
@@ -739,7 +613,7 @@
       // Enforce minimum visible segment width (2px). Small segments aggregate into a
       // trailing "other-features" neutral bucket to preserve legibility.
       const minPct = 2 / (container.clientWidth || 480) * 100;
-      const kept = [];
+      const kept: Array<{ key: string; name: string; color: string; totalUsd: number; pct: number }> = [];
       let otherUsd = 0;
       entry.features.forEach((f) => {
         const pct = (f.totalUsd / total) * 100;
@@ -752,11 +626,11 @@
 
       container.innerHTML = kept.map((f) => {
         const striped = f.color === '__striped__' ? ' subbar-segment--striped' : '';
-        const bg = f.color === '__striped__' ? '' : `background:${escapeAttr(f.color)};`;
+        const bg = f.color === '__striped__' ? '' : `background:${esc(f.color)};`;
         const swatch = f.color === '__striped__' ? cssVar('--color-stripe-fg', '#78716a') : f.color;
-        return `<div class="subbar-segment${striped}" style="${bg}width:${f.pct.toFixed(2)}%" data-feature-name="${escapeAttr(f.name)}" data-usd="${f.totalUsd.toFixed(0)}" data-swatch="${escapeAttr(swatch)}"></div>`;
+        return `<div class="subbar-segment${striped}" style="${bg}width:${f.pct.toFixed(2)}%" data-feature-name="${esc(f.name)}" data-usd="${f.totalUsd.toFixed(0)}" data-swatch="${esc(swatch)}"></div>`;
       }).join('');
-      container.querySelectorAll('.subbar-segment').forEach(attachSubbarSegmentTip);
+      container.querySelectorAll<HTMLElement>('.subbar-segment').forEach(attachSubbarSegmentTip);
     });
   }
 
@@ -764,8 +638,8 @@
   // subbar's overflow:hidden can't clip it. It sits directly above the
   // hovered segment, so it must be pointer-events:none (set in CSS) or it
   // would intercept the very hover that opened it.
-  let subbarTip = null;
-  function ensureSubbarTip() {
+  let subbarTip: HTMLDivElement | null = null;
+  function ensureSubbarTip(): HTMLDivElement {
     if (!subbarTip) {
       subbarTip = document.createElement('div');
       subbarTip.className = 'chart-tooltip subbar-tooltip';
@@ -778,7 +652,7 @@
   // Position a body-appended fixed tip near its target rect: centered
   // horizontally (viewport-clamped), above the target — flipped below it
   // when the viewport top would clip the tip. Measure after display:flex.
-  function positionChartTip(tip, rect) {
+  function positionChartTip(tip: HTMLElement, rect: DOMRect): void {
     const x = Math.max(8, Math.min(
       rect.left + rect.width / 2 - tip.offsetWidth / 2,
       window.innerWidth - tip.offsetWidth - 8,
@@ -788,10 +662,10 @@
     tip.style.top = (above >= 8 ? above : rect.bottom + 6) + 'px';
   }
 
-  function attachSubbarSegmentTip(seg) {
+  function attachSubbarSegmentTip(seg: HTMLElement): void {
     seg.addEventListener('mouseenter', () => {
       const tip = ensureSubbarTip();
-      tip.innerHTML = `<span class="swatch" style="background:${escapeAttr(seg.dataset.swatch || cssVar('--color-swatch-fallback','#a8a29a'))}"></span>` +
+      tip.innerHTML = `<span class="swatch" style="background:${esc(seg.dataset.swatch || cssVar('--color-swatch-fallback','#a8a29a'))}"></span>` +
         `<span class="name">${esc(seg.dataset.featureName || '')}</span>` +
         `<span class="amt">$${esc(seg.dataset.usd || '0')}</span>`;
       // Display before measuring — offsetWidth is 0 while display:none.
@@ -809,9 +683,9 @@
   // [data-why], on hover, keyboard focus, or a tap. A tap on a marker that
   // isn't inside a link toggles its tip; inside a link the tap still follows
   // the link (the page it opens explains in full).
-  let whyTip = null;
-  let whyOpen = null;
-  function showWhy(el) {
+  let whyTip: HTMLDivElement | null = null;
+  let whyOpen: Element | null = null;
+  function showWhy(el: Element): void {
     if (!whyTip) {
       whyTip = document.createElement('div');
       whyTip.className = 'chart-tooltip why-tip';
@@ -824,7 +698,7 @@
     positionChartTip(whyTip, el.getBoundingClientRect());
     whyOpen = el;
   }
-  function hideWhy() {
+  function hideWhy(): void {
     if (whyTip) whyTip.style.display = 'none';
     whyOpen = null;
   }
@@ -832,7 +706,7 @@
   let whyTouch = false;
   document.addEventListener('pointerdown', (e) => { whyTouch = e.pointerType !== 'mouse'; }, true);
   document.addEventListener('keydown', () => { whyTouch = false; }, true);
-  const whyTarget = (e) => (e.target instanceof Element ? e.target.closest('[data-why]') : null);
+  const whyTarget = (e: Event) => (e.target instanceof Element ? e.target.closest('[data-why]') : null);
   document.addEventListener('mouseover', (e) => {
     const el = whyTarget(e);
     if (el && !whyTouch) showWhy(el);
@@ -861,8 +735,8 @@
   // pointer-events:none via .chart-tooltip, display-before-measure,
   // viewport-clamped. Zero-spend hours are absent from the payload and
   // get no listeners.
-  let hourTip = null;
-  function ensureHourTip() {
+  let hourTip: HTMLDivElement | null = null;
+  function ensureHourTip(): HTMLDivElement {
     if (!hourTip) {
       hourTip = document.createElement('div');
       hourTip.className = 'chart-tooltip hour-tooltip';
@@ -872,16 +746,16 @@
     return hourTip;
   }
 
-  function renderHourBarTips() {
+  function renderHourBarTips(): void {
     const dataNode = document.getElementById('hour-burn-data');
     if (!dataNode) return;
-    let payload;
+    let payload: HourBurnPayload | null;
     try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
     if (!Array.isArray(payload)) return;
     const byHour = new Map(payload.map((h) => [h.hour, h]));
     const MAX_ROWS = 6;
 
-    document.querySelectorAll('.hour-bar[data-hour]').forEach((bar) => {
+    document.querySelectorAll<HTMLElement>('.hour-bar[data-hour]').forEach((bar) => {
       const entry = byHour.get(Number(bar.dataset.hour));
       if (!entry || !(entry.usd > 0)) return;
       bar.addEventListener('mouseenter', () => {
@@ -892,7 +766,7 @@
         const rows = projects.slice(0, MAX_ROWS).map((p) => {
           const usd = Number(p.usd) || 0;
           return `<div class="hour-tip-row">` +
-            `<span class="swatch" style="background:${escapeAttr(p.color || cssVar('--color-swatch-fallback','#a8a29a'))}"></span>` +
+            `<span class="swatch" style="background:${esc(p.color || cssVar('--color-swatch-fallback','#a8a29a'))}"></span>` +
             `<span class="name">${esc(p.name || '')}</span>` +
             `<span class="amt">$${usd < 1 ? usd.toFixed(2) : usd.toFixed(0)}</span>` +
             `</div>`;
@@ -912,52 +786,47 @@
     });
   }
 
-  function fmtUsd(n) {
+  function fmtUsd(n: number | string): string {
     return '$' + (typeof n === 'number' ? n.toFixed(2) : n);
   }
-  function esc(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  // Text and attribute escaping (ui/html.ts); takes numbers too.
+  function esc(s: unknown): string {
+    return escapeHtml(String(s));
   }
-  function cssEscape(s) {
+  // For a value inside a double-quoted CSS attribute selector.
+  function cssEscape(s: string): string {
     return String(s).replace(/["\\]/g, '\\$&');
   }
-  function escapeAttr(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
-  }
 
-  function niceTicks(min, max, n) {
+  function niceTicks(min: number, max: number, n: number): number[] {
     const range = max - min;
     const step = Math.pow(10, Math.floor(Math.log10(range / n)));
     const err = (n / range) * step;
     const mult = err <= 0.15 ? 10 : err <= 0.35 ? 5 : err <= 0.75 ? 2 : 1;
     const niceStep = mult * step;
-    const ticks = [];
+    const ticks: number[] = [];
     for (let v = Math.ceil(min / niceStep) * niceStep; v <= max; v += niceStep) ticks.push(v);
     return ticks;
   }
 
-  function niceTimeTicks(minMs, maxMs, n) {
+  function niceTimeTicks(minMs: number, maxMs: number, n: number): number[] {
     const span = maxMs - minMs;
     const dayMs = 86400000;
     // pick a stride in days
     const candidates = [1, 2, 5, 7, 14, 30, 60, 90, 180, 365];
     const stride = candidates.find((d) => span / (d * dayMs) <= n) || 365;
-    const ticks = [];
+    const ticks: number[] = [];
     const startDay = Math.ceil(minMs / dayMs) * dayMs;
     for (let t = startDay; t <= maxMs; t += stride * dayMs) ticks.push(t);
     return ticks;
   }
 
-  function fmtTickDate(ms) {
+  function fmtTickDate(ms: number): string {
     const d = new Date(ms);
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
-  function fmtFullDate(ms) {
-    const d = new Date(ms);
-    return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  }
 
-  function setupRowExpanders() {
+  function setupRowExpanders(): void {
     document.querySelectorAll('[data-expand-target]').forEach((row) => {
       row.addEventListener('click', (e) => {
         if (e.target instanceof Element && e.target.closest('a, [data-receipt]')) return;
@@ -969,14 +838,15 @@
     });
   }
 
-  function setupClusterJumps() {
-    document.querySelectorAll('[data-cluster-sessions]').forEach((row) => {
+  function setupClusterJumps(): void {
+    document.querySelectorAll<HTMLElement>('[data-cluster-sessions]').forEach((row) => {
       row.addEventListener('click', () => {
         const ids = (row.getAttribute('data-cluster-sessions') || '').trim().split(/\s+/);
         if (!ids.length) return;
-        const first = document.getElementById(ids[0]);
+        const first = document.getElementById(ids[0]!);
         if (!first) return;
-        first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        first.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
         first.classList.add('flash');
         setTimeout(() => first.classList.remove('flash'), 1200);
       });
@@ -984,7 +854,7 @@
     });
   }
 
-  function wireInferMainlineCta(btn, status) {
+  function wireInferMainlineCta(btn: HTMLButtonElement | null, status: HTMLElement | null): void {
     if (!btn || !status) return;
     const original = btn.innerHTML;
     btn.addEventListener('click', () => {
@@ -995,11 +865,11 @@
       const evt = new EventSource('/api/infer-mainline/stream');
       let lastCurrent = 0;
       let lastTotal = 0;
-      evt.addEventListener('start', (e) => {
+      evt.addEventListener('start', (e: MessageEvent<string>) => {
         const d = JSON.parse(e.data);
         status.innerHTML = `Retrying ${d.retriedSessions || 0} stuck sessions…`;
       });
-      evt.addEventListener('progress', (e) => {
+      evt.addEventListener('progress', (e: MessageEvent<string>) => {
         const p = JSON.parse(e.data);
         lastCurrent = p.current; lastTotal = p.total;
         const t = (p.title || '(untitled)').slice(0, 60);
@@ -1007,16 +877,19 @@
         status.innerHTML = `Session <b>${p.current}/${p.total}</b> · ${verb}<br><span class="muted">${t}</span>`;
       });
       evt.addEventListener('rollup', () => { status.innerHTML = `Re-rolling up ${lastTotal || ''} sessions…`; });
-      evt.addEventListener('done', (e) => {
+      evt.addEventListener('done', (e: MessageEvent<string>) => {
         const d = JSON.parse(e.data);
         const s = d.summary || {};
         status.innerHTML = `Retried ${d.retriedSessions || 0}, relabeled ${s.sessionsRelabeled || 0} sessions (${s.eventsRelabeled || 0} events). Reloading…`;
         evt.close();
         setTimeout(() => location.reload(), 800);
       });
-      evt.addEventListener('error', (e) => {
+      // The server sends its own 'error' events with a message; a dropped or
+      // refused connection fires a plain Event with no data.
+      evt.addEventListener('error', (e: Event) => {
         try {
-          const d = e.data ? JSON.parse(e.data) : null;
+          const raw = e instanceof MessageEvent ? (e.data as string | undefined) : undefined;
+          const d = raw ? JSON.parse(raw) : null;
           if (d && d.message) status.textContent = 'Error: ' + d.message;
           else if (lastCurrent > 0) status.textContent = `Connection dropped at session ${lastCurrent}/${lastTotal}. Reload and try again.`;
           // Refused before the stream opened — most likely a 403 (no edit session).
@@ -1029,11 +902,11 @@
     });
   }
 
-  function renderUnattributedCard() {
+  function renderUnattributedCard(): void {
     const card = document.getElementById('unattributed-card');
     const dataNode = document.getElementById('trend-data');
     if (!card || !dataNode) return;
-    let payload;
+    let payload: TrendPayload | null;
     try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
     const u = payload && payload.unattributed;
     if (!u) {
@@ -1050,7 +923,7 @@
       const pct = p.projectTotalUsd > 0 ? (p.unattributedUsd / p.projectTotalUsd) * 100 : 0;
       return `<div class="unatt-project">
         <div class="unatt-project-head">
-          <span class="swatch" style="background:${escapeAttr(p.color)}"></span>
+          <span class="swatch" style="background:${esc(p.color)}"></span>
           <span class="name">${esc(p.name)}</span>
           <span class="amt">${fmtUsd(p.unattributedUsd)}</span>
         </div>
@@ -1067,12 +940,12 @@
       <div class="unatt-cta-status" role="status" aria-live="polite" hidden></div>
     `;
 
-    const btn = card.querySelector('.unatt-cta');
-    const status = card.querySelector('.unatt-cta-status');
+    const btn = card.querySelector<HTMLButtonElement>('.unatt-cta');
+    const status = card.querySelector<HTMLElement>('.unatt-cta-status');
     wireInferMainlineCta(btn, status);
   }
 
-  function drawSparkline(points) {
+  function drawSparkline(points: Array<{ date: string; usd: number }>): string {
     if (!points || points.length === 0) return '';
     const w = 220, h = 40, pad = 2;
     const max = Math.max(1, ...points.map((p) => p.usd));
@@ -1087,11 +960,11 @@
     </svg>`;
   }
 
-  function wireProjectUnattCta() {
-    const btn = document.querySelector('.project-page [data-project-cta]');
+  function wireProjectUnattCta(): void {
+    const btn = document.querySelector<HTMLButtonElement>('.project-page [data-project-cta]');
     if (!btn) return;
     const parent = btn.parentElement;
-    const status = parent ? parent.querySelector('.unatt-cta-status') : null;
+    const status = parent ? parent.querySelector<HTMLElement>('.unatt-cta-status') : null;
     wireInferMainlineCta(btn, status);
   }
 
@@ -1104,14 +977,14 @@
     renderFeatureActivity();
 
     // Generic expand/collapse for any folded tail (features list, branch table).
-    document.querySelectorAll('[data-tail-toggle]').forEach(function (btn) {
-      var body = btn.nextElementSibling;
+    document.querySelectorAll('[data-tail-toggle]').forEach((btn) => {
+      const body = btn.nextElementSibling;
       if (!body) return;
-      var label = btn.querySelector('.tail-toggle-label');
-      var caret = btn.querySelector('.tail-toggle-caret');
-      var collapsedLabel = label ? label.textContent : '';
-      btn.addEventListener('click', function () {
-        var willOpen = body.hasAttribute('hidden');
+      const label = btn.querySelector('.tail-toggle-label');
+      const caret = btn.querySelector('.tail-toggle-caret');
+      const collapsedLabel = label ? label.textContent : '';
+      btn.addEventListener('click', () => {
+        const willOpen = body.hasAttribute('hidden');
         body.toggleAttribute('hidden');
         btn.setAttribute('aria-expanded', String(willOpen));
         if (label) label.textContent = willOpen ? 'Collapse' : collapsedLabel;
@@ -1131,16 +1004,17 @@
 
   // "Running now": tick each cache countdown every second, and fetch the card
   // again each minute so sessions that start or stop show up without a reload.
-  function startRunningNow() {
-    const slot = document.getElementById('running-slot');
-    if (!slot) return;
-    function fmt(ms) {
+  function startRunningNow(): void {
+    const found = document.getElementById('running-slot');
+    if (!found) return;
+    const slot: HTMLElement = found;
+    function fmt(ms: number): string {
       const s = Math.ceil(ms / 1000);
       return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left';
     }
     function tick() {
       slot.querySelectorAll('[data-expires]').forEach(function (el) {
-        const left = Date.parse(el.getAttribute('data-expires')) - Date.now();
+        const left = Date.parse(el.getAttribute('data-expires') ?? '') - Date.now();
         const row = el.closest('.rn-row');
         if (left > 0 && !(row && row.classList.contains('rn-lapsed'))) {
           el.textContent = fmt(left);
@@ -1166,7 +1040,7 @@
   // (or absent) leaves no data-theme so the CSS follows prefers-color-scheme.
   // The control lives on the Settings page (Appearance) — there is no header
   // toggle. applyTheme also rebuilds the uPlot chart, which bakes its colors.
-  function applyTheme(pref) {
+  function applyTheme(pref: string): void {
     const root = document.documentElement;
     if (pref === 'light' || pref === 'dark') root.setAttribute('data-theme', pref);
     else root.removeAttribute('data-theme');   // 'system' → follow the OS
@@ -1178,7 +1052,7 @@
   // Wire the Settings appearance radios (present only on /settings): reflect the
   // stored preference and apply changes live.
   (function wireThemeControl() {
-    const radios = document.querySelectorAll('input[name="theme-pref"]');
+    const radios = document.querySelectorAll<HTMLInputElement>('input[name="theme-pref"]');
     if (!radios.length) return;
     let stored = 'system';
     try { stored = localStorage.getItem('tt-theme') || 'system'; } catch (e) { /* ignore */ }
@@ -1205,9 +1079,9 @@
   // Anomaly dismiss/restore actions. Delegated handler so we don't need
   // to re-bind after server-rendered re-renders.
   document.addEventListener('click', async function (e) {
-    const btn = e.target.closest('.anomaly-action');
+    const btn = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('.anomaly-action') : null;
     if (!btn) return;
-    const row = btn.closest('.anomaly-row');
+    const row = btn.closest<HTMLElement>('.anomaly-row');
     if (!row) return;
     const id = row.dataset.anomalyId;
     const action = btn.dataset.action;
@@ -1243,7 +1117,7 @@
       if (parent) {
         const errSpan = document.createElement('span');
         errSpan.className = 'anomaly-error';
-        errSpan.textContent = err && err.message === 'forbidden'
+        errSpan.textContent = err instanceof Error && err.message === 'forbidden'
           ? ' (needs your session — open the dashboard from the menu bar)'
           : ' (failed — try again)';
         parent.appendChild(errSpan);
@@ -1251,4 +1125,6 @@
       }
     }
   });
-})();
+}
+
+main();

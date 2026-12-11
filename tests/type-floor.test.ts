@@ -1,0 +1,79 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { TOKENS, tokensCss } from '../src/dashboard/tokens.js';
+
+// The type scale has a 12px floor: nothing on the dashboard is set smaller.
+// It erodes one "just this label" at a time, so this reads every font-size
+// in the stylesheets rather than trusting the tokens alone.
+
+const SHEETS = ['dashboard.css', 'trail-map.css'].map((name) => ({
+  name,
+  css: readFileSync(new URL(`../src/dashboard/static/${name}`, import.meta.url), 'utf8'),
+}));
+
+// Selectors allowed a relative size below 1em, each with its reason.
+const RELATIVE_OK: Record<string, string> = {
+  // Inside the welcome page's ASCII map: a fixed character grid drawn as a
+  // picture, scaled with the viewport like the map around it.
+  '.trail-map .cost-tag': 'part of the ASCII picture',
+};
+
+/** Every `font-size:` declaration with the selector of the rule it sits in. */
+function fontSizes(css: string): Array<{ selector: string; value: string }> {
+  const out: Array<{ selector: string; value: string }> = [];
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const rule of stripped.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = rule[1]!.trim();
+    for (const decl of rule[2]!.matchAll(/font-size:\s*([^;]+)/g)) out.push({ selector, value: decl[1]!.trim() });
+  }
+  return out;
+}
+
+describe('type floor', () => {
+  test('the root keeps the browser default, so 1rem is 16px', () => {
+    for (const { name, css } of SHEETS) {
+      assert.doesNotMatch(css, /(^|[\s,}])html[^{]*\{[^}]*font-size/, `${name} sets a root font-size; recheck the rem sizes`);
+    }
+  });
+
+  test('every size token is 12px or more, and the stylesheet gets all of them', () => {
+    const css = tokensCss();
+    for (const [name, value] of Object.entries(TOKENS.size)) {
+      assert.ok(parseFloat(value) >= 12, `--size-${name} is ${value}`);
+      assert.ok(css.includes(`--size-${name}: ${value}`), `tokens.css is missing --size-${name}`);
+    }
+  });
+
+  for (const { name, css } of SHEETS) {
+    test(`${name}: no font-size under 12px`, () => {
+      const sizes = fontSizes(css);
+      assert.ok(sizes.length > 10, `found only ${sizes.length} font-size declarations; the parser is broken`);
+      for (const { selector, value } of sizes) {
+        const px = /^([\d.]+)px$/.exec(value);
+        if (px) assert.ok(Number(px[1]) >= 12, `${selector} { font-size: ${value} }`);
+        // rem is the root's 16px (html sets no font-size); em is the parent's.
+        const rem = /^([\d.]+)rem$/.exec(value);
+        if (rem) assert.ok(Number(rem[1]) * 16 >= 12, `${selector} { font-size: ${value} }`);
+        const rel = /^([\d.]+)em$/.exec(value);
+        if (rel && Number(rel[1]) < 1) {
+          assert.ok(selector in RELATIVE_OK, `${selector} { font-size: ${value} } shrinks below its parent; floor it with max(var(--size-caption), ${value})`);
+        }
+      }
+    });
+  }
+
+  test('focus stays visible: a global ring, and nothing removes outlines', () => {
+    const dash = SHEETS.find((s) => s.name === 'dashboard.css')!.css;
+    assert.match(dash, /(^|\n):focus-visible\s*\{[^}]*outline:\s*2px solid/, 'the global :focus-visible ring is gone');
+    for (const { name, css } of SHEETS) {
+      assert.doesNotMatch(css, /outline:\s*(none|0)\b/, `${name} removes an outline`);
+    }
+  });
+
+  test('motion respects prefers-reduced-motion', () => {
+    const dash = SHEETS.find((s) => s.name === 'dashboard.css')!.css;
+    assert.match(dash, /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*animation-duration/);
+  });
+});

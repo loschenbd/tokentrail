@@ -17,5 +17,5 @@
     "verbatimModuleSyntax": false
   },
   "include": ["src/**/*", "config/**/*", "tests/**/*.ts"],
-  "exclude": ["node_modules", "dist", "data"]
+  "exclude": ["node_modules", "dist", "data", "src/dashboard/client"]
 }

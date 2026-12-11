@@ -11,6 +11,7 @@ import { bundledRateBook } from '../lib/rate-book.js';
 import type { ClaudeLimits } from '../services/claude-limits.js';
 import { withWeeklyForecast, type LimitsWithForecast } from '../services/limit-forecast.js';
 import { recordLimitReadings } from '../services/limit-readings.js';
+import { toolSignature } from '../services/jsonl-reader.js';
 
 // A made-up ledger for `tokentrail demo`, the README screenshots and the
 // marketing site. Every project, person, title and figure is invented. It
@@ -100,6 +101,9 @@ type Session = {
   fast?: number;
   webSearch?: number;
   hourCache?: boolean;
+  // This many main-thread calls in a row whose test run failed, each one
+  // retried: a retry loop.
+  loop?: number;
 };
 
 // Call counts below are scaled by this, to land near a busy month's spend.
@@ -180,6 +184,8 @@ for (let d = 58; d >= 1; d--) {
   SESSIONS.push({
     title: UPKEEP_TITLES[d % UPKEEP_TITLES.length]!, project, branch: 'main', daysAgo: d, hour: 8 + (d % 5),
     calls: 45 + ((d * 7) % 41), model: d % 4 === 0 ? SONNET : OPUS,
+    // Two days ago, "Fix a flaky test" ran the failing test over and over.
+    ...(d === 2 ? { loop: 50 } : {}),
   });
 }
 
@@ -247,6 +253,8 @@ type Ev = CostedRow & {
   agent_type: string | null;
   workflow_id: string | null;
   estimated_cost_usd: number;
+  tool_outcome?: number | null;
+  tool_error_sig?: string | null;
 };
 
 export type DemoSummary = { sessions: number; events: number; usd: number };
@@ -327,6 +335,9 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
       const overnightAt = s.overnight ? slots.findIndex((sl, i) => i >= Math.floor(slots.length * 0.45) && !sl.agent) : -1;
       const fastFrom = s.fast ? slots.length - s.fast : Infinity;
       const searchAt = new Set(Array.from({ length: s.webSearch ?? 0 }, (_, i) => Math.floor((slots.length * (i + 1)) / ((s.webSearch ?? 0) + 1))));
+      // The same test, now and then with a flag added; draws nothing, so no figure moves.
+      const loopFrom = s.loop ? Math.floor(slots.length * 0.4) : -1;
+      const loopSig = (k: number) => toolSignature('Bash', { command: `npm test -- tiles.spec.ts${k % 5 === 4 ? ' --runInBand' : ''}` });
       const mine: Ev[] = [];
       slots.forEach((slot, i) => {
         t += (gap * (0.4 + rand() * 1.2)) * 1000;
@@ -377,6 +388,10 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
           workflow_id: a?.workflow ?? null,
         };
         ev.estimated_cost_usd = costOfRow(ev, book);
+        if (!a && loopFrom >= 0 && i >= loopFrom && i < loopFrom + s.loop!) {
+          ev.tool_outcome = 1;
+          ev.tool_error_sig = loopSig(i - loopFrom);
+        }
         mine.push(ev);
       });
       // Land the last call exactly where asked (the spacing above runs short).
@@ -459,12 +474,12 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
     const insertEvent = db.prepare(
       `INSERT INTO usage_events (id, session_id, timestamp, repo, branch, model, input_tokens, output_tokens, cache_read_tokens,
          cache_write_tokens, cache_write_1h_tokens, estimated_cost_usd, source, project_dir, speed, inference_geo,
-         web_search_requests, refusal_category, iterations_json, agent_id, agent_type, workflow_id)
+         web_search_requests, refusal_category, iterations_json, agent_id, agent_type, workflow_id, tool_outcome, tool_error_sig)
        VALUES (@id, @session_id, @timestamp, @repo, @branch, @model, @input_tokens, @output_tokens, @cache_read_tokens,
          @cache_write_tokens, @cache_write_1h_tokens, @estimated_cost_usd, @source, @project_dir, @speed, @inference_geo,
-         @web_search_requests, @refusal_category, @iterations_json, @agent_id, @agent_type, @workflow_id)`
+         @web_search_requests, @refusal_category, @iterations_json, @agent_id, @agent_type, @workflow_id, @tool_outcome, @tool_error_sig)`
     );
-    for (const e of events) insertEvent.run(e);
+    for (const e of events) insertEvent.run({ tool_outcome: null, tool_error_sig: null, ...e });
 
     // What enrichment would have found: PR titles on the work units, and
     // which branches merged.
@@ -520,6 +535,9 @@ export function seedDemoFindingStates(db: DatabaseType.Database, now: Date = new
       | undefined;
     if (biggest) db.prepare(`UPDATE anomalies SET raised_at = ? WHERE id = ?`).run(iso(Date.parse(biggest.seen) + 2 * 3_600_000), biggest.id);
     db.prepare(`UPDATE anomalies SET first_seen_at = ?, reopened_at = ? WHERE kind = 'cache_rebuild'`).run(iso(nowMs - 12 * day), iso(nowMs - day));
+    // The retry loop, first seen the evening it ran.
+    const loopEvening = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2, 20).getTime();
+    db.prepare(`UPDATE anomalies SET first_seen_at = ? WHERE kind = 'retry_loop'`).run(iso(loopEvening));
   });
   tx();
 }

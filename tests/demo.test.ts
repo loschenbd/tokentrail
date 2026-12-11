@@ -101,14 +101,15 @@ describe('the demo ledger covers the edge states', () => {
     assert.ok(one<{ n: number }>(`SELECT COUNT(*) AS n FROM anomalies WHERE dismissed_at IS NULL`).n > 0);
   });
 
-  test('both kinds of mechanical waste, priced: a runaway subagent and cache rebuilds', () => {
+  test('every kind of mechanical waste, priced: cache rebuilds, a retry loop and a runaway subagent', () => {
     const waste = db
-      .prepare(`SELECT kind, severity, extra_usd AS extra FROM anomalies WHERE kind IN ('runaway_agent', 'cache_rebuild') ORDER BY kind`)
-      .all() as Array<{ kind: string; severity: string; extra: number }>;
-    assert.deepEqual(waste.map((w) => w.kind), ['cache_rebuild', 'runaway_agent']);
+      .prepare(`SELECT kind, severity, extra_usd AS extra, reason FROM anomalies WHERE kind IN ('runaway_agent', 'cache_rebuild', 'retry_loop') ORDER BY kind`)
+      .all() as Array<{ kind: string; severity: string; extra: number; reason: string }>;
+    assert.deepEqual(waste.map((w) => w.kind), ['cache_rebuild', 'retry_loop', 'runaway_agent']);
     for (const w of waste) assert.ok(w.extra > 5, `${w.kind} is priced`);
-    // One loud, one quiet: the menu bar counts the runaway, only Worth a look lists the rebuilds.
-    assert.deepEqual(waste.map((w) => w.severity), ['low', 'high']);
+    // Loud and quiet: the menu bar counts the runaway, only Worth a look lists the rest.
+    assert.deepEqual(waste.map((w) => w.severity), ['low', 'low', 'high']);
+    assert.match(waste[1]!.reason, /^1 retry loop in 1 session over 7 days: .* The longest was 50 failed Bash calls in a row, \d+ of them the same call unchanged\.$/);
   });
 
   test('findings in every state after the demo step', () => {
@@ -118,6 +119,10 @@ describe('the demo ledger covers the edge states', () => {
     for (const s of ['new', 'raised', 'reopened', 'ongoing']) assert.ok(states.has(s as never), `a ${s} finding`);
     assert.ok(items.some((i) => i.snoozedUntil !== null), 'a snoozed finding');
     assert.ok(items.some((i) => i.dismissed && i.snoozedUntil === null), 'a dismissed finding');
+    // The retry loop was first seen the evening it ran, two days back, not on the window's last day.
+    const loop = one<{ seen: string }>(`SELECT first_seen_at AS seen FROM anomalies WHERE kind = 'retry_loop'`);
+    const ran = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() - 2, 20);
+    assert.equal(Date.parse(loop.seen), ran.getTime());
   });
 
   test('a feature last worked on before the 30-day window', () => {

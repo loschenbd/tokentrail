@@ -34,6 +34,15 @@ export const ANOMALY = {
     minRebuilds: 3,     // and at least this many rebuilds
     windowDays: 7,
   },
+  // Turns in a row, in one thread, whose tool calls all failed
+  // (services/retry-loops.ts), priced as every turn after the first: the
+  // first attempt and its error are worth having, calling again into the
+  // same failure is not.
+  retryLoop: {
+    floorUsd: 5,        // ≥ $5 of retries over the window
+    minFailedTurns: 3,  // a run this long is a loop; one retry is ordinary
+    windowDays: 7,
+  },
 } as const;
 
 // How much an anomaly matters, from the dollars at stake: the extra a
@@ -55,15 +64,16 @@ export const CURRENT_DAYS = 7;
 export const SETTLED_KEEP_DAYS = 30;
 
 // meter_drift's thresholds live with the audit (src/services/meter-audit.ts DRIFT).
-export type AnomalyKind = 'spike_day' | 'burning_feature' | 'hot_session' | 'runaway_agent' | 'meter_drift' | 'cache_rebuild';
+export type AnomalyKind =
+  | 'spike_day' | 'burning_feature' | 'hot_session' | 'runaway_agent' | 'meter_drift' | 'cache_rebuild' | 'retry_loop';
 
 export const ANOMALY_KINDS: readonly AnomalyKind[] = [
-  'spike_day', 'burning_feature', 'hot_session', 'runaway_agent', 'meter_drift', 'cache_rebuild',
+  'spike_day', 'burning_feature', 'hot_session', 'runaway_agent', 'meter_drift', 'cache_rebuild', 'retry_loop',
 ];
 
 // Kinds that describe a trailing window rather than one day: one row per
 // kind and scope, moved forward with the window instead of a row per date.
-export const ROLLING_KINDS: ReadonlySet<string> = new Set<AnomalyKind>(['burning_feature', 'cache_rebuild']);
+export const ROLLING_KINDS: ReadonlySet<string> = new Set<AnomalyKind>(['burning_feature', 'cache_rebuild', 'retry_loop']);
 
 // Used for tie-breaking when multiple anomalies match a rollup row and we
 // need to pick one reason string for Notion's `Anomaly reason` column.
@@ -74,4 +84,5 @@ export const ANOMALY_KIND_PRIORITY: Record<AnomalyKind, number> = {
   runaway_agent: 0,
   meter_drift: -1,
   cache_rebuild: -2,
+  retry_loop: -3,
 };

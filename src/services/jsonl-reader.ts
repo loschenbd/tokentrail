@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import type { UsageIteration } from '../lib/cost.js';
 import { owningProjectFolder, remoteSessionId } from '../lib/attribution.js';
@@ -72,6 +73,19 @@ export type GitSignal = {
   lastAt: string;
 };
 
+// A tool call, by the response (usage event) that made it, with a hash of
+// its name and input so a repeat of the same call can be told apart from a
+// new one. The input itself is never kept.
+export type ToolCall = { toolUseId: string; eventId: string; sig: string; at: string };
+// A tool call's result: only whether it failed. Its content is never kept.
+export type ToolResult = { toolUseId: string; isError: boolean };
+
+/** `Name:` and 16 hex digits of a hash of the call's name and input. */
+export function toolSignature(name: string, input: unknown): string {
+  const hash = createHash('sha256').update(name).update('\u0000').update(JSON.stringify(input ?? null)).digest('hex');
+  return `${name}:${hash.slice(0, 16)}`;
+}
+
 export type SessionScan = {
   meta: SessionMeta;
   // Set when the file is a subagent's transcript.
@@ -81,6 +95,11 @@ export type SessionScan = {
   // result's toolUseResult in this transcript. Their own meta.json carries
   // no description, so this is the only record of what launched them.
   forkedSkills: Array<{ agentId: string; skill: string }>;
+  // The tool calls this read saw, and the results it saw, for retry loops
+  // (services/retry-loops.ts). A result can arrive in a later read than its
+  // call; ingest pairs them.
+  toolCalls: ToolCall[];
+  toolResults: ToolResult[];
   // Absolute byte offset just past the last line this scan parsed. Feed it
   // back as `start` next time to read only what was appended since.
   consumedBytes: number;
@@ -149,6 +168,8 @@ export async function scanSessionFile(
   }
   let sessionFolder: string | null = null;
   const forkedSkills: Array<{ agentId: string; skill: string }> = [];
+  const toolCalls: ToolCall[] = [];
+  const toolResults: ToolResult[] = [];
   const runMeta = isSubagent ? readAgentMeta(file) : null;
   let agentType = runMeta?.agentType ?? null;
   let brief: string | null = null;
@@ -188,6 +209,7 @@ export async function scanSessionFile(
       usage.workflowId = identity.workflowId;
     }
     if (usage) onUsage(usage);
+    noteTools(row, usage, toolCalls, toolResults);
     // A compaction summary carries the time it was written, which for a
     // precomputed compaction is hours before it was applied. It's context,
     // not activity: it doesn't date the session, its signals or its title.
@@ -270,8 +292,30 @@ export async function scanSessionFile(
     agent,
     signals: [...signals.values()],
     forkedSkills,
+    toolCalls,
+    toolResults,
     consumedBytes,
   };
+}
+
+// The tool calls on an assistant line (one response is written as a line
+// per block, so a response's calls can span lines) and the results on a
+// user line. A call is kept only when its response is a usage event, so it
+// has a turn to land on.
+function noteTools(row: Record<string, unknown>, usage: AssistantUsage | null, calls: ToolCall[], results: ToolResult[]): void {
+  const msg = row.message;
+  if (!isRecord(msg) || !Array.isArray(msg.content)) return;
+  for (const block of msg.content) {
+    if (!isRecord(block)) continue;
+    if (block.type === 'tool_use' && usage) {
+      const toolUseId = asString(block.id);
+      const name = asString(block.name);
+      if (toolUseId && name) calls.push({ toolUseId, eventId: usage.eventId, sig: toolSignature(name, block.input), at: usage.timestamp });
+    } else if (block.type === 'tool_result') {
+      const toolUseId = asString(block.tool_use_id);
+      if (toolUseId) results.push({ toolUseId, isError: block.is_error === true });
+    }
+  }
 }
 
 // The cwd of a session transcript's first line that has one, from its first

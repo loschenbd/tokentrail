@@ -4,7 +4,8 @@ import {
   listSessionFiles,
   scanSessionFile,
 } from '../services/jsonl-reader.js';
-import type { AssistantUsage, GitSignal } from '../services/jsonl-reader.js';
+import type { AssistantUsage, GitSignal, ToolCall, ToolResult } from '../services/jsonl-reader.js';
+import { ANOMALY } from '../../config/anomaly.js';
 import { decodeProjectDir, repoContextFor } from '../services/git.js';
 import { knownSlugForDir } from '../db/repo-heal.js';
 import { estimateCostUsd } from '../lib/cost.js';
@@ -64,7 +65,10 @@ export type IngestSummary = {
 // owningProjectFolder), and the session to the folder it started in; a
 // compaction summary no longer dates the session; a forked skill's subagent
 // records the skill (agents.skill). Before, the copy read last won.
-const INGEST_SCAN_VERSION = 7;
+//
+// v8: each turn records whether its tool calls failed or succeeded
+// (usage_events.tool_outcome) and a hash of a failed call, for retry loops.
+const INGEST_SCAN_VERSION = 8;
 
 export type IngestOptions = {
   // Read only these transcripts (the daemon's live tick passes the active
@@ -404,19 +408,56 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       first_at = MIN(first_at, excluded.first_at),
       last_at  = MAX(last_at, excluded.last_at)
   `);
+  // A tool result marks the turn that made the call: bit 1 failed, bit 2
+  // succeeded. OR-ing bits and keeping the least signature make a re-read
+  // land on the same values in any order.
+  const markTurn = db.prepare(`
+    UPDATE usage_events SET
+      tool_outcome   = COALESCE(tool_outcome, 0) | @bit,
+      tool_error_sig = CASE WHEN @sig IS NOT NULL AND (tool_error_sig IS NULL OR @sig < tool_error_sig)
+                            THEN @sig ELSE tool_error_sig END
+    WHERE id = @eventId
+  `);
+  const openCall = db.prepare(
+    `INSERT OR IGNORE INTO tool_calls_open (tool_use_id, event_id, sig, at) VALUES (@toolUseId, @eventId, @sig, @at)`
+  );
+  const findOpenCall = db.prepare(`SELECT event_id AS eventId, sig FROM tool_calls_open WHERE tool_use_id = ?`);
+  const closeCall = db.prepare(`DELETE FROM tool_calls_open WHERE tool_use_id = ?`);
+  const markOutcome = (call: { eventId: string; sig: string }, isError: boolean): void => {
+    markTurn.run({ eventId: call.eventId, bit: isError ? 1 : 2, sig: isError ? call.sig : null });
+  };
+
   let sessionsIndexed = 0;
   const sessionTx = db.transaction(
     (metas: Array<Record<string, unknown>>) => {
       for (const m of metas) {
-        const { agent, signals, forkedSkills, ...session } = m as Record<string, unknown> & {
+        const { agent, signals, forkedSkills, toolCalls, toolResults, ...session } = m as Record<string, unknown> & {
           agent?: Record<string, unknown> | null;
           signals?: GitSignal[];
           forkedSkills?: Array<{ agentId: string; skill: string }>;
+          toolCalls?: ToolCall[];
+          toolResults?: ToolResult[];
         };
         upsertSession.run(session);
         if (agent) upsertAgent.run(agent);
         for (const sig of signals ?? []) upsertSignal.run(sig);
         for (const f of forkedSkills ?? []) upsertSkill.run({ ...f, sessionId: session.session_id });
+        // Pair each result with its call: from this read, or else one an
+        // earlier read left open. A call still without a result stays open.
+        const calls = new Map((toolCalls ?? []).map((c) => [c.toolUseId, c]));
+        for (const r of toolResults ?? []) {
+          const call = calls.get(r.toolUseId);
+          if (call) {
+            markOutcome(call, r.isError);
+            calls.delete(r.toolUseId);
+            continue;
+          }
+          const earlier = findOpenCall.get(r.toolUseId) as { eventId: string; sig: string } | undefined;
+          if (!earlier) continue;
+          markOutcome(earlier, r.isError);
+          closeCall.run(r.toolUseId);
+        }
+        for (const c of calls.values()) openCall.run(c);
         sessionsIndexed++;
       }
     }
@@ -425,6 +466,17 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
   // Single pass per changed file: usage events and session metadata come
   // out of one read of (only) the bytes appended since the last scan.
   const metaBatch: Array<Record<string, unknown>> = [];
+  // Tool outcomes mark usage events, so the events read so far go in first.
+  const flushMeta = (): void => {
+    if (batch.length > 0) {
+      tx(batch);
+      batch.length = 0;
+    }
+    if (metaBatch.length > 0) {
+      sessionTx(metaBatch);
+      metaBatch.length = 0;
+    }
+  };
   const consumedBytes = new Map<string, number>();
   let filesDone = 0;
   for (const { path: file, offset } of files) {
@@ -443,6 +495,8 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       last_seen_at: m.lastSeenAt,
       signals: scan.signals,
       forkedSkills: scan.forkedSkills,
+      toolCalls: scan.toolCalls,
+      toolResults: scan.toolResults,
       agent: scan.agent
         ? {
             agent_id: scan.agent.agentId,
@@ -453,13 +507,15 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
           }
         : null,
     });
-    if (metaBatch.length >= 200) {
-      sessionTx(metaBatch);
-      metaBatch.length = 0;
-    }
+    if (metaBatch.length >= 200) flushMeta();
   }
-  if (batch.length > 0) tx(batch);
-  if (metaBatch.length > 0) sessionTx(metaBatch);
+  flushMeta();
+  // A call whose result never came (the session was killed mid-call) is
+  // past any loop the window can see.
+  if (files.length > 0) {
+    db.prepare(`DELETE FROM tool_calls_open WHERE at < ?`)
+      .run(new Date(Date.now() - ANOMALY.retryLoop.windowDays * 86_400_000).toISOString());
+  }
 
   // Record watermarks only after the scan over the changed files
   // completed, so a crash mid-ingest re-reads them next cycle. `size`

@@ -319,6 +319,17 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     scan_version  INTEGER NOT NULL
   )`,
 
+  // Tool calls a read saw without their result (it was still running, or
+  // a later read has it), so ingest can mark the call's turn when the
+  // result arrives. sig is a hash of the call (jsonl-reader toolSignature),
+  // never its input. Calls older than the retry-loop window are dropped.
+  `CREATE TABLE IF NOT EXISTS tool_calls_open (
+    tool_use_id   TEXT PRIMARY KEY,
+    event_id      TEXT NOT NULL,
+    sig           TEXT NOT NULL,
+    at            TEXT NOT NULL
+  )`,
+
   `CREATE TABLE IF NOT EXISTS cursor_code_attribution (
     commit_hash    TEXT PRIMARY KEY,
     repo           TEXT,

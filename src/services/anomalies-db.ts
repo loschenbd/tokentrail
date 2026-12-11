@@ -3,6 +3,7 @@ import { ANOMALY, ROLLING_KINDS, SETTLED_KEEP_DAYS, SEVERITY_RANK, type Severity
 import { agentRuns } from './agent-costs.js';
 import { detectAnomalies, severityOf, type AnomalyInput, type DetectedAnomaly } from './anomalies.js';
 import { rebuildCalls } from './context-costs.js';
+import { retryLoops } from './retry-loops.js';
 import { meterAudit } from './meter-audit.js';
 
 // Pull the inputs detectAnomalies needs from feature_rollups + sessions, run
@@ -207,6 +208,7 @@ function buildAnomalyInput(db: DatabaseType.Database, now: Date): AnomalyInput {
     agentRuns: agentRuns(db, new Date(now.getTime() - 30 * 86_400_000).toISOString()),
     meter: meterComparison(db),
     rebuilds: rebuildCalls(db, { since: new Date(now.getTime() - ANOMALY.cacheRebuild.windowDays * 86_400_000), now }),
+    retryLoops: retryLoops(db, { since: new Date(now.getTime() - ANOMALY.retryLoop.windowDays * 86_400_000), now }),
     today: localDay(now),
   };
 }

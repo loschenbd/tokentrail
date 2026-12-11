@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
+import { DEFAULT_PLANS, type PlanSpec } from '../../config/plans.js';
 
 // Tokentrail's runtime config: extension knobs that let teams customize
 // attribution without forking the source. All keys are optional; missing
@@ -73,6 +74,10 @@ export type TokentrailConfig = {
   budgetCycleStartDay: number;
   /** Optional per-harness monthly caps. Each null = no cap for that source. */
   sourceBudgets: SourceBudgets;
+  /** Claude plans for the plan-fit verdict: the defaults, with config entries replacing same-named ones. Cheapest first. */
+  plans: PlanSpec[];
+  /** Your Claude plan's name, for when Claude Code's login hasn't been read (the daemon reads it with the limits). */
+  claudePlan: string | null;
 };
 
 const EMPTY_CONFIG: TokentrailConfig = {
@@ -89,6 +94,8 @@ const EMPTY_CONFIG: TokentrailConfig = {
   monthlyBudgetUsd: null,
   budgetCycleStartDay: 1,
   sourceBudgets: { claude: null, copilot: null, cursor: null },
+  plans: DEFAULT_PLANS,
+  claudePlan: null,
 };
 
 let cached: TokentrailConfig | null = null;
@@ -171,7 +178,25 @@ function normalize(raw: unknown, source: string): TokentrailConfig {
         : null,
     budgetCycleStartDay: clampCycleDay(obj.budgetCycleStartDay),
     sourceBudgets: normalizeSourceBudgets(obj.sourceBudgets),
+    plans: normalizePlans(obj.plans),
+    claudePlan: typeof obj.claudePlan === 'string' && obj.claudePlan.trim() ? obj.claudePlan.trim() : null,
   };
+}
+
+// Config entries replace the default of the same name (any case) and add
+// new ones; malformed entries are skipped. Sorted by weekly limit.
+export function normalizePlans(v: unknown): PlanSpec[] {
+  const out = new Map(DEFAULT_PLANS.map((p) => [p.name.toLowerCase(), p]));
+  for (const e of Array.isArray(v) ? v : []) {
+    if (typeof e !== 'object' || e === null) continue;
+    const o = e as Record<string, unknown>;
+    const name = typeof o.name === 'string' ? o.name.trim() : '';
+    const usdPerMonth = positiveOrNull(o.usdPerMonth);
+    const weeklyScale = positiveOrNull(o.weeklyScale);
+    if (!name || usdPerMonth === null || weeklyScale === null) continue;
+    out.set(name.toLowerCase(), { name, usdPerMonth, weeklyScale });
+  }
+  return [...out.values()].sort((a, b) => a.weeklyScale - b.weeklyScale || a.usdPerMonth - b.usdPerMonth);
 }
 
 // Budget cycle reset day, clamped to 1-28 so it exists in every month.

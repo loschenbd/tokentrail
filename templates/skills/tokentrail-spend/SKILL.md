@@ -68,6 +68,8 @@ accept `--help`.
 - `tokentrail meter` — the meter audit: dollars and tokens per point of the weekly limit, week by week, with model mix,
   1-hour cache share and entry points. Use it for "is my limit draining faster for the same work?". `--markdown` is an
   evidence pack.
+- `tokentrail plan [--json]` — the plan-fit verdict: Claude Code's API-equivalent value over 30 days against the plan's
+  price, and weekly headroom. Use it for "is Ultra worth it?" or "could I get by on Max?". Notional, never a promise.
 - `tokentrail statusline --print-config` — the settings.json block for Tokentrail's Claude Code statusline (today,
   session, feature, weekly pace, cache countdown). Print it for the user to paste; don't edit their settings.
 - `tokentrail pricing` — the rates costs are estimated with, and where each came from

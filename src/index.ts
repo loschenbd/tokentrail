@@ -243,6 +243,16 @@ program
   });
 
 program
+  .command('plan')
+  .description('Is your Claude plan the right size? API-equivalent value against the price, and your weekly headroom.')
+  .option('--weeks <n>', 'Weekly windows to judge from (default 8)', '8')
+  .option('--json', 'Print JSON')
+  .action(async (opts: { weeks?: string; json?: boolean }) => {
+    const { runPlan } = await import('./commands/plan.js');
+    runPlan({ weeks: Number.parseInt(opts.weeks ?? '8', 10), json: opts.json });
+  });
+
+program
   .command('statusline')
   .description("A one-line Claude Code statusline: today, this session, the feature, the weekly pace, the cache. Reads Claude Code's JSON on stdin.")
   .option('--chain <command>', 'Also run your existing statusline command; its output stays on top.')

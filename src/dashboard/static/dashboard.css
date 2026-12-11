@@ -1325,3 +1325,9 @@ a.fp-sha:hover { text-decoration: underline; }
 .meter-event { margin-top: 4px; font-size: 11px; color: var(--color-warm-deep); }
 .meter-finding { margin: 8px 0 0; }
 .meter-finding.meter-drift { color: var(--color-warm-deep); }
+.plan-fit { margin-bottom: 16px; }
+.plan-fit-summary { margin: 6px 0 10px; font-size: 15px; line-height: 1.45; }
+.plan-fit-at_limit .plan-fit-summary { color: var(--color-warm-deep); }
+.plan-fit-stats { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
+.plan-fit-caveats { margin: 10px 0 0; padding-left: 16px; }
+.plan-fit-caveats li { margin: 2px 0; }

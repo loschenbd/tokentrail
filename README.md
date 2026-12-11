@@ -175,6 +175,7 @@ tokentrail agents      # What subagents and Workflow runs cost beside the main t
 tokentrail context     # What carrying context costs: cache reads, rebuilds, cost by size.
 tokentrail limits      # Claude subscription windows, the weekly forecast, use by project.
 tokentrail statusline  # A one-line Claude Code statusline (--print-config sets it up).
+tokentrail plan        # Is your Claude plan the right size? Value against price, weekly headroom.
 tokentrail pricing     # Show the Claude rates costs are estimated with (refresh, set, unset).
 tokentrail commits     # Capture or show git commits authored per session.
 tokentrail prs         # Capture or show GitHub PRs linked to each session.
@@ -766,6 +767,40 @@ Weekly summaries are kept after the raw readings age out (60 days), so the
 audit can reach back as long as the ledger does. Weeks from before
 Anthropic reported the product breakdown count the whole week's points,
 claude.ai included, and read low.
+
+### Plan fit
+
+`tokentrail plan` (and the card at the top of `/meter`) asks whether your
+Claude plan is the right size, judged only from your own use: what Claude
+Code's last 30 days would cost at API list prices against the plan's price,
+and how close each recent week came to the weekly limit. The verdict is one
+of:
+
+- **at the limit**: you reached the weekly limit in two of the last four
+  weeks; the next plan up, or usage credits, would cover them.
+- **a smaller plan would likely do**: four or more finished weeks, and even
+  the busiest (the open week included) would have stayed under 80% of the
+  next plan down's limit.
+- **API prices would have cost less** than the plan, if Claude Code is all
+  you use it for.
+- **fits**, with the value as a multiple of the price.
+
+It's a hint, never a promised saving. Anthropic publishes neither the plans'
+limits nor how tokens weigh against them, so neighbouring plans are compared
+with notional multipliers (Pro 1×, Max 5×, Ultra 20×, after the plans' old
+names), and the API figure counts Claude Code on this Mac only, not claude.ai
+or other devices. The plan is read from Claude Code's login with your limits.
+Prices, multipliers and a fallback plan name live in config:
+
+```jsonc
+{
+  "plans": [{ "name": "Ultra", "usdPerMonth": 200, "weeklyScale": 10 }],
+  "claudePlan": "Ultra"
+}
+```
+
+`plans` entries replace the built-in plan of the same name or add new ones.
+`claudePlan` is used only until the daemon has read the login.
 
 ### Topic clusters
 

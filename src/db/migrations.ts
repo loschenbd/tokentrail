@@ -28,6 +28,8 @@ export function runMigrations(db: Database.Database): void {
     addColumnIfMissing(db, 'feature_rollups', 'body_synced_at', 'TEXT');
     addColumnIfMissing(db, 'feature_rollups', 'session_ids', 'TEXT');
     addColumnIfMissing(db, 'feature_rollups', 'project_key', 'TEXT');
+    // The forked skill (`context: fork`) that started a subagent, from its session's Skill result.
+    addColumnIfMissing(db, 'agents', 'skill', 'TEXT');
     // Expression-based unique index for project_key; matches ON CONFLICT in rollup.ts.
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_feature_rollups_unique
       ON feature_rollups (date, COALESCE(project_key, ''), feature_key)`);

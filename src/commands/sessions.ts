@@ -80,7 +80,7 @@ export function buildSessions(
   const rows = db
     .prepare(
       `SELECT
-         s.session_id,
+         e.session_id,
          s.title,
          s.project_dir,
          s.feature_override AS override_key,
@@ -96,15 +96,17 @@ export function buildSessions(
          COALESCE(SUM(CASE WHEN e.workflow_id IS NOT NULL THEN e.estimated_cost_usd END), 0) AS workflow_cost,
          COUNT(DISTINCT e.workflow_id) AS workflow_runs,
          MIN(e.timestamp) AS first_seen_at,
-         (SELECT COUNT(*) FROM session_commits c WHERE c.session_id = s.session_id) AS commit_count,
-         (SELECT c.subject FROM session_commits c WHERE c.session_id = s.session_id
+         (SELECT COUNT(*) FROM session_commits c WHERE c.session_id = e.session_id) AS commit_count,
+         (SELECT c.subject FROM session_commits c WHERE c.session_id = e.session_id
             ORDER BY c.authored_at LIMIT 1) AS first_commit_subject,
-         (SELECT COUNT(*) FROM session_prs p WHERE p.session_id = s.session_id) AS pr_count
+         (SELECT COUNT(*) FROM session_prs p WHERE p.session_id = e.session_id) AS pr_count
        FROM usage_events e
-       JOIN sessions s ON s.session_id = e.session_id
+       -- LEFT: a call whose session has no row yet (Copilot, the session-end
+       -- hook) still counts toward its session, just without a title.
+       LEFT JOIN sessions s ON s.session_id = e.session_id
        LEFT JOIN work_units w ON w.repo = e.repo AND w.branch = e.branch
        ${where}
-       GROUP BY s.session_id
+       GROUP BY e.session_id
        ORDER BY cost DESC
        LIMIT @top`
     )

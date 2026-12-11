@@ -12,7 +12,7 @@ import { SIGNAL_COLUMNS, SIGNAL_JOINS, parseLabels, stepOf, tildify, type Signal
 import { featureShipping } from './feature.js';
 import { prKey, type PrAssignment } from './feature-shipped.js';
 import { OTHER_COMMITS, spendBoundaries } from './pr-receipts.js';
-import { parseProjectKey } from './project.js';
+import { parseProjectKey, projectSpendFilter } from './project.js';
 
 // Receipts: the calls behind a cost on the dashboard, and how each was
 // attributed. Every receipt is built from usage_events with the rollup's own
@@ -149,14 +149,14 @@ function resolver(): (r: SignalRow) => Resolved {
   };
 }
 
-// (date, feature) buckets the rollup counted toward a project: the same rows
-// the project page sums.
-function projectBuckets(db: DatabaseType.Database, projectKey: string): Set<string> | null {
-  const f = parseProjectKey(projectKey);
-  if (!f) return null;
-  const rows = (f.kind === 'repo'
-    ? db.prepare(`SELECT date, feature_key AS k FROM feature_rollups WHERE (',' || repo || ',') LIKE ?`).all(`%,${f.repo},%`)
-    : db.prepare(`SELECT date, feature_key AS k FROM feature_rollups WHERE feature_key = ?`).all(f.featureKey)) as Array<{ date: string; k: string }>;
+// (date, feature) buckets the rollup counted toward a project since `since`
+// (all time when null): the same rows the project page sums.
+function projectBuckets(db: DatabaseType.Database, projectKey: string, since: string | null): Set<string> | null {
+  const spend = projectSpendFilter(db, projectKey, since);
+  if (!spend) return null;
+  const rows = db
+    .prepare(`SELECT date, feature_key AS k FROM feature_rollups WHERE ${spend.sql} AND (@since IS NULL OR date >= @since)`)
+    .all({ ...spend.params, since }) as Array<{ date: string; k: string }>;
   return new Set(rows.map((r) => `${r.date}\u0000${r.k}`));
 }
 
@@ -250,7 +250,7 @@ export function buildSessionReceipt(
   const cut = spendBoundaries(db, [sessionId], assignment);
   const bucketOf = spendBucketer(cut.boundaries.get(sessionId) ?? []);
   const since = filter.days ? windowStart(db, filter.days) : null;
-  const inProject = filter.projectKey ? projectBuckets(db, filter.projectKey) : null;
+  const inProject = filter.projectKey ? projectBuckets(db, filter.projectKey, since) : null;
   const wantPr = filter.pr ? prKey(filter.pr.repo, filter.pr.number) : null;
   const locator = opts.transcripts ?? new TranscriptLocator();
   const dir = session?.dir ?? rows.find((r) => r.project_dir)?.project_dir ?? null;
@@ -422,7 +422,7 @@ export function buildScopeReceipt(
   scope: { kind: 'feature'; featureKey: string; days: number } | { kind: 'project'; projectKey: string; days: number }
 ): ScopeReceiptVM | null {
   const since = windowStart(db, scope.days);
-  const inProject = scope.kind === 'project' ? projectBuckets(db, scope.projectKey) : null;
+  const inProject = scope.kind === 'project' ? projectBuckets(db, scope.projectKey, since) : null;
   if (scope.kind === 'project' && !inProject) return null;
   const rows = db
     .prepare(

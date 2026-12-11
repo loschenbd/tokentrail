@@ -57,7 +57,14 @@ export type IngestSummary = {
 // attachment land in session_git_signals, so commit linking can tell which
 // worktrees and branches a session (and its subagents) worked in and which
 // Claude-Session trailer id is its own.
-const INGEST_SCAN_VERSION = 6;
+//
+// v7: a session written under two project folders (moved by EnterWorktree,
+// or hard-linked into a renamed or symlinked project's folder) credits each
+// line to the same folder whichever copy is read first (see
+// owningProjectFolder), and the session to the folder it started in; a
+// compaction summary no longer dates the session; a forked skill's subagent
+// records the skill (agents.skill). Before, the copy read last won.
+const INGEST_SCAN_VERSION = 7;
 
 export type IngestOptions = {
   // Read only these transcripts (the daemon's live tick passes the active
@@ -360,7 +367,12 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       -- also the normal case for a tail scan that never saw the session's
       -- opening lines.
       title = COALESCE(excluded.title, sessions.title),
-      project_dir = COALESCE(excluded.project_dir, sessions.project_dir),
+      -- Only a read of the main transcript from its start settles the
+      -- folder (both copies of a moved session agree on it); a tail read
+      -- or a subagent's transcript only fills it in.
+      project_dir = CASE WHEN @project_settled = 1
+                         THEN COALESCE(excluded.project_dir, sessions.project_dir)
+                         ELSE COALESCE(sessions.project_dir, excluded.project_dir) END,
       -- Scalar MIN/MAX return NULL if either side is NULL, which would
       -- wipe stored bounds when a scan saw no timestamps; COALESCE each
       -- side against the other so a NULL never wins.
@@ -379,6 +391,11 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       agent_type  = COALESCE(excluded.agent_type, agents.agent_type),
       description = COALESCE(excluded.description, agents.description)
   `);
+  // A forked skill's subagent, named from the Skill result in its session.
+  const upsertSkill = db.prepare(`
+    INSERT INTO agents (agent_id, session_id, skill) VALUES (@agentId, @sessionId, @skill)
+    ON CONFLICT(agent_id) DO UPDATE SET skill = excluded.skill
+  `);
   // MIN/MAX keep re-reads (scan-version bumps, tail scans) idempotent.
   const upsertSignal = db.prepare(`
     INSERT INTO session_git_signals (session_id, kind, value, first_at, last_at)
@@ -391,13 +408,15 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
   const sessionTx = db.transaction(
     (metas: Array<Record<string, unknown>>) => {
       for (const m of metas) {
-        const { agent, signals, ...session } = m as Record<string, unknown> & {
+        const { agent, signals, forkedSkills, ...session } = m as Record<string, unknown> & {
           agent?: Record<string, unknown> | null;
           signals?: GitSignal[];
+          forkedSkills?: Array<{ agentId: string; skill: string }>;
         };
         upsertSession.run(session);
         if (agent) upsertAgent.run(agent);
         for (const sig of signals ?? []) upsertSignal.run(sig);
+        for (const f of forkedSkills ?? []) upsertSkill.run({ ...f, sessionId: session.session_id });
         sessionsIndexed++;
       }
     }
@@ -419,9 +438,11 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       project_dir: m.projectDirEncoded
         ? decodeProjectDir(m.projectDirEncoded)
         : null,
+      project_settled: m.projectSettled ? 1 : 0,
       first_seen_at: m.firstSeenAt,
       last_seen_at: m.lastSeenAt,
       signals: scan.signals,
+      forkedSkills: scan.forkedSkills,
       agent: scan.agent
         ? {
             agent_id: scan.agent.agentId,

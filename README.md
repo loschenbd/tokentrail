@@ -610,9 +610,10 @@ transcript, at Anthropic's published API rates:
   call records which subagent (and which Workflow run) made it.
   `tokentrail agents` splits spend between main threads, subagents and
   Workflows, by agent type, with the median and p99 cost per run and the
-  costliest runs by what they were asked to do. A run that costs several
-  times your typical big run of its kind is flagged as a `runaway_agent`
-  anomaly in the dashboard and menu bar.
+  costliest runs by what they were asked to do. A subagent started by a
+  forked skill is named after the skill, such as `/code-review (forked
+  skill)`. A run that costs several times your typical big run of its kind
+  is flagged as a `runaway_agent` anomaly in the dashboard and menu bar.
 - **Context.** Every call re-sends the whole conversation. On a cache hit
   that's billed as cache reads, and when the cache has expired or been
   invalidated the whole context is written again at the cache-write rate.
@@ -1079,7 +1080,10 @@ window you picked.
 
 Sessions in Claude Code scratchpads and system temp folders count as one
 "Scratch folders" bucket rather than a project each. Worktree folders with no
-repo recorded count toward the project they were made in.
+repo recorded count toward the project they were made in. A session Claude
+Code wrote under two folders (moved into a worktree, or a project that was
+renamed or is reached through a symlink) counts once: each turn goes to the
+folder it was made in, and a symlinked folder to its real path.
 
 ### Receipts
 

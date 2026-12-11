@@ -47,7 +47,8 @@ export function agentRuns(db: DatabaseType.Database, sinceIso: string, visibleSq
       `SELECT 'subagent' AS kind, e.agent_id AS id, MIN(e.session_id) AS sessionId,
               date(MIN(e.timestamp), 'localtime') AS date, SUM(e.estimated_cost_usd) AS cost,
               1 AS agents, COALESCE(MAX(e.agent_type), MAX(a.agent_type)) AS agentType,
-              MAX(a.description) AS description, MIN(e.project_dir) AS projectDir
+              COALESCE('/' || MAX(a.skill) || ' (forked skill)', MAX(a.description)) AS description,
+              MIN(e.project_dir) AS projectDir
        FROM usage_events e
        LEFT JOIN agents a ON a.agent_id = e.agent_id
        WHERE e.source = 'jsonl' AND e.agent_id IS NOT NULL AND e.workflow_id IS NULL

@@ -466,3 +466,34 @@ export function explainStep(
       return { inferred: true, how: 'No repo or folder was recorded for these sessions.' };
   }
 }
+
+// Claude Code names a session's project folder after the directory it ran
+// in, with every character other than a letter or digit turned into "-".
+export function projectFolderFor(cwd: string): string {
+  return cwd.replace(/[^A-Za-z0-9]/g, '-');
+}
+
+// The project folder a transcript line is anchored to, or null when its cwd
+// can't say. A session that moves (EnterWorktree, or a project folder that
+// was renamed or hard-linked) is written again under a second folder with its
+// earlier lines copied unchanged, same session id. A copied line keeps the
+// cwd it was written in, and that folder still holds the session's
+// transcript, so the line belongs there. A cwd reached through a symlink
+// names the same directory as its real path; when the real path's folder
+// holds the session too, the line belongs to the real path, so one project
+// keeps one folder. A cwd no folder holding the session is named after (the
+// session cd'd somewhere, or a subagent ran in its own worktree) can't say:
+// the reader carries forward the folder of the line before it. Every copy
+// then credits each line to the same folder, whichever is read first.
+export function owningProjectFolder(
+  fileFolder: string,
+  cwd: string,
+  holdsSession: (folder: string) => boolean,
+  realPath: (dir: string) => string | null = () => null
+): string | null {
+  const folder = projectFolderFor(cwd);
+  const real = realPath(cwd);
+  const realFolder = real ? projectFolderFor(real) : folder;
+  if (realFolder !== folder && holdsSession(realFolder)) return realFolder;
+  return folder === fileFolder || holdsSession(folder) ? folder : null;
+}

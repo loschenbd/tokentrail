@@ -31,6 +31,37 @@ struct TodayResponse: Decodable {
     // Nil when this Mac has no Claude subscription login, or the daemon
     // predates limits.
     let limits: ClaudeLimits?
+    // Live sessions and their prompt-cache countdowns. Nil from a daemon
+    // that predates "Running now".
+    let running: [RunningSession]?
+}
+
+// "Running now" (src/dashboard/data/running.ts). The cache's expiry is
+// inferred from the ledger unless Claude Code's statusline reported it
+// (basis "reported"); all figures are estimates.
+struct RunningSession: Decodable, Identifiable {
+    let sessionId: String
+    let title: String?
+    let href: String
+    let feature: RunningFeature?
+    let usd: Double
+    let lastHourUsd: Double
+    let cache: RunningCache
+    var id: String { sessionId }
+}
+
+struct RunningFeature: Decodable {
+    let name: String
+    let href: String
+}
+
+struct RunningCache: Decodable {
+    let ttl: String
+    let expiresAt: String
+    let warm: Bool
+    let rebuildUsd: Double?
+    let basis: String
+    let from: String
 }
 
 // Claude subscription usage windows (src/services/claude-limits.ts). When
@@ -553,6 +584,11 @@ enum Fmt {
         "$" + Int(n.rounded()).formatted()
     }
     static func pct(_ n: Double) -> String { "\(Int(n.rounded()))%" }
+    // Seconds left as "4:05".
+    static func clock(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds.rounded(.up)))
+        return "\(s / 60):" + String(format: "%02d", s % 60)
+    }
     // Time left until `iso`: "in 3h 39m", "in 12m".
     static func countdown(to iso: String?, now: Date = Date()) -> String? {
         guard let iso, let d = isoDate(iso) else { return nil }
@@ -937,6 +973,7 @@ struct PanelView: View {
                     header(t)
                     Divider()
                     statBlock(t)
+                    if let r = t.running, !r.isEmpty { Divider(); runningNow(r) }
                     if sourceTab == .all {
                         if let b = t.budget { budgetView(b) } else { budgetEmptyView() }
                     }
@@ -1231,6 +1268,68 @@ struct PanelView: View {
                 Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(.tertiary)
             }
         }.buttonStyle(.plain)
+    }
+
+    // Live Claude Code sessions: cost so far, the last hour, and how long the
+    // prompt cache has left. One TimelineView ticks every row each second
+    // while the panel is open; the list itself refreshes with each fetch.
+    private func runningNow(_ list: [RunningSession]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("RUNNING NOW")
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Text("estimated").font(.system(size: 10)).foregroundStyle(.tertiary)
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(list.prefix(4)) { s in runningRow(s, now: ctx.date) }
+                }
+            }
+        }
+    }
+
+    private func runningRow(_ s: RunningSession, now: Date) -> some View {
+        let expires = Fmt.isoDate(s.cache.expiresAt)
+        let left = expires.map { $0.timeIntervalSince(now) } ?? 0
+        let warm = s.cache.warm && left > 0
+        let inferred = s.cache.basis != "reported"
+        let ttl = s.cache.ttl == "1h" ? "1-hour" : "5-minute"
+        let fromClock = Fmt.isoDate(s.cache.from).map { $0.formatted(date: .omitted, time: .shortened) } ?? "its last call"
+        let how = inferred
+            ? "Inferred: a \(ttl) cache, judged from this session's cache writes and counted from its last main-thread call at \(fromClock). Transcripts don't record when a cache expires."
+            : "As Claude Code's statusline reported it: a \(ttl) cache."
+        let rebuild = s.cache.rebuildUsd.map { Fmt.usd($0) }
+        return Link(destination: Api.link(URL(string: s.href) ?? Api.link("/"))) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(s.title ?? "Untitled session")
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer()
+                    Text(Fmt.usd(s.usd)).font(.system(size: 12, design: .monospaced))
+                }
+                HStack(spacing: 4) {
+                    Text([s.feature?.name, "\(Fmt.usd(s.lastHourUsd)) last hour"].compactMap { $0 }.joined(separator: " · "))
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    // Inferred figures carry a dotted underline, as on the dashboard.
+                    Text(warm ? "cache \(Fmt.clock(left))" : "cache lapsed")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(warm ? Color.secondary : Color(hex: "#b88a3a"))
+                        .underline(inferred, pattern: .dot)
+                        .help(how)
+                }
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                if let rebuild {
+                    Text(warm ? "rebuild ≈ \(rebuild) if it lapses" : "the next call rewrites it: ≈ \(rebuild)")
+                        .font(.system(size: 10)).foregroundStyle(.tertiary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverHighlight()
     }
 
     private func worthALook(_ t: TodayResponse) -> some View {

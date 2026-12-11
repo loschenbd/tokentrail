@@ -8,7 +8,7 @@ import { renderBudgetCard } from './budget-card.js';
 import { isGithubSlug } from '../data/shipped-state.js';
 import { receiptLink } from './receipt.js';
 
-export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number } = {}): string {
+export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number; running?: string } = {}): string {
   if (isEmpty(vm)) return renderEmptyState();
   return `
 <div class="layout">
@@ -37,6 +37,8 @@ export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number } = 
       <div class="hero">$${vm.totalUsd.toFixed(0)}</div>
       <div class="delta ${vm.deltaPct >= 0 ? 'up' : 'down'}">${vm.deltaPct >= 0 ? '▲' : '▼'} ${Math.abs(vm.deltaPct)}% vs prior</div>
     </div>
+
+    ${opts.running === undefined ? '' : `<div id="running-slot" class="running-slot">${opts.running}</div>`}
 
     ${renderBudgetCard(vm.budget)}
 

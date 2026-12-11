@@ -63,7 +63,7 @@ export async function runDemo(opts: DemoOptions = {}): Promise<void> {
   const { closeDb, getDb } = await import('../db/db.js');
   const { resetConfigCache } = await import('../lib/config.js');
   const { writeSettings, readSettings } = await import('../lib/settings.js');
-  const { DEMO_HIDDEN_PATTERN, DEMO_PLAN, demoLimits, seedDemoLedger, writeDemoTranscripts } = await import('../demo/ledger.js');
+  const { DEMO_HIDDEN_PATTERN, DEMO_PLAN, demoCacheReports, demoLimits, seedDemoLedger, writeDemoTranscripts } = await import('../demo/ledger.js');
   const { runRollup } = await import('./rollup.js');
 
   closeDb();
@@ -97,7 +97,11 @@ export async function runDemo(opts: DemoOptions = {}): Promise<void> {
   const { defaultDashboardPort, TOKEN_QUERY } = await import('../lib/daemon-identity.js');
   const port = opts.port ?? defaultDashboardPort() + DEMO_PORT_OFFSET;
   const token = randomBytes(16).toString('hex');
-  const app = buildServer({ defaultDays: 30, authToken: token, port, freshen: false, limits: async () => demoLimits(getDb()) });
+  const app = buildServer({
+    defaultDays: 30, authToken: token, port, freshen: false,
+    limits: async () => demoLimits(getDb()),
+    cacheReports: demoCacheReports(getDb()),
+  });
   await app.listen({ port, host: '127.0.0.1' });
   const url = `http://127.0.0.1:${port}/?${TOKEN_QUERY}=${token}`;
   console.log(`Serving the demo on ${url}`);

@@ -10,6 +10,7 @@ import { dashboardBaseUrl } from '../../lib/daemon-identity.js';
 import type { ClaudeLimits } from '../../services/claude-limits.js';
 import type { LimitAlert } from '../../services/limit-alerts.js';
 import type { WeeklyForecast } from '../../services/limit-forecast.js';
+import type { RunningSession } from './running.js';
 
 const MAX_PROJECTS = 3;
 const MAX_FEATURES_PER_PROJECT = 5;
@@ -78,6 +79,9 @@ export type TodayResponse = {
 // there's no Claude subscription login on this Mac.
 export type TodayPayload = TodayResponse & {
   limits: (ClaudeLimits & { forecast?: WeeklyForecast | null; alerts?: LimitAlert[] }) | null;
+  // "Running now": live sessions and their cache countdowns. Built per
+  // request, outside the cache above, since the countdowns move with time.
+  running: RunningSession[];
 };
 
 // Cache the full payload between menubar polls (every 60 s). Between

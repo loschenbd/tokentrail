@@ -8,7 +8,8 @@ import type DatabaseType from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import { _setDbForTest } from '../src/db/db.js';
 import { runRollup } from '../src/commands/rollup.js';
-import { DEMO_HIDDEN_PATTERN, demoLimits, seedDemoLedger, writeDemoTranscripts } from '../src/demo/ledger.js';
+import { DEMO_HIDDEN_PATTERN, demoCacheReports, demoLimits, seedDemoLedger, writeDemoTranscripts } from '../src/demo/ledger.js';
+import { buildRunning, RUNNING_IDLE_MS } from '../src/dashboard/data/running.js';
 import { DEMO_MARKER, prepareDemoDir, runDemo } from '../src/commands/demo.js';
 import { readFileSync } from 'node:fs';
 import { buildScopeReceipt } from '../src/dashboard/data/receipt.js';
@@ -136,6 +137,37 @@ describe('the demo ledger covers the edge states', () => {
     assert.equal(sidebar.mode, 'call');
     assert.ok(sidebar.rebuilds.some((r) => r.cause === 'idle_short'));
     assert.deepEqual(sidebar.agents.map((a) => a.label), ['Explore']);
+  });
+
+  test('running now: warm, reported, lapsed behind a subagent, a 1-hour cache, and a hidden project left out', () => {
+    const now = NOW.getTime();
+    const list = buildRunning(db, { now, hidden: [DEMO_HIDDEN_PATTERN], baseUrl: '', reports: demoCacheReports(db, now) });
+    const by = (title: string) => list.find((s) => s.title === title);
+    const warm = by('Tighten the offline tile eviction')!;
+    assert.equal(warm.cache.basis, 'inferred');
+    assert.equal(warm.cache.ttl, '5m');
+    assert.equal(warm.cache.warm, true);
+    assert.ok(warm.cache.rebuildUsd! > 0);
+    assert.equal(by('Draft the 2.4 release notes')!.cache.basis, 'reported');
+    const parent = by('Trace the double sync retry')!;
+    assert.equal(parent.cache.warm, false);
+    assert.ok(parent.cache.from < parent.lastCallAt, 'the cache counts from the main thread, not the subagent');
+    const hour = by('Profile the tile decoder')!;
+    assert.equal(hour.cache.ttl, '1h');
+    assert.equal(hour.cache.warm, true);
+    assert.ok(now - Date.parse(hour.lastCallAt) > RUNNING_IDLE_MS, 'kept only by its warm cache');
+    assert.equal(by('Water the planner seedlings'), undefined);
+    assert.ok(!list.some((s) => s.feature?.key.includes('secret-garden')));
+  });
+
+  test("early in the day, today's sessions still start after midnight", () => {
+    const d = new Database(':memory:');
+    runMigrations(d);
+    seedDemoLedger(d, { now: new Date(2026, 11, 11, 0, 50) });
+    const midnight = new Date(2026, 11, 11).toISOString();
+    const strays = d.prepare(`SELECT title FROM sessions WHERE last_seen_at >= ? AND first_seen_at < ?`).all(midnight, midnight);
+    assert.deepEqual(strays, []);
+    d.close();
   });
 
   test('every feature lists as many sessions as it counts', () => {

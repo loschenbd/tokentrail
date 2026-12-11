@@ -146,6 +146,7 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   .layout { display: flex; flex-direction: column; gap: var(--space-l); }
   .main-col, .side-col { display: contents; }
   .hero-card    { order: 1; }
+  .running-card { order: 1; }   /* right after the headline total (DOM order breaks the tie) */
   .budget-card  { order: 2; }
   .chart-card   { order: 3; }
   .burn-card    { order: 4; }
@@ -1534,3 +1535,25 @@ a .hv-inferred { cursor: inherit; }
 .st-note { padding: 3px 0; overflow-wrap: anywhere; }
 .st-note .st-glyph { display: inline-block; min-width: 1.6em; }
 .st-note-more summary { cursor: pointer; font-size: 12px; padding: 3px 0; }
+
+/* ── Running now (Overview) ────────────────────────────────────────────────
+   Live sessions and their prompt-cache countdowns. The slot is display:
+   contents so an empty one adds no gap; dashboard.js refills it each minute. */
+.running-slot { display: contents; }
+.rn-est { font-family: var(--font-sans); font-size: var(--size-small); }
+.rn-list { list-style: none; margin: 0; padding: 0; }
+.rn-row { padding: 8px 0; border-bottom: 1px solid var(--color-hairline); }
+.rn-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.rn-row:first-child { padding-top: 0; }
+.rn-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.rn-title { color: inherit; min-width: 0; overflow-wrap: anywhere; }
+.rn-title:hover { color: var(--color-accent); }
+.rn-amt { font-family: var(--font-mono); font-size: 13px; white-space: nowrap; }
+.rn-meta { font-size: 12px; color: var(--color-ink-muted); margin-top: 3px; line-height: 1.5; }
+.rn-meta a { color: inherit; }
+.rn-left { font-variant-numeric: tabular-nums; }
+/* "cache 4:05 left" stays whole, so its dotted underline never splits. */
+.rn-meta .hv-inferred, .rn-reported, .rn-if-warm, .rn-if-lapsed { white-space: nowrap; }
+.rn-row:not(.rn-lapsed) .rn-if-lapsed, .rn-row.rn-lapsed .rn-if-warm { display: none; }
+.rn-row.rn-lapsed .rn-left { color: var(--color-warm-deep); }
+.rn-reported { cursor: help; }

@@ -1126,7 +1126,40 @@
     setupClusterJumps();
     wireProjectUnattCta();
     liftDomBands();   // after all swatch/sub-bar rendering; lifts hues on dark
+    startRunningNow();
   });
+
+  // "Running now": tick each cache countdown every second, and fetch the card
+  // again each minute so sessions that start or stop show up without a reload.
+  function startRunningNow() {
+    const slot = document.getElementById('running-slot');
+    if (!slot) return;
+    function fmt(ms) {
+      const s = Math.ceil(ms / 1000);
+      return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left';
+    }
+    function tick() {
+      slot.querySelectorAll('[data-expires]').forEach(function (el) {
+        const left = Date.parse(el.getAttribute('data-expires')) - Date.now();
+        const row = el.closest('.rn-row');
+        if (left > 0 && !(row && row.classList.contains('rn-lapsed'))) {
+          el.textContent = fmt(left);
+        } else {
+          el.textContent = 'lapsed';
+          if (row) row.classList.add('rn-lapsed');
+        }
+      });
+    }
+    tick();
+    setInterval(tick, 1000);
+    setInterval(function () {
+      if (document.hidden) return;
+      fetch('/fragment/running', { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.text() : null; })
+        .then(function (html) { if (html !== null) { slot.innerHTML = html; tick(); } })
+        .catch(function () { /* keep the last card */ });
+    }, 60000);
+  }
 
   // Theme preference. Stored in localStorage as 'system' | 'light' | 'dark'.
   // The inline <head> script applies light/dark before first paint; 'system'

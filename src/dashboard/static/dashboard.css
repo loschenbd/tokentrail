@@ -1308,3 +1308,20 @@ a.fp-sha:hover { text-decoration: underline; }
   .fp-topic-row { grid-template-columns: 90px 1fr; }
   .fp-topic-meta { grid-column: 2; text-align: right; }
 }
+
+/* --- Meter audit (/meter) --- */
+.meter-page .meter-scroll { overflow-x: auto; margin: 12px 0; }
+.meter-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.meter-table th { font-family: var(--font-serif); font-weight: 400; font-size: 10px; color: var(--color-ink-subtle); text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+.meter-table td { padding: 8px; border-bottom: 1px solid var(--color-hairline); vertical-align: top; }
+.meter-table .num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+.meter-table tr.meter-open td { color: var(--color-ink-muted); }
+.meter-week { white-space: nowrap; }
+.meter-bar-cell { min-width: 140px; white-space: nowrap; }
+.meter-bar { display: inline-block; width: 72px; height: 6px; border-radius: 3px; background: var(--color-fill-track); margin-right: 8px; vertical-align: middle; }
+.meter-bar-fill { height: 100%; border-radius: 3px; background: var(--color-accent); }
+.meter-mix { color: var(--color-ink-muted); min-width: 180px; }
+.meter-muted { color: var(--color-ink-subtle); font-size: 11px; }
+.meter-event { margin-top: 4px; font-size: 11px; color: var(--color-warm-deep); }
+.meter-finding { margin: 8px 0 0; }
+.meter-finding.meter-drift { color: var(--color-warm-deep); }

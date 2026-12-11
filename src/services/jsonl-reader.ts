@@ -29,6 +29,8 @@ export type AssistantUsage = {
   agentId: string | null;
   agentType: string | null;
   workflowId: string | null;
+  // How Claude Code was started: 'cli' (interactive) or 'sdk-cli' (`claude -p`).
+  entrypoint: string | null;
   // Encoded project directory string from the path under ~/.claude/projects/<this>.
   projectDirEncoded: string;
 };
@@ -355,6 +357,7 @@ function extractAssistantUsage(
     agentId: row.isSidechain === true ? asString(row.agentId) : null,
     agentType: row.isSidechain === true ? asString(row.attributionAgent) : null,
     workflowId: null,
+    entrypoint: asString(row.entrypoint),
   };
 }
 

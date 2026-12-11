@@ -1,6 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
 import { agentRuns } from './agent-costs.js';
 import { detectAnomalies, type AnomalyInput } from './anomalies.js';
+import { meterAudit } from './meter-audit.js';
 
 // Pull the inputs detectAnomalies needs from feature_rollups + sessions, run
 // detection, and upsert into the anomalies table. Active rows (dismissed_at
@@ -120,5 +121,15 @@ function buildAnomalyInput(db: DatabaseType.Database): AnomalyInput {
     })),
     labeledWorkUnitBranches,
     agentRuns: agentRuns(db, new Date(Date.now() - 30 * 86_400_000).toISOString()),
+    meter: meterComparison(db),
   };
+}
+
+// Never lets the audit break the other anomalies (an older DB, say).
+function meterComparison(db: DatabaseType.Database) {
+  try {
+    return meterAudit(db, { weeks: 6 }).comparison;
+  } catch {
+    return null;
+  }
 }

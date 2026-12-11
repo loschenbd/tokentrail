@@ -47,7 +47,10 @@ export type IngestSummary = {
 // v4: subagent events record agent_id, agent_type and workflow_id, and each
 // subagent run gets a row in agents (with its description from the
 // .meta.json beside the transcript).
-const INGEST_SCAN_VERSION = 4;
+//
+// v5: events record entrypoint ('cli' or 'sdk-cli'), which the meter audit
+// splits by: headless use is reported to drain limits faster per token.
+const INGEST_SCAN_VERSION = 5;
 
 export async function runIngest(): Promise<IngestSummary> {
   const allFiles = listSessionFiles();
@@ -107,13 +110,13 @@ export async function runIngest(): Promise<IngestSummary> {
       model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
       cache_write_1h_tokens, speed, inference_geo, web_search_requests,
       refusal_category, iterations_json, estimated_cost_usd, source, project_dir,
-      agent_id, agent_type, workflow_id
+      agent_id, agent_type, workflow_id, entrypoint
     ) VALUES (
       @id, @session_id, @timestamp, @repo, @branch, @commit_sha,
       @model, @input_tokens, @output_tokens, @cache_read_tokens, @cache_write_tokens,
       @cache_write_1h_tokens, @speed, @inference_geo, @web_search_requests,
       @refusal_category, @iterations_json, @estimated_cost_usd, 'jsonl', @project_dir,
-      @agent_id, @agent_type, @workflow_id
+      @agent_id, @agent_type, @workflow_id, @entrypoint
     )
   `);
 
@@ -140,7 +143,8 @@ export async function runIngest(): Promise<IngestSummary> {
                                    THEN @iterations_json ELSE COALESCE(iterations_json, @iterations_json) END,
       agent_id              = COALESCE(agent_id, @agent_id),
       agent_type            = COALESCE(agent_type, @agent_type),
-      workflow_id           = COALESCE(workflow_id, @workflow_id)
+      workflow_id           = COALESCE(workflow_id, @workflow_id),
+      entrypoint            = COALESCE(entrypoint, @entrypoint)
     WHERE id = @id AND source = 'jsonl' AND (
       output_tokens < @output_tokens
       OR cache_write_1h_tokens < @cache_write_1h_tokens
@@ -152,6 +156,7 @@ export async function runIngest(): Promise<IngestSummary> {
       OR (agent_id IS NULL AND @agent_id IS NOT NULL)
       OR (agent_type IS NULL AND @agent_type IS NOT NULL)
       OR (workflow_id IS NULL AND @workflow_id IS NOT NULL)
+      OR (entrypoint IS NULL AND @entrypoint IS NOT NULL)
     )
   `);
   let backfilled = 0;
@@ -213,6 +218,7 @@ export async function runIngest(): Promise<IngestSummary> {
           agent_id: row.agent_id,
           agent_type: row.agent_type,
           workflow_id: row.workflow_id,
+          entrypoint: row.entrypoint,
         });
         if (filled.changes > 0) {
           backfilled++;
@@ -307,6 +313,7 @@ export async function runIngest(): Promise<IngestSummary> {
       agent_id: event.agentId,
       agent_type: event.agentType,
       workflow_id: event.workflowId,
+      entrypoint: event.entrypoint,
     });
 
     if (batch.length >= BATCH_SIZE) {

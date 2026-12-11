@@ -15,6 +15,8 @@ import { buildProjectDetail } from './data/project.js';
 import { renderProject } from './render/project.js';
 import { buildWorthALook } from './data/worth-a-look.js';
 import { renderWorthALook } from './render/worth-a-look.js';
+import { renderMeter } from './render/meter.js';
+import { meterAudit } from '../services/meter-audit.js';
 import { buildToday, type TodayPayload } from './data/api.js';
 import type { ClaudeLimits } from '../services/claude-limits.js';
 import type { LimitsWithForecast } from '../services/limit-forecast.js';
@@ -201,6 +203,16 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       renderWorthALook(vm)
     );
   });
+
+  app.get('/meter', async (_req, reply) => {
+    reply.type('text/html; charset=utf-8');
+    return renderShell(
+      { title: 'Meter audit · Tokentrail', days: opts.defaultDays, showBack: true },
+      renderMeter(meterAudit(getDb()))
+    );
+  });
+
+  app.get('/api/meter', async () => ({ schema: 'tokentrail.meter.v1', estimated: true, ...meterAudit(getDb()) }));
 
   app.get('/api/today', async (_req, reply) => {
     freshenIfStale();

@@ -28,7 +28,8 @@ export const ANOMALY = {
   },
 } as const;
 
-export type AnomalyKind = 'spike_day' | 'burning_feature' | 'hot_session' | 'runaway_agent';
+// meter_drift's thresholds live with the audit (src/services/meter-audit.ts DRIFT).
+export type AnomalyKind = 'spike_day' | 'burning_feature' | 'hot_session' | 'runaway_agent' | 'meter_drift';
 
 // Used for tie-breaking when multiple anomalies match a rollup row and we
 // need to pick one reason string for Notion's `Anomaly reason` column.
@@ -37,4 +38,5 @@ export const ANOMALY_KIND_PRIORITY: Record<AnomalyKind, number> = {
   burning_feature: 2,
   hot_session: 1,
   runaway_agent: 0,
+  meter_drift: -1,
 };

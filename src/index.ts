@@ -225,6 +225,19 @@ program
   });
 
 program
+  .command('meter')
+  .description('Audit the meter: what a point of the weekly limit bought, week by week, and whether that changed.')
+  .option('--weeks <n>', 'How many weeks to show (default 12)', '12')
+  .option('--csv', 'Print the evidence pack as CSV')
+  .option('--markdown', 'Print the evidence pack as Markdown (for a support ticket)')
+  .option('--json', 'Print JSON')
+  .action(async (opts: { weeks?: string; csv?: boolean; markdown?: boolean; json?: boolean }) => {
+    const { runMeter } = await import('./commands/meter.js');
+    const format = opts.csv ? 'csv' : opts.markdown ? 'markdown' : opts.json ? 'json' : 'table';
+    runMeter({ weeks: Number.parseInt(opts.weeks ?? '12', 10), format });
+  });
+
+program
   .command('context')
   .description('Show what carrying context costs: cache reads, rebuilds, and cost by context size.')
   .option('--days <n>', 'Window in days (default 30)', '30')

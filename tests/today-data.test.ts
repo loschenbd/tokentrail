@@ -56,60 +56,12 @@ describe('buildTodayVM hourly + pace', () => {
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 3 });
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 2 });
     seedEvent(db, { ts: todayAtLocalHour(14), usd: 4 });
-    const vm = buildTodayVM(db, { nowHour: 15 });
+    const vm = buildTodayVM(db);
     assert.equal(vm.hourly.length, 24);
     assert.equal(vm.hourly[9]!.usd, 5);
     assert.equal(vm.hourly[14]!.usd, 4);
     assert.equal(vm.hourly[0]!.usd, 0);
     assert.equal(vm.hourly[9]!.hour, 9);
-  });
-
-  test('pace is null with fewer than 7 days of history', () => {
-    const db = makeDb();
-    seedEvent(db, { ts: todayAtLocalHour(9), usd: 5 });
-    for (let n = 1; n <= 3; n++) seedEvent(db, { ts: daysAgoAtLocalHour(n, 9), usd: 10 });
-    const vm = buildTodayVM(db, { nowHour: 10 });
-    assert.equal(vm.paceUsd, null);
-  });
-
-  test('pace divides today by the historical share spent by nowHour', () => {
-    const db = makeDb();
-    // 8 history days: each day $10 at 09:xx and $10 at 18:xx → by hour 9 the
-    // historical share is 50%, so today's $5 paces to $10.
-    for (let n = 1; n <= 8; n++) {
-      seedEvent(db, { ts: daysAgoAtLocalHour(n, 9), usd: 10 });
-      seedEvent(db, { ts: daysAgoAtLocalHour(n, 18), usd: 10 });
-    }
-    seedEvent(db, { ts: todayAtLocalHour(9), usd: 5 });
-    // Seed rollups for today so todayUsd is populated
-    const day = (n: number) => {
-      const d = new Date();
-      d.setDate(d.getDate() - n);
-      return d.toLocaleDateString('sv-SE');
-    };
-    db.prepare(
-      `INSERT INTO feature_rollups (id, date, feature_key, feature_name, total_cost_usd, sessions_count)
-       VALUES (?, ?, 'f', 'F', ?, 1)`
-    ).run('r-today', day(0), 5);
-    const vm = buildTodayVM(db, { nowHour: 9 });
-    assert.equal(vm.paceUsd, 10);
-  });
-
-  test('usualDayUsd averages the last 30 days of rollups', () => {
-    const db = makeDb();
-    const ins = db.prepare(
-      `INSERT INTO feature_rollups (id, date, feature_key, feature_name, total_cost_usd, sessions_count)
-       VALUES (?, ?, 'f', 'F', ?, 1)`
-    );
-    const day = (n: number) => {
-      const d = new Date();
-      d.setDate(d.getDate() - n);
-      return d.toLocaleDateString('sv-SE'); // YYYY-MM-DD, local
-    };
-    ins.run(`r1`, day(1), 20);
-    ins.run(`r2`, day(2), 30);
-    const vm = buildTodayVM(db, { nowHour: 12 });
-    assert.equal(vm.usualDayUsd, 25);
   });
 
   test('project colors match the 30-day overview palette', () => {
@@ -125,7 +77,7 @@ describe('buildTodayVM hourly + pace', () => {
       `INSERT INTO feature_rollups (id, date, feature_key, feature_name, total_cost_usd, sessions_count)
        VALUES (?, ?, 'f', 'F', ?, 1)`
     ).run('r-today', day(0), 5);
-    const vm = buildTodayVM(db, { nowHour: 10 });
+    const vm = buildTodayVM(db);
     const ref = buildOverview({ db, days: 30 }).projectColors;
     assert.ok(vm.topProjects.length > 0, 'fixture must produce at least one project');
     for (const p of vm.topProjects) {
@@ -142,7 +94,7 @@ describe('buildTodayVM sessions', () => {
     seedEvent(db, { ts: todayAtLocalHour(10), usd: 2, sessionId: 'b' });
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 3, sessionId: 'a' });
     seedEvent(db, { ts: todayAtLocalHour(11), usd: 4, sessionId: 'a' });
-    const vm = buildTodayVM(db, { nowHour: 12 });
+    const vm = buildTodayVM(db);
     assert.equal(vm.sessions.length, 2);
     assert.equal(vm.sessionsToday, 2);
     assert.equal(vm.sessions[0]!.sessionId, 'a'); // earliest first event first
@@ -156,7 +108,7 @@ describe('buildTodayVM sessions', () => {
     const db = makeDb();
     seedSession(db, { id: 'x', title: null, projectDir: null });
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 1, sessionId: 'x' });
-    const vm = buildTodayVM(db, { nowHour: 10 });
+    const vm = buildTodayVM(db);
     assert.equal(vm.sessions[0]!.title, 'Untitled session');
   });
 
@@ -164,7 +116,7 @@ describe('buildTodayVM sessions', () => {
     const db = makeDb();
     seedSession(db, { id: 'old' });
     seedEvent(db, { ts: daysAgoAtLocalHour(2, 9), usd: 9, sessionId: 'old' });
-    const vm = buildTodayVM(db, { nowHour: 10 });
+    const vm = buildTodayVM(db);
     assert.equal(vm.sessions.length, 0);
   });
 });
@@ -193,7 +145,7 @@ describe('buildTodayVM shipped', () => {
     seedCommit(db, 's1', 'sha2', 'old work', daysAgoAtLocalHour(3, 10)); // resumed-session rider: excluded
     seedPr(db, 's1', 12, { state: 'merged', mergedAt: todayAtLocalHour(11) });
     seedPr(db, 's1', 13, { state: 'open' });
-    const vm = buildTodayVM(db, { nowHour: 12 });
+    const vm = buildTodayVM(db);
     assert.equal(vm.shipped.commitCount, 1);
     assert.equal(vm.shipped.prCount, 2);
     assert.equal(vm.shipped.items[0]!.kind, 'pr');
@@ -208,7 +160,7 @@ describe('buildTodayVM shipped', () => {
     seedEvent(db, { ts: todayAtLocalHour(10), usd: 1, sessionId: 's2' });
     seedCommit(db, 's1', 'shaX', 'shared commit', todayAtLocalHour(9));
     seedCommit(db, 's2', 'shaX', 'shared commit', todayAtLocalHour(9));
-    const vm = buildTodayVM(db, { nowHour: 12 });
+    const vm = buildTodayVM(db);
     assert.equal(vm.shipped.commitCount, 1);
   });
 
@@ -216,7 +168,7 @@ describe('buildTodayVM shipped', () => {
     const db = makeDb();
     seedSession(db, { id: 's1' });
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 1, sessionId: 's1' });
-    const vm = buildTodayVM(db, { nowHour: 10 });
+    const vm = buildTodayVM(db);
     assert.equal(vm.shipped.prCount, 0);
     assert.equal(vm.shipped.commitCount, 0);
     assert.equal(vm.shipped.items.length, 0);
@@ -229,7 +181,7 @@ describe('buildTodayVM hourly project breakdown', () => {
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 1, repo: 'ben/alpha' });
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 4, repo: 'ben/beta' });
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 2, repo: 'ben/beta' });
-    const vm = buildTodayVM(db, { nowHour: 10 });
+    const vm = buildTodayVM(db);
     const h9 = vm.hourly[9]!;
     assert.equal(h9.usd, 7);
     assert.equal(h9.projects.length, 2);
@@ -244,7 +196,7 @@ describe('buildTodayVM hourly project breakdown', () => {
   test('zero-spend hours have empty projects arrays', () => {
     const db = makeDb();
     seedEvent(db, { ts: todayAtLocalHour(9), usd: 1 });
-    const vm = buildTodayVM(db, { nowHour: 10 });
+    const vm = buildTodayVM(db);
     assert.deepEqual(vm.hourly[3]!.projects, []);
   });
 
@@ -257,7 +209,7 @@ describe('buildTodayVM hourly project breakdown', () => {
       `INSERT INTO feature_rollups (date, feature_key, feature_name, total_cost_usd, sessions_count)
        VALUES (date('now','localtime'), 'f', 'F', 5, 1)`
     ).run();
-    const vm = buildTodayVM(db, { nowHour: 10 });
+    const vm = buildTodayVM(db);
     assert.ok(Array.isArray(vm.projectFeatureMix));
     const mixKeys = new Set(vm.projectFeatureMix.map((m) => m.projectKey));
     for (const p of vm.topProjects) assert.ok(mixKeys.has(p.key), `mix missing ${p.key}`);

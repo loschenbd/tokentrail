@@ -10,7 +10,7 @@ import { materializeScopedRollup, presentScopes, isSourceScope, type SourceScope
 import { renderOverview } from './render/overview.js';
 import { escapeHtml, renderShell, type Crumb, type ShellOptions } from './render/shell.js';
 import { tokensCss } from './tokens.js';
-import { clientEntryFor, devClientBundle } from './client-bundle.js';
+import { CLIENT_ENTRIES, clientEntryFor, devClientBundle } from './client-bundle.js';
 import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
 import { renderFeature } from './render/feature.js';
 import { buildProjectDetail } from './data/project.js';
@@ -48,7 +48,10 @@ import { readSettings, writeSettings, type Settings } from '../lib/settings.js';
 import { hiddenProjectPatterns, mutedAnomalyKinds } from './lib/hidden-projects.js';
 import { allowedHostsFromEnv, hostAllowed, HOST_DENIED } from './lib/host-check.js';
 import { getLLMClient } from '../lib/llm.js';
-import { saveBudgetConfig, type BudgetPatch, type SourceBudgets } from '../lib/config.js';
+import { getConfig, saveBudgetConfig, type BudgetPatch, type SourceBudgets } from '../lib/config.js';
+import { buildBudget } from './data/budget.js';
+import { buildDayTrail } from './data/day-trail.js';
+import { buildTodayFigures } from './data/today-figures.js';
 import { serviceWorkerJs } from './sw.js';
 import {
   TOKEN_HEADER,
@@ -351,11 +354,22 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const q = req.query as Record<string, unknown> | undefined;
     if (q && (q.days !== undefined || q.source !== undefined)) return moved('/spend')(req, reply);
     if (opts.freshen !== false) freshenIfStale();
-    const vm = buildTodayVM(getDb(), { hidden: hiddenProjectPatterns() });
+    const db = getDb();
+    const hidden = hiddenProjectPatterns();
+    const now = new Date();
+    const vm = buildTodayVM(db, { hidden });
+    const cfg = getConfig();
+    const budget = buildBudget(db, { budgetUsd: cfg.monthlyBudgetUsd, cycleStartDay: cfg.budgetCycleStartDay, sourceBudgets: cfg.sourceBudgets });
+    const limits = opts.limits ? ((await opts.limits().catch(() => null)) as ClaudeLimits | null) : null;
+    const head = {
+      trail: buildDayTrail(db, { now, hidden }),
+      figures: buildTodayFigures(db, { now, hidden, budget, limits }),
+      now,
+    };
     reply.type('text/html; charset=utf-8');
     return shell(
-      { title: 'Today · Tokentrail', activeTab: 'today', days: opts.defaultDays },
-      renderToday(vm)
+      { title: 'Today · Tokentrail', activeTab: 'today', days: opts.defaultDays, scripts: ['today.js'] },
+      renderToday(vm, head)
     );
   });
 
@@ -723,16 +737,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // to keep dep count low. Only allows files whose basename matches a
   // whitelist (no path traversal).
   const STATIC_ALLOW = new Set([
+    // Every browser bundle, so a new entry can't be built and then refused.
+    ...CLIENT_ENTRIES.map((entry) => `${entry}.js`),
     'dashboard.css',
-    'dashboard.js',
     'uPlot.iife.min.js',
     'uPlot.min.css',
     'logo.png',
     'favicon.svg',
     'trail-map.css',
-    'trail-map.js',
-    'settings.js',
-    'session-trail.js',
     'fonts.css',
     'icon-192.png',
     'icon-512.png',

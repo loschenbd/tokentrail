@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** One bundle per page script, served as /static/<name>.js. */
-export const CLIENT_ENTRIES = ['dashboard', 'session-trail', 'settings', 'trail-map'] as const;
+export const CLIENT_ENTRIES = ['dashboard', 'session-trail', 'settings', 'today', 'trail-map'] as const;
 export type ClientEntry = (typeof CLIENT_ENTRIES)[number];
 
 /** Where the client sources sit next to this module in a source checkout. */

@@ -1,16 +1,35 @@
 import type { TodayVM } from '../data/today.js';
+import type { DayTrail } from '../data/day-trail.js';
+import type { TodayFigures } from '../data/today-figures.js';
 import { escapeHtml, jsonForScriptTag } from './shell.js';
 import { renderProjectRows } from './project-rows.js';
 import { honestCount, notFetched } from './honest.js';
 import { receiptLink, sessionReceiptHref } from './receipt.js';
+import { renderFigures, renderMasthead, renderTrailCard, type DeckTop } from './today-head.js';
 import type { BurnPathsPayload, HourBurnPayload } from '../client/payload-types.js';
 
-export function renderToday(vm: TodayVM): string {
+/** The top of the page: the day in a sentence, its figures and its trail. */
+export type TodayHead = { trail: DayTrail; figures: TodayFigures; now: Date };
+
+/** Today's biggest project, and its biggest feature when that has a real name. */
+export function deckTop(vm: TodayVM): DeckTop | null {
+  const p = vm.topProjects[0];
+  if (!p || vm.todayUsd <= 0) return null;
+  const features = vm.projectFeatureMix.find((m) => m.projectKey === p.key)?.features ?? [];
+  const f = [...features].sort((a, b) => b.totalUsd - a.totalUsd)[0];
+  const named = f && !/^(unattributed|main|master|other)$/i.test(f.name.trim()) && f.name.trim() !== p.name;
+  return { project: p.name, feature: named ? f.name.trim() : null, share: p.totalUsd / vm.todayUsd };
+}
+
+export function renderToday(vm: TodayVM, head: TodayHead): string {
   if (isEmpty(vm)) return renderEmptyState();
   return `
-${renderStrip(vm)}
+${renderMasthead(head.trail, head.now, deckTop(vm))}
+${renderFigures(head.trail, head.figures, head.now)}
 <div class="layout">
   <section class="main-col">
+    ${renderTrailCard(head.trail, renderHourBars(vm))}
+
     <div class="card">
       <div class="label">Today's burn paths</div>
       ${renderProjectRows(vm.topProjects, { staticFill: true, emptyMessage: 'No project activity today.', days: 1 })}
@@ -23,13 +42,6 @@ ${renderStrip(vm)}
   </section>
 
   <aside class="side-col">
-    <div class="card hero-card">
-      <div class="label">Today</div>
-      <div class="hero">$${vm.todayUsd.toFixed(0)}</div>
-      <div class="delta ${vm.deltaPct >= 0 ? 'up' : 'down'}">${vm.deltaPct >= 0 ? '▲' : '▼'} ${Math.abs(vm.deltaPct)}% vs yesterday</div>
-      <div class="muted">Yesterday: $${vm.yesterdayUsd.toFixed(0)}</div>
-    </div>
-
     <div class="card">
       <div class="label">Shipped today</div>
       ${renderShipped(vm.shipped)}
@@ -47,7 +59,8 @@ ${renderStrip(vm)}
   `;
 }
 
-function renderStrip(vm: TodayVM): string {
+// The trail card's "By hour" view: each hour's spend, stacked by project.
+function renderHourBars(vm: TodayVM): string {
   const max = Math.max(...vm.hourly.map((h) => h.usd), 0.01);
   const bars = vm.hourly
     .map((h) => {
@@ -64,16 +77,9 @@ function renderStrip(vm: TodayVM): string {
       return `<div class="hour-bar" data-hour="${h.hour}"><div class="hour-col" style="height:${colHeight}%">${segs}</div></div>`;
     })
     .join('');
-  const pace = vm.paceUsd !== null ? ` · pace ~$${vm.paceUsd.toFixed(0)}` : '';
-  const usual = vm.usualDayUsd > 0 ? ` · usual day $${vm.usualDayUsd.toFixed(0)}` : '';
-  return `
-<div class="card strip">
-  <div class="strip-head">
-    <span class="label">Burn by hour</span>
-    <span class="strip-stat">$${vm.todayUsd.toFixed(0)} so far${pace}${usual}</span>
-  </div>
+  return `<div class="strip">
   <div class="hour-bars">${bars}</div>
-  <div class="hour-labels"><span>12a</span><span>3a</span><span>6a</span><span>9a</span><span>12p</span><span>3p</span><span>6p</span><span>9p</span></div>
+  <div class="hour-labels"><span>00:00</span><span>03:00</span><span>06:00</span><span>09:00</span><span>12:00</span><span>15:00</span><span>18:00</span><span>21:00</span></div>
 </div>`;
 }
 

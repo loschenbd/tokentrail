@@ -10,7 +10,6 @@ import {
 import { shippedKnowledge, type ShippedKnowledge } from './shipped-state.js';
 
 const TOP_PROJECTS_LIMIT = 5;
-const PACE_MIN_HISTORY_DAYS = 7;
 const SHIPPED_ITEMS_LIMIT = 5;
 
 export type TodaySession = {
@@ -35,16 +34,13 @@ export type TodayVM = {
   anomalies: OverviewVM['anomalies'];
   hourly: { hour: number; usd: number; projects: { name: string; usd: number; color: string }[] }[];
   projectFeatureMix: OverviewVM['projectFeatureMix'];
-  paceUsd: number | null;
-  usualDayUsd: number;
   shipped: { prCount: number; commitCount: number; items: ShippedItem[]; knowledge?: ShippedKnowledge };
 };
 
 export function buildTodayVM(
   db: DatabaseType.Database,
-  opts: { nowHour?: number; hidden?: string[] } = {},
+  opts: { hidden?: string[] } = {},
 ): TodayVM {
-  const nowHour = opts.nowHour ?? new Date().getHours();
   const hidden = opts.hidden ?? [];
   const hiddenKeys = hiddenFeatureKeys(db, hidden);
   const visibleSql = rollupVisiblePredicate(hiddenKeys);
@@ -156,18 +152,6 @@ export function buildTodayVM(
       .sort((a, b) => b.usd - a.usd);
   }
 
-  // Usual day: average daily rollup total over the last 30 completed days.
-  const usualRow = db
-    .prepare(
-      `SELECT COALESCE(SUM(total_cost_usd), 0) AS total, COUNT(DISTINCT date) AS days
-         FROM feature_rollups
-        WHERE date >= date('now', '-30 day', 'localtime')
-          AND date < date('now', 'localtime')
-          AND ${visibleSql}`
-    )
-    .get() as { total: number; days: number };
-  const usualDayUsd = usualRow.days > 0 ? round2(usualRow.total / usualRow.days) : 0;
-
   // Shipped: commits and PRs from today-active sessions, deduped by sha/pr_number
   const commitRows = db
     .prepare(
@@ -226,30 +210,6 @@ export function buildTodayVM(
     ].slice(0, SHIPPED_ITEMS_LIMIT),
   };
 
-  // Pace: today ÷ (historical share of a day's spend that lands by nowHour).
-  const paceRow = db
-    .prepare(
-      `WITH hist AS (
-         SELECT date(timestamp, 'localtime') AS d,
-                CAST(strftime('%H', timestamp, 'localtime') AS INTEGER) AS h,
-                SUM(estimated_cost_usd) AS usd
-           FROM usage_events
-          WHERE date(timestamp, 'localtime') >= date('now', '-30 day', 'localtime')
-            AND date(timestamp, 'localtime') < date('now', 'localtime')
-            AND ${eventsVisibleSql}
-          GROUP BY d, h
-       )
-       -- h <= nowHour: "by now" includes the current, in-progress hour
-       SELECT COALESCE(SUM(CASE WHEN h <= ? THEN usd END), 0) AS byNow,
-              COALESCE(SUM(usd), 0) AS total,
-              COUNT(DISTINCT d) AS days
-         FROM hist`
-    )
-    .get(nowHour) as { byNow: number; total: number; days: number };
-  const share = paceRow.total > 0 ? paceRow.byNow / paceRow.total : 0;
-  const paceUsd =
-    paceRow.days >= PACE_MIN_HISTORY_DAYS && share > 0 ? round2(todayUsd / share) : null;
-
   // Re-map colors from the 30-day ranking (colorRef already computed above).
   const topProjects = overview.topProjects
     .slice(0, TOP_PROJECTS_LIMIT)
@@ -265,8 +225,6 @@ export function buildTodayVM(
     anomalies: overview.anomalies,
     hourly,
     projectFeatureMix: overview.projectFeatureMix,
-    paceUsd,
-    usualDayUsd,
     shipped,
   };
 }

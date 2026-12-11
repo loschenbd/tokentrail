@@ -1,4 +1,5 @@
 import { getDb } from '../db/db.js';
+import { offlineReason, readNetworkInputs } from '../lib/network.js';
 import {
   NotionService,
   buildRollupBody,
@@ -42,6 +43,11 @@ export async function runSync(opts: SyncOptions = {}): Promise<SyncSummary> {
     console.log(
       'NOTION_TOKEN or NOTION_DATABASE_ID not set. Add them to .env to sync to Notion.'
     );
+    return { scanned: 0, upserted: 0, skipped: 0 };
+  }
+  const offline = offlineReason(readNetworkInputs());
+  if (offline) {
+    console.log(`Notion: skipped the sync (${offline}).`);
     return { scanned: 0, upserted: 0, skipped: 0 };
   }
 

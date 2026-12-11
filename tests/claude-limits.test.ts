@@ -158,15 +158,18 @@ describe('parseCredentials', () => {
 
 describe('ClaudeLimitsMonitor', () => {
   const T0 = Date.parse('2026-10-22T17:00:00Z');
+  const OK_WAIT = 3 * 60_000 + 1;
   const CREDS: ClaudeCredentials = { accessToken: 'tok', expiresAt: T0 + 4 * 3600_000, plan: 'Max 20x' };
 
   function harness(opts: {
     creds?: ClaudeCredentials | null;
     responses?: Array<{ status: number; body?: unknown; retryAfter?: string }>;
     onReading?: (l: ClaudeLimits) => void;
+    allowed?: () => boolean;
   } = {}) {
     let now = T0;
     let creds: ClaudeCredentials | null = opts.creds === undefined ? CREDS : opts.creds;
+    let credReads = 0;
     const responses = [...(opts.responses ?? [{ status: 200, body: USAGE }])];
     const calls: Array<{ url: string; auth: string | null; beta: string | null }> = [];
     const fetchImpl = (async (url: string, init?: RequestInit) => {
@@ -178,7 +181,8 @@ describe('ClaudeLimitsMonitor', () => {
       return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers });
     }) as typeof fetch;
     const monitor = new ClaudeLimitsMonitor({
-      readCredentials: async () => creds,
+      allowed: opts.allowed,
+      readCredentials: async () => { credReads++; return creds; },
       fetchImpl,
       now: () => now,
       log: () => {},
@@ -186,10 +190,47 @@ describe('ClaudeLimitsMonitor', () => {
     });
     return {
       monitor, calls,
+      credReads: () => credReads,
       advance: (ms: number) => { now += ms; },
       setCreds: (c: ClaudeCredentials | null) => { creds = c; },
     };
   }
+
+  test('switched off: no Keychain read, no request, no numbers', async () => {
+    const h = harness({ allowed: () => false });
+    assert.equal(await h.monitor.snapshot(), null);
+    h.advance(60 * 60_000);
+    await h.monitor.tick();
+    assert.equal(h.credReads(), 0, 'the Keychain was read');
+    assert.equal(h.calls.length, 0, 'api.anthropic.com was asked');
+  });
+
+  test('switched back on: the next tick asks again', async () => {
+    let on = false;
+    const h = harness({ allowed: () => on });
+    await h.monitor.tick();
+    assert.equal(h.calls.length, 0);
+    on = true;
+    h.advance(30_000);
+    await h.monitor.tick();
+    assert.equal(h.calls.length, 1);
+    assert.equal((await h.monitor.snapshot())?.weekly?.pct, 19);
+  });
+
+  test('switched off after a reading: the numbers go, but a live statusline feed keeps its own', async () => {
+    let on = true;
+    const h = harness({ allowed: () => on });
+    await h.monitor.tick();
+    on = false;
+    h.advance(OK_WAIT);
+    await h.monitor.tick();
+    assert.equal(await h.monitor.snapshot(), null);
+    h.monitor.observe({ session: { pct: 40, resetsAt: null }, weekly: { pct: 50, resetsAt: null } });
+    h.advance(OK_WAIT);
+    await h.monitor.tick();
+    assert.equal((await h.monitor.snapshot())?.weekly?.pct, 50);
+    assert.equal(h.calls.length, 1);
+  });
 
   test('first snapshot waits for the fetch and sends the OAuth headers', async () => {
     const h = harness();

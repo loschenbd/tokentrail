@@ -23,10 +23,10 @@ describe('cursor schema', () => {
 });
 
 describe('cursor config defaults', () => {
-  test('cloud spend enabled by default, paths null', () => {
+  test('cloud spend unset by default (settings.json decides, and it is off), paths null', () => {
     resetConfigCache();
     const c = getConfig();
-    assert.equal(c.cursorCloudSpend, true);
+    assert.equal(c.cursorCloudSpend, null);
     assert.equal(c.cursorTrackingDbPath, null);
     assert.equal(c.cursorStateDbPath, null);
     assert.equal(c.cursorSessionCookie, null);

@@ -48,10 +48,11 @@ export async function runAll(opts: RunAllOptions = {}): Promise<void> {
   }
 
   try {
-    // Once a day at most, and skipped when settings.json turns it off.
-    // Runs before rollup so a repricing lands in this run's totals.
-    const { readSettings } = await import('../lib/settings.js');
-    if (readSettings().pricing.autoRefresh) {
+    // Once a day at most, and skipped when it's switched off or offline
+    // (lib/network.ts). Runs before rollup so a repricing lands in this
+    // run's totals.
+    const { networkAllowed } = await import('../lib/network.js');
+    if (networkAllowed('rates')) {
       console.log('\n→ pricing refresh');
       const { refreshRatesFromAnthropic } = await import('../services/anthropic-pricing.js');
       const { getDb } = await import('../db/db.js');

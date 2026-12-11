@@ -93,6 +93,7 @@ describe('dashboard /api/settings', () => {
       },
       hiddenProjects: [],
       pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'GET', url: '/api/settings' });
@@ -136,6 +137,7 @@ describe('dashboard /api/settings', () => {
       },
       hiddenProjects: [],
       pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     // Verify key is present before clearing.
@@ -169,6 +171,7 @@ describe('dashboard /api/settings', () => {
       },
       hiddenProjects: [],
       pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({ method: 'GET', url: '/api/settings' });
@@ -200,6 +203,7 @@ describe('dashboard /api/settings', () => {
       },
       hiddenProjects: [],
       pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const app = buildServer({ defaultDays: 30, authToken: null });
     const r = await app.inject({
@@ -266,6 +270,7 @@ describe('dashboard /api/settings', () => {
         },
         hiddenProjects: [],
         pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      network: { offline: false, claudeLimits: true, cursorCloud: false },
       });
       const app = buildServer({ defaultDays: 30, authToken: null });
       const r = await app.inject({

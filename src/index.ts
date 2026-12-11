@@ -3,6 +3,22 @@ import { Command } from 'commander';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, parse } from 'node:path';
+import { installOfflineFence } from './lib/network.js';
+
+// --offline, anywhere before a `--`: nothing leaves this Mac for this command
+// or anything it starts (the env var is inherited). Taken out of argv so
+// every subcommand accepts it without declaring it.
+{
+  const end = process.argv.indexOf('--');
+  const at = process.argv.indexOf('--offline', 2);
+  if (at !== -1 && (end === -1 || at < end)) {
+    process.env.TOKENTRAIL_OFFLINE = '1';
+    process.argv.splice(at, 1);
+  }
+}
+// Offline (by flag, env or settings.json), refuse any connection that isn't
+// to this Mac. Every call site checks first; this is the backstop.
+installOfflineFence();
 
 // Single source of truth for the version. Drift between package.json and a
 // hardcoded literal here once shipped a 0.2.1 tarball that reported 0.2.0
@@ -51,7 +67,9 @@ const program = new Command();
 program
   .name('tokentrail')
   .description('A local ledger and trail-map for Claude Code spend.')
-  .version(pkg.version);
+  .version(pkg.version)
+  // Handled above, before parsing; declared here so --help lists it.
+  .option('--offline', 'Contact nothing outside this Mac for this command (same as TOKENTRAIL_OFFLINE=1).');
 
 program
   .command('ingest')
@@ -298,9 +316,25 @@ program
   .command('doctor')
   .description('Check the install: whether `brew upgrade` will update Tokentrail. Exits 1 when a check fails.')
   .option('--json', 'Print JSON')
-  .action(async (opts: { json?: boolean }) => {
+  .option('--network', 'List every host Tokentrail can contact, and which are on now.')
+  .action(async (opts: { json?: boolean; network?: boolean }) => {
+    if (opts.network) {
+      const { runDoctorNetwork } = await import('./commands/network.js');
+      await runDoctorNetwork({ json: opts.json });
+      return;
+    }
     const { runDoctor } = await import('./commands/doctor.js');
     runDoctor({ json: opts.json });
+  });
+
+program
+  .command('network')
+  .description('Show what Tokentrail may contact, or turn a switch on or off: offline, claude-limits, rates, cursor-cloud.')
+  .argument('[switch]', 'offline | claude-limits | rates | cursor-cloud')
+  .argument('[state]', 'on | off')
+  .action(async (name?: string, state?: string) => {
+    const { runNetwork } = await import('./commands/network.js');
+    process.exitCode = await runNetwork(name, state);
   });
 
 program

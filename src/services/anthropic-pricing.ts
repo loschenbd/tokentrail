@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { networkGate } from '../lib/network.js';
 import type { RateEntry } from '../../config/pricing.js';
 import { modelIdFromLabel } from '../lib/rate-book.js';
 import { loadRateBook, saveRate } from '../db/model-rates.js';
@@ -178,7 +179,8 @@ function sameRates(current: ParsedRate, page: ParsedRate): boolean {
 }
 
 export type RefreshResult = {
-  status: 'updated' | 'unchanged' | 'skipped' | 'failed';
+  // off: the network switch said no (offline, or daily checks turned off).
+  status: 'updated' | 'unchanged' | 'skipped' | 'failed' | 'off';
   added: string[];
   changed: string[];
   repriced: number;
@@ -200,9 +202,14 @@ export type RefreshResult = {
  */
 export async function refreshRatesFromAnthropic(
   db: Database.Database,
-  opts: { force?: boolean; now?: Date; fetchMarkdown?: () => Promise<string> } = {}
+  // explicit: `tokentrail pricing refresh`, which runs even with daily checks off.
+  opts: { force?: boolean; now?: Date; fetchMarkdown?: () => Promise<string>; explicit?: boolean } = {}
 ): Promise<RefreshResult> {
   const now = opts.now ?? new Date();
+  if (!opts.fetchMarkdown) {
+    const gate = networkGate('rates', { explicit: opts.explicit });
+    if (!gate.on) return { status: 'off', added: [], changed: [], repriced: 0, message: gate.why };
+  }
   const meta = db.prepare('SELECT value FROM app_meta WHERE key = ?');
   const setMeta = db.prepare(
     `INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`

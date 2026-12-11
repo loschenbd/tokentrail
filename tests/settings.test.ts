@@ -36,6 +36,7 @@ describe('settings', () => {
       hiddenProjects: [],
       pricing: { autoRefresh: false },
       alerts: { runOut: false, useItOrLoseIt: true, reset: true },
+      network: { offline: true, claudeLimits: false, cursorCloud: true },
     };
     writeSettings(next);
     const s = readSettings();

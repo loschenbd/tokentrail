@@ -1,4 +1,8 @@
-import { describe, test } from 'node:test';
+import { describe, test, beforeEach, afterEach } from 'node:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { _setSettingsDirForTest } from '../src/lib/settings.js';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {
@@ -10,6 +14,11 @@ import {
 } from '../src/services/cursor-cloud.js';
 import { runMigrations } from '../src/db/migrations.js';
 import { runCursorUsage } from '../src/commands/cursor.js';
+
+// cursor.com is opt-in; these tests cover what happens once it's turned on.
+const CURSOR_ON_DIR = mkdtempSync(join(tmpdir(), 'tt-cursor-on-'));
+writeFileSync(join(CURSOR_ON_DIR, 'settings.json'), JSON.stringify({ network: { cursorCloud: true } }));
+_setSettingsDirForTest(CURSOR_ON_DIR);
 
 describe('parseUsageSummary', () => {
   test('maps the confirmed usage-summary shape', () => {
@@ -174,4 +183,62 @@ test('runCursorUsage does not sum unbounded event history when there is no valid
   } finally {
     global.fetch = origFetch;
   }
+});
+
+describe('cursor.com is opt-in', () => {
+  let dir: string;
+  const savedOffline = process.env.TOKENTRAIL_OFFLINE;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'tt-cursor-optin-'));
+    _setSettingsDirForTest(dir);
+    delete process.env.TOKENTRAIL_OFFLINE;
+  });
+  afterEach(() => {
+    _setSettingsDirForTest(CURSOR_ON_DIR);
+    if (savedOffline === undefined) delete process.env.TOKENTRAIL_OFFLINE; else process.env.TOKENTRAIL_OFFLINE = savedOffline;
+  });
+
+  test('off by default: skipped before reading Cursor storage or calling cursor.com', async () => {
+    const db = new Database(':memory:'); runMigrations(db);
+    // No cookie is injected, so reaching deriveSessionCookie or fetch would mean the gate leaked.
+    const origFetch = global.fetch;
+    let fetched = false;
+    global.fetch = (async () => { fetched = true; return new Response('{}'); }) as unknown as typeof fetch;
+    try {
+      assert.equal(await runCursorUsage(db, { util: UTIL as any, metered: null }), 'skipped');
+      assert.equal(fetched, false, 'no request to cursor.com');
+      assert.equal(db.prepare('SELECT id FROM cursor_usage WHERE id=1').get(), undefined, 'nothing stored');
+    } finally { global.fetch = origFetch; }
+  });
+
+  test('off: figures from an earlier check are marked stale, with a note on how to turn it back on', async () => {
+    const db = new Database(':memory:'); runMigrations(db);
+    _setSettingsDirForTest(CURSOR_ON_DIR);
+    await runCursorUsage(db, { cookie: 'c', util: UTIL as any,
+      metered: { usd: 3, byDay: {}, eventsScanned: 1, eventsTotal: 1, truncated: false } });
+    _setSettingsDirForTest(dir);
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (m: string) => { lines.push(m); };
+    try {
+      assert.equal(await runCursorUsage(db, { cookie: 'c', util: UTIL as any }), 'skipped');
+    } finally { console.log = log; }
+    const row: any = db.prepare('SELECT stale, metered_usd FROM cursor_usage WHERE id=1').get();
+    assert.equal(row.stale, 1);
+    assert.equal(row.metered_usd, 3);
+    assert.match(lines.join('\n'), /tokentrail network cursor-cloud on/);
+  });
+
+  test('`tokentrail cursor --spend` asks by name, so it runs once without the switch', async () => {
+    const db = new Database(':memory:'); runMigrations(db);
+    const r = await runCursorUsage(db, { cookie: 'c', util: UTIL as any,
+      metered: { usd: 1, byDay: {}, eventsScanned: 1, eventsTotal: 1, truncated: false } }, { explicit: true });
+    assert.equal(r, 'updated');
+  });
+
+  test('offline beats --spend', async () => {
+    const db = new Database(':memory:'); runMigrations(db);
+    process.env.TOKENTRAIL_OFFLINE = '1';
+    assert.equal(await runCursorUsage(db, { cookie: 'c', util: UTIL as any, metered: null }, { explicit: true }), 'skipped');
+  });
 });

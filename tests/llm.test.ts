@@ -49,6 +49,7 @@ describe('getLLMClient()', () => {
       },
       hiddenProjects: [],
       pricing: { autoRefresh: true }, alerts: { runOut: true, useItOrLoseIt: false, reset: false },
+      network: { offline: false, claudeLimits: true, cursorCloud: false },
     });
     const c = getLLMClient();
     assert.equal(c?.backend, 'openrouter');

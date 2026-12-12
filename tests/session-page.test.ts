@@ -218,7 +218,7 @@ describe('session page render', () => {
     const day = '[A-Z][a-z]+day \\d+ (November|December)';
     assert.match(html, new RegExp(`<p class="meta">Session in atlas, ${day}, \\d\\d:\\d\\d(–| to ${day}, )\\d\\d:\\d\\d <span class="est">estimated at list prices</span></p>`));
     assert.match(html, /<p class="deck sp-deck">“Cache map tiles for offline use/);
-    assert.match(html, /<li class="step done"><span class="sr-only">Done: <\/span>Branch<small>feat\/offline-tiles<\/small><\/li>/);
+    assert.match(html, /<li class="step done"><span class="sr-only">Done: <\/span>Branch<small>feat\/<wbr>offline-tiles<\/small><\/li>/);
     assert.match(html, /<li class="step done"><span class="sr-only">Done: <\/span>2 commits<\/li>/);
     assert.match(html, /<li class="step now"><span class="sr-only">Under way: <\/span>PR #12<small>open<\/small><\/li>/);
     assert.match(html, /<li class="step todo"><span class="sr-only">Not yet: <\/span>Not merged<\/li>/);

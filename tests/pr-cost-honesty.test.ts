@@ -16,7 +16,7 @@ import { resetConfigCache } from '../src/lib/config.js';
 import { buildFeatureDetail } from '../src/dashboard/data/feature.js';
 import { renderFeature } from '../src/dashboard/render/feature.js';
 import { buildPrReceipt, buildSessionReceipt } from '../src/dashboard/data/receipt.js';
-import { renderPrReceipt } from '../src/dashboard/render/receipt.js';
+import { PR_TABS, renderPrPage } from '../src/dashboard/render/pr.js';
 import { buildSessionPage } from '../src/dashboard/data/session-page.js';
 import { renderSessionPage, SESSION_TABS } from '../src/dashboard/render/session-page.js';
 import { buildReceipts, costPerPr, costPerPrJson, loadPrStandings } from '../src/dashboard/data/pr-receipts.js';
@@ -116,17 +116,27 @@ describe('a cost per PR never shows without its method, price basis and coverage
     assert.match(renderFeature(saved, { days: DAYS }), /title="Merged 9 days ago; the cost per PR counts it after 14 days\.">new</);
   });
 
-  test('PR receipts state the standing, method, basis and coverage', () => {
+  test('PR pages state the standing, method, basis and coverage', () => {
+    const seen = new Set<string>();
     for (const { repo, n } of mergedPrs()) {
       const vm = buildPrReceipt(db, { repo, number: n });
       if (!vm) continue;
-      const html = renderPrReceipt(vm);
-      assert.doesNotMatch(html, UNKIND, `${repo}#${n}`);
-      assert.match(html, /Session-joined: each PR gets the spend of the sessions that made its commits/, `${repo}#${n}`);
-      assert.match(html, BASIS, `${repo}#${n}`);
-      assert.match(html, /this PR&#39;s figure is (&lt;1|\d+)% of it/, `${repo}#${n}`);
-      assert.match(html, /cost per PR (counts it|leaves it out)/, `${repo}#${n}`);
+      const key = `${repo}#${n}`;
+      // Every sheet of the page: the figures and track are on each.
+      const html = PR_TABS.map((tab) => renderPrPage({ vm, tab, all: true, findings: null })).join('\n');
+      assert.doesNotMatch(html, UNKIND, key);
+      assert.match(html, /Session-joined: each PR gets the spend of the sessions that made its commits/, key);
+      assert.match(html, BASIS, key);
+      // Coverage: its calls of theirs, and its share of their spend.
+      assert.match(html, /[\d,]+ of these sessions' [\d,]+ calls?, (&lt;1|\d+)% of their \$[\d,.]+\./, key);
+      // The standing, as a figure with its reason, and in the track.
+      const figure = html.match(/<span class="k">Cost per PR<\/span><b>(counted|not yet|left out)<\/b><em>([^<]+)<\/em>/);
+      assert.ok(figure, key);
+      seen.add(figure[1]!);
+      assert.match(html, /<li class="step (done|now|todo)"><span class="sr-only">[^<]+<\/span>(Counted|Left out)<small>/, key);
     }
+    // The demo holds a PR in each standing that has a page.
+    assert.deepEqual([...seen].sort(), ['counted', 'left out', 'not yet']);
   });
 
   test('session receipts and `tokentrail prs` say how each PR figure was cut and priced', () => {

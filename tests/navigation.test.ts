@@ -33,12 +33,12 @@ const KINDS: Array<[string, RegExp]> = [
   ['session', /^\/session\/[^/]+$/],
   ['project receipt', /^\/receipt\/project\/[^/]+$/],
   ['feature receipt', /^\/receipt\/feature\/[^/]+$/],
-  ['PR receipt', /^\/receipt\/pr$/],
+  ['PR', /^\/pr\/[^/]+\/[^/]+\/\d+$/],
 ];
 // A session links each call's own page only while its transcript is on disk,
 // and this ledger writes none, so the walk can't reach one: those are opened
 // directly below.
-const DEEP = /^\/(project|feature|session|receipt)\//;
+const DEEP = /^\/(project|feature|session|receipt|pr)\//;
 const kindOf = (path: string) => KINDS.find(([, re]) => re.test(path))?.[0];
 
 let app: FastifyInstance;

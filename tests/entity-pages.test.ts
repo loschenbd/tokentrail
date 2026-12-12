@@ -13,7 +13,7 @@ import { resetConfigCache } from '../src/lib/config.js';
 import { seedDemoFindingStates, seedDemoLedger } from '../src/demo/ledger.js';
 import { runRollup } from '../src/commands/rollup.js';
 import { buildServer } from '../src/dashboard/server.js';
-import { delta, DELTA_FLOOR_DAYS, DELTA_FLOOR_USD, figures, folder, masthead, pickTab, track } from '../src/dashboard/render/entity.js';
+import { branchName, delta, DELTA_FLOOR_DAYS, DELTA_FLOOR_USD, figures, folder, masthead, pickTab, track } from '../src/dashboard/render/entity.js';
 import { html } from '../src/dashboard/ui/html.js';
 
 const require = createRequire(import.meta.url);
@@ -52,6 +52,13 @@ describe('the entity template', () => {
     assert.match(f, /<a class="ftab" href="\?days=7#detail" aria-current="page">What shipped <span class="n">1,200<\/span><\/a>/);
     assert.match(f, /<a class="ftab" href="\?days=7&amp;tab=commits#detail">Commits<\/a>/);
     assert.match(f, /<span class="ftabs-note">Newest first<\/span><\/nav>\n  <div class="fsheet"><p>sheet<\/p><\/div>/);
+  });
+
+  test('a branch name may wrap after each slash, and is escaped', () => {
+    assert.equal(branchName('feat/saved-searches').value, 'feat/<wbr>saved-searches');
+    assert.equal(branchName('me/feat/x').value, 'me/<wbr>feat/<wbr>x');
+    assert.equal(branchName('main').value, 'main');
+    assert.equal(branchName('a/<b>&"').value, 'a/<wbr>&lt;b&gt;&amp;&quot;');
   });
 
   test('?tab= picks only a tab it names', () => {
@@ -161,5 +168,44 @@ describe('GET /project/:key and /feature/:key on the demo ledger', () => {
   test('every page is a 404 when there is no such thing', async () => {
     assert.equal((await app.inject({ url: '/project/repo%3Anobody%2Fnothing' })).statusCode, 404);
     assert.equal((await app.inject({ url: '/feature/no-such-feature' })).statusCode, 404);
+    assert.equal((await app.inject({ url: '/pr/nobody/nothing/1' })).statusCode, 404);
+  });
+
+  test('a PR: crumbs through its project and feature, Sessions first, the narrowing kept on every tab', async () => {
+    const page = await get('/pr/fernwood/atlas/412');
+    assert.match(page, /<ol><li><a href="\/spend">Spend<\/a><\/li><li><a href="\/project\/repo%3Afernwood%2Fatlas">atlas<\/a><\/li><li><a href="\/feature\/saved-searches">Saved searches<\/a><\/li><li aria-current="page">PR #412<\/li><\/ol>/);
+    assert.match(page, /<p class="meta">PR #412 · fernwood\/atlas · merged /);
+    assert.equal(current(page), 'Sessions');
+    const narrowed = await get('/pr/fernwood/atlas/412?feature=saved-searches&days=14');
+    assert.match(narrowed, /<ol><li><a href="\/spend\?days=14">Spend<\/a><\/li><li><a href="\/project\/repo%3Afernwood%2Fatlas\?days=14">atlas<\/a><\/li><li><a href="\/feature\/saved-searches\?days=14">Saved searches<\/a><\/li>/);
+    for (const t of ['sessions', 'commits', 'basis']) assert.match(narrowed, new RegExp(`href="\\?feature=saved-searches&amp;days=14&amp;tab=${t}#detail"`));
+    assert.equal(current(await get('/pr/fernwood/atlas/412?tab=basis')), 'Basis');
+    assert.equal(current(await get('/pr/fernwood/atlas/412?tab=calls')), 'Sessions');
+  });
+
+  test("a PR's rail keeps to findings on its own sessions", async () => {
+    // The costly subagent run was in an offline-maps session, none of #412's.
+    assert.doesNotMatch(await get('/pr/fernwood/atlas/412'), /Benchmark every zoom level/);
+  });
+
+  test('the old address moves to the PR page; an open PR has none yet', async () => {
+    const old = await app.inject({ url: '/receipt/pr?repo=fernwood%2Fatlas&n=412&feature=saved-searches&days=14' });
+    assert.equal(old.statusCode, 302);
+    assert.equal(old.headers.location, '/pr/fernwood/atlas/412?feature=saved-searches&days=14');
+    const open = await app.inject({ url: '/pr/fernwood/atlas/418' });
+    assert.equal(open.statusCode, 404);
+    assert.match(open.body, /A PR gets its spend once it merges/);
+  });
+
+  test('every PR link on the dashboard opens its page', async () => {
+    const pages = ['/', '/project/repo%3Afernwood%2Fatlas?tab=prs', '/project/repo%3Afernwood%2Flanterns?tab=prs', '/feature/saved-searches', '/feature/saved-searches?tab=sessions'];
+    const links = new Set<string>();
+    for (const p of pages) {
+      const body = await get(p);
+      assert.doesNotMatch(body, /\/receipt\/pr\?/, p);
+      for (const m of body.matchAll(/(?:href|data-receipt)="(\/pr\/[^"]+)"/g)) links.add(m[1]!.replaceAll('&amp;', '&'));
+    }
+    assert.ok(links.size >= 3, `found ${[...links].join(', ')}`);
+    for (const l of links) await get(l);
   });
 });

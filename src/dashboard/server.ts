@@ -39,7 +39,8 @@ import { weekLook } from './data/first-look.js';
 import { freshenIfStale, freshnessReadings } from './freshen.js';
 import { trailHealth, type TrailHealth } from './lib/trail-health.js';
 import { buildCall, buildPrReceipt, buildScopeReceipt, buildSessionReceipt, type ReceiptFilter } from './data/receipt.js';
-import { renderCallDetail, renderPrReceipt, renderScopeReceipt, shortTitle } from './render/receipt.js';
+import { prReceiptHref, renderCallDetail, renderScopeReceipt, shortTitle } from './render/receipt.js';
+import { prTab, renderPrPage } from './render/pr.js';
 import { buildSessionPage } from './data/session-page.js';
 import { renderSessionPage, sessionTab, sessionTitle } from './render/session-page.js';
 import { findCallLines } from '../services/transcripts.js';
@@ -363,18 +364,48 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     ]);
   });
 
+  // A PR and what it cost to make (render/pr.ts). ?feature= and ?days=
+  // narrow it to the spend on one feature in a window, as a feature page's
+  // cost per PR counts it.
+  app.get<{ Params: { owner: string; repo: string; n: string } }>('/pr/:owner/:repo/:n', async (req, reply) => {
+    const q = (typeof req.query === 'object' && req.query !== null ? req.query : {}) as Record<string, unknown>;
+    const repo = `${req.params.owner}/${req.params.repo}`;
+    const n = /^\d{1,9}$/.test(req.params.n) ? Number(req.params.n) : 0;
+    const feature = typeof q.feature === 'string' && q.feature ? q.feature : undefined;
+    const days = typeof q.days === 'string' ? parseDays(q, opts.defaultDays) : undefined;
+    const db = getDb();
+    const vm = n > 0 ? buildPrReceipt(db, { repo, number: n, featureKey: feature, days }) : null;
+    if (!vm) return notFound(reply, opts.defaultDays, 'No spend is counted toward this PR. A PR gets its spend once it merges and a session made one of its commits or worked on its branch.');
+    const findings = buildRailFindings(db, {
+      hidden: hiddenProjectPatterns(),
+      muted: mutedAnomalyKinds(),
+      within: { featureKeys: [], sessionIds: vm.sessions.map((s) => s.sessionId) },
+    });
+    const body = renderPrPage({ vm, tab: prTab(q.tab), all: q.all === '1', findings });
+    // Spend › its project › the feature it's narrowed to, or the one most of it counted toward › this PR.
+    const back = days ?? opts.defaultDays;
+    const crumbs: Crumb[] = [spendCrumb(back)];
+    if (vm.project && !vm.project.projectKey.startsWith('feature:')) {
+      crumbs.push({ label: vm.project.projectName, href: `/project/${encodeURIComponent(vm.project.projectKey)}${daysQuery(back)}` });
+    }
+    const f = vm.feature ?? vm.features[0] ?? null;
+    if (f && !f.key.startsWith('__') && f.name !== vm.project?.projectName) {
+      crumbs.push({ label: f.name, href: `/feature/${encodeURIComponent(f.key)}${daysQuery(back)}` });
+    }
+    crumbs.push({ label: `PR #${vm.number}` });
+    reply.type('text/html; charset=utf-8');
+    return shell({ title: `#${vm.number}${vm.title ? ` ${shortTitle(vm.title, 60)}` : ''} · Tokentrail`, activeTab: 'receipt', days: back, crumbs }, body);
+  });
+
+  // The PR receipt's old address: its links keep working.
   app.get('/receipt/pr', async (req, reply) => {
     const q = req.query as Record<string, unknown>;
     const repo = typeof q.repo === 'string' ? q.repo : '';
-    const n = Number.parseInt(String(q.n ?? ''), 10);
+    const n = /^\d{1,9}$/.test(String(q.n ?? '')) ? Number(q.n) : 0;
+    if (!repo.includes('/') || n <= 0) return notFound(reply, opts.defaultDays, 'No PR has this address.');
     const feature = typeof q.feature === 'string' && q.feature ? q.feature : undefined;
     const days = typeof q.days === 'string' ? parseDays(q, opts.defaultDays) : undefined;
-    const vm = repo && Number.isInteger(n) && n > 0 ? buildPrReceipt(getDb(), { repo, number: n, featureKey: feature, days }) : null;
-    if (!vm) return notFound(reply, opts.defaultDays, 'No sessions led to this PR.');
-    return receiptPage(reply, `#${vm.number}`, renderPrReceipt(vm), [
-      spendCrumb(days ?? opts.defaultDays),
-      { label: `PR #${vm.number}` },
-    ]);
+    return reply.code(302).header('location', prReceiptHref(repo, n, { featureKey: feature, days })).send();
   });
 
   app.get<{ Params: { key: string } }>('/project/:key', async (req, reply) => {

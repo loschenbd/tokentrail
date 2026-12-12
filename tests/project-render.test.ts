@@ -242,7 +242,7 @@ describe('project page: the folder', () => {
       const html = page({}, { tab: 'prs' });
       assert.ok(html.indexOf('#420') < html.indexOf('#412'));
       assert.match(html, /<span class="pill idle">open<\/span><\/td><td class="r"><span class="muted">—<\/span>/);
-      assert.match(html, /<span class="pill">merged<\/span><\/td><td class="r"><a class="receipt-link" href="\/receipt\/pr\?repo=fernwood%2Fatlas&amp;n=412&amp;days=30"/);
+      assert.match(html, /<span class="pill">merged<\/span><\/td><td class="r"><a class="receipt-link" href="\/pr\/fernwood\/atlas\/412\?days=30"/);
       assert.match(html, /merged Jun 21/);
       assert.match(html, /A dash means it hasn't merged, or no commit links it to a session\./);
     });

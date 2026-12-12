@@ -74,11 +74,11 @@ describe('type floor', () => {
 
   test('the larger floor doesn’t break dates in narrow columns', () => {
     // At 12px the Overview and Today "Worth a look" cards ran out of room and
-    // split dates as "2026-12-" / "11". The date holds; the reason wraps.
+    // split dates as "2026-12-" / "11". On Findings each part of a row's
+    // meta line ("7 Dec", "snoozed to 1 Jan") holds; the line wraps between.
     const dash = SHEETS.find((s) => s.name === 'dashboard.css')!.css;
-    const rule = dash.match(/\.anomaly-date\s*\{([^}]*)\}/)?.[1] ?? '';
-    assert.match(rule, /white-space:\s*nowrap/, '.anomaly-date can wrap again');
-    assert.match(rule, /flex-shrink:\s*0/, '.anomaly-date can be squeezed again');
+    const rule = dash.match(/\.find-full \.m > span\s*\{([^}]*)\}/)?.[1] ?? '';
+    assert.match(rule, /white-space:\s*nowrap/, 'a finding\'s date can wrap again');
   });
 
   test('motion respects prefers-reduced-motion', () => {

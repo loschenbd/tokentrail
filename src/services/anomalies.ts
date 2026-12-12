@@ -94,7 +94,7 @@ export function anomalyState(row: LifecycleRow, now: Date = new Date()): Anomaly
 }
 
 // What a cache rebuild's main cause was, in words.
-const REBUILD_WHEN: Record<Exclude<RebuildCause, 'trimmed'>, string> = {
+export const REBUILD_WHEN: Record<Exclude<RebuildCause, 'trimmed'>, string> = {
   idle_short: 'after 5–60 minutes idle',
   idle_long: 'after over an hour idle, or a resume',
   other: 'with no pause, after a model or setting change',
@@ -153,7 +153,7 @@ export function detectRetryLoops(loops: RetryLoop[], today: string): DetectedAno
       windowDays,
       loops: loops.length,
       retries: loops.reduce((s, l) => s + l.failedTurns - 1, 0),
-      longest: { sessionId: longest.sessionId, agentId: longest.agentId, failedTurns: longest.failedTurns, tool: longest.tool, unchanged: longest.unchanged },
+      longest: { sessionId: longest.sessionId, agentId: longest.agentId, failedTurns: longest.failedTurns, tool: longest.tool, tools: longest.tools, unchanged: longest.unchanged },
       sessions: sessions.slice(0, 5).map((s) => ({ ...s, extraUsd: round2(s.extraUsd) })),
     },
     reason: `${plural(loops.length, 'retry loop')} in ${plural(sessions.length, 'session')} over ${windowDays} days: `
@@ -162,7 +162,7 @@ export function detectRetryLoops(loops: RetryLoop[], today: string): DetectedAno
 }
 
 // An MCP tool by its own name (mcp__server__tool → tool).
-function toolLabel(name: string): string {
+export function toolLabel(name: string): string {
   return name.startsWith('mcp__') ? name.slice(name.lastIndexOf('__') + 2) : name;
 }
 
@@ -282,7 +282,11 @@ function detectRunawayAgents(runs: AgentRun[]): DetectedAnomaly[] {
       multiplier: mult,
       impact_usd: extra,
       extra_usd: extra,
-      evidence: { runId: run.id, runKind: run.kind, agents: run.agents, othersFlagged: others },
+      // The type and brief name the run on the Findings page.
+      evidence: {
+        runId: run.id, runKind: run.kind, agents: run.agents, othersFlagged: others,
+        agentType: run.agentType ?? null, description: run.description ?? null,
+      },
       reason: `${what} · $${Math.round(run.cost)}, ~$${Math.round(extra)} above a typical big run (${mult.toFixed(1)}×)${more}.`,
     };
   });

@@ -108,9 +108,10 @@ body::after {
    lookup or sync, a model with no rate); clay means the figures are stale.
    Demo data gets a hollow ring, not a reading. */
 .trail-health {
-  display: inline-flex; align-items: center; gap: 6px; margin-right: var(--space-s);
-  font-size: var(--size-meta); color: var(--color-ink-muted); white-space: nowrap; cursor: default;
+  display: inline-flex; align-items: center; gap: 6px; margin-right: var(--space-s); min-height: 44px;
+  font-size: var(--size-meta); color: var(--color-ink-muted); white-space: nowrap; text-decoration: none;
 }
+.trail-health:hover .health-label { text-decoration: underline; text-underline-offset: 3px; }
 .health-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--color-accent); }
 .trail-health[data-state="behind"],
 .trail-health[data-state="enrich-failing"],
@@ -314,17 +315,6 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   opacity: 0.65;
 }
 
-.anomaly-row {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-s);
-  font-size: var(--size-small);
-  padding: 4px 0;
-}
-/* A date never breaks across lines; the reason beside it wraps instead. */
-.anomaly-date { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
-.anomaly-reason { text-align: right; color: var(--color-ink); }
-
 .footer-link { margin-top: var(--space-s); text-align: right; }
 .footer-link a { color: var(--color-ink-muted); font-size: var(--size-small); text-decoration: none; border-bottom: 2px solid var(--color-border); }
 .footer-link a:hover { color: var(--color-accent-hover); border-bottom-color: var(--color-accent); }
@@ -417,17 +407,33 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 /* Highlighter swipe — matches the site's yellow marker strips. */
 .session-row.flash { background: var(--color-flash-bg); transition: background 1.2s ease-out; }
 
-.anomaly-full {
-  display: grid;
-  grid-template-columns: 100px 110px 1fr 2fr auto;
-  gap: var(--space-s);
-  padding: 6px 4px;
-  border-bottom: 1px solid var(--color-card-border);
-  font-size: var(--size-body);
-}
-.anomaly-kind { color: var(--color-ink-muted); font-family: var(--font-mono); font-size: var(--size-small); }
-
-/* Worth-a-look dismiss/restore UI */
+/* Findings: three groups by how actionable a finding is, each a card of rows. */
+.findings-page { max-width: 960px; margin: 0 auto; }
+.find-tools { display: flex; justify-content: flex-end; margin: 0 0 var(--space-s); }
+.fgroups { display: flex; flex-direction: column; gap: var(--space-l); }
+.fgroup h2 { font-family: var(--font-serif); font-weight: 500; font-size: 20px; line-height: 1.3; margin: 0; }
+.fgroup .fg-sum { font-size: var(--size-meta); color: var(--color-ink-muted); }
+.fgroup .fg-sum .num { font-variant-numeric: tabular-nums; color: var(--color-ink); }
+.fgroup .fg-what { margin: -4px 0 4px; font-size: var(--size-meta); color: var(--color-ink-muted); max-width: 68ch; }
+.fgroup .fg-empty { margin: 6px 0 2px; font-size: var(--size-meta); }
+.fg-what + .find { border-top: 0; }
+/* The full row: when it was seen, then the figures, the fix and the rule. */
+.find-full .m { grid-column: 2 / -1; font-size: var(--size-caption); color: var(--color-ink-muted); line-height: 1.5; }
+/* A date never breaks across lines; the line wraps between its parts. */
+.find-full .m > span { white-space: nowrap; }
+.find-full .t { font-size: var(--size-body); font-weight: 500; }
+.find .d b { font-weight: 500; color: var(--color-ink); }
+.find .d.r { color: var(--color-ink-subtle); }
+.find .ss a { color: var(--color-sage-ink); font-variant-numeric: tabular-nums; }
+/* The trail's own problems, above the findings. */
+.health-block { margin: 0 0 var(--space-l); border-left: 3px solid var(--color-warn-ink); }
+.health-block[data-state="stalled"] { border-left-color: var(--color-warm-deep); }
+.health-issue { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid var(--color-hairline); }
+.health-block .label + .health-issue { border-top: 0; padding-top: 4px; }
+.health-issue .t { font-weight: 500; }
+.health-issue[data-level="bad"] .t { color: var(--color-warm-deep); }
+.health-issue .d { font-size: var(--size-caption); color: var(--color-ink-muted); line-height: 1.5; }
+.health-issue .d b { font-weight: 500; color: var(--color-ink); }
 
 .show-dismissed-toggle { margin-left: auto; }
 .show-dismissed-toggle label {
@@ -439,13 +445,6 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 .show-dismissed-toggle input[type="checkbox"] {
   margin-right: 4px;
   vertical-align: middle;
-}
-
-.row-between {
-  display: flex;
-  align-items: center;
-  gap: var(--space-m);
-  margin-bottom: var(--space-s);
 }
 
 .anomaly-action {
@@ -462,16 +461,6 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 }
 .anomaly-action:hover { color: var(--color-accent-hover); text-decoration-color: var(--color-accent); }
 .anomaly-action:disabled { opacity: 0.5; cursor: wait; }
-/* A finding's actions: stacked at the row's end; in a row on phones. */
-.anomaly-actions { display: flex; flex-direction: column; align-items: flex-end; }
-
-.anomaly-row.dismissed {
-  opacity: 0.55;
-}
-.anomaly-row.dismissed .anomaly-reason {
-  text-decoration: line-through;
-  text-decoration-color: var(--color-ink-subtle);
-}
 
 .anomaly-error {
   color: var(--color-warm-deep);
@@ -619,7 +608,8 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   text-align: right;
 }
 .project-page .pfeat-amt b { color: var(--color-ink); font-weight: 600; }
-.project-page .tail-toggle {
+.project-page .tail-toggle,
+.findings-page .tail-toggle {
   width: 100%;
   display: flex;
   justify-content: space-between;
@@ -634,8 +624,10 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   font-size: 12.5px;
   cursor: pointer;
 }
-.project-page .tail-toggle:hover { color: var(--color-ink); }
-.project-page .tail-body[hidden] { display: none; }
+.project-page .tail-toggle:hover,
+.findings-page .tail-toggle:hover { color: var(--color-ink); }
+.project-page .tail-body[hidden],
+.findings-page .tail-body[hidden] { display: none; }
 
 /* --- project detail: the Branches sheet's table --- */
 .project-page .bwork { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
@@ -969,19 +961,6 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   .page-filters { gap: var(--space-s); }
   .range-form { gap: 6px; min-width: 0; }
   .range-form select { padding: 3px 6px; font-size: var(--size-small); }
-
-  /* Worth a look: rigid grid -> stacked cards. */
-  .anomaly-full {
-    display: block;
-    padding: var(--space-s) 0;
-  }
-  .anomaly-full > .anomaly-date { display: inline; }
-  .anomaly-full > .anomaly-kind { display: inline; margin-left: var(--space-s); }
-  .anomaly-target { display: block; margin: 4px 0; font-size: var(--size-body); }
-  .anomaly-full > .anomaly-reason { display: block; text-align: left; margin-bottom: 4px; }
-  .anomaly-full > .anomaly-action { display: inline-block; padding-left: 0; }
-  .anomaly-full > .anomaly-actions { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: var(--space-m); }
-  .anomaly-full > .anomaly-actions > .anomaly-action { padding-left: 0; padding-right: 0; }
 
   /* Bottom tab bar shown, fixed, safe-area aware. */
   .bottom-nav {

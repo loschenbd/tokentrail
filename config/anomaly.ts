@@ -25,6 +25,7 @@ export const ANOMALY = {
     multiplier: 3.0,    // run ≥ 3× trailing 30-day p90 run cost
     floorUsd: 10,
     minRuns: 5,         // fewer runs than this make no baseline
+    windowDays: 30,     // the runs compared
   },
   // Calls that re-wrote a large context to the cache instead of reading it
   // (services/context-costs.ts REBUILD), priced as the extra over a warm
@@ -70,6 +71,25 @@ export type AnomalyKind =
 export const ANOMALY_KINDS: readonly AnomalyKind[] = [
   'spike_day', 'burning_feature', 'hot_session', 'runaway_agent', 'meter_drift', 'cache_rebuild', 'retry_loop',
 ];
+
+// How actionable a finding is, which is how the Findings page groups them:
+// - fix: something keeps failing and costs money each time; a change today
+//   stops it (a permission, a path, a site that refuses fetches).
+// - habit: a way of working that costs money again and again: pauses past the
+//   cache lifetime, settings changed mid-session, briefs that let an agent run
+//   far past its usual.
+// - fyi: spend moved. Nothing is broken, and it may be work worth doing.
+export type FindingGroup = 'fix' | 'habit' | 'fyi';
+export const FINDING_GROUPS: readonly FindingGroup[] = ['fix', 'habit', 'fyi'];
+export const FINDING_GROUP: Record<AnomalyKind, FindingGroup> = {
+  retry_loop: 'fix',
+  cache_rebuild: 'habit',
+  runaway_agent: 'habit',
+  spike_day: 'fyi',
+  burning_feature: 'fyi',
+  hot_session: 'fyi',
+  meter_drift: 'fyi',
+};
 
 // Kinds that describe a trailing window rather than one day: one row per
 // kind and scope, moved forward with the window instead of a row per date.

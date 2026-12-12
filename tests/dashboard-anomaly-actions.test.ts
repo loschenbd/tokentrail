@@ -200,14 +200,14 @@ describe('findings on the dashboard', () => {
       });
       insertFinding({ kind: 'spike_day', snoozed: '2099-01-01T00:00:00Z' });
       const page = (await app.inject({ url: '/findings' })).body;
-      assert.match(page, /medium · new/);
+      assert.match(page.replace(/<[^>]+>/g, ''), /Medium · new/);
       assert.match(page, /Compact before a long break/);
       assert.match(page, /href="\/session\/aaaa1111-0000"/);
       assert.match(page, /href="\/session\/bbbb2222-0000"/);
-      assert.doesNotMatch(page, /r-spike_day/, 'snoozed rows wait for Show dismissed');
+      assert.doesNotMatch(page, /data-anomaly-id="2"/, 'snoozed rows wait for Show dismissed');
       assert.match(page, /Show dismissed \(1\)/);
       const all = (await app.inject({ url: '/findings?showDismissed=1' })).body;
-      assert.match(all, /snoozed to 2099-01-01/);
+      assert.match(all, /snoozed to 1 Jan/);
     } finally {
       await app.close();
       t.restore();
@@ -311,7 +311,7 @@ describe('snooze and mute from the dashboard', () => {
     }
   });
 
-  test('Findings rows offer dismiss, snooze and mute; set-aside rows restore; muted kinds say so', async () => {
+  test('Findings rows offer snooze, dismiss and mute; set-aside rows restore; muted kinds say so', async () => {
     const app = server();
     try {
       const today = (getDb().prepare(`SELECT date('now','localtime') AS d`).get() as { d: string }).d;
@@ -331,12 +331,12 @@ describe('snooze and mute from the dashboard', () => {
         return m[0];
       };
       const actions = (id: number) => [...row(id).matchAll(/data-action="([a-z]+)"/g)].map((m) => m[1]);
-      assert.deepEqual(actions(live), ['dismiss', 'snooze', 'mute']);
+      assert.deepEqual(actions(live), ['snooze', 'dismiss', 'mute']);
       assert.match(row(live), /data-kind="spike_day"/);
-      assert.deepEqual(actions(quiet), ['dismiss', 'snooze', 'unmute']);
-      assert.match(row(quiet), /medium · new · muted/);
+      assert.deepEqual(actions(quiet), ['snooze', 'dismiss', 'unmute']);
+      assert.match(row(quiet).replace(/<[^>]+>/g, ''), /Medium · new · the 7 days to [^·]+ · muted/);
       assert.deepEqual(actions(gone), ['restore', 'mute']);
-      assert.deepEqual(actions(legacy), ['dismiss', 'snooze'], 'a kind from an older version cannot be muted');
+      assert.deepEqual(actions(legacy), ['snooze', 'dismiss'], 'a kind from an older version cannot be muted');
     } finally {
       await app.close();
     }

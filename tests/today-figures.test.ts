@@ -53,14 +53,15 @@ describe('buildTodayFigures', () => {
   test('with a budget: its own cycle and spend, a steady pace, and the forecast', () => {
     const budget = {
       budgetUsd: 600, spentUsd: 497.4, pctUsed: 82.9, projectedUsd: 940, projectedLowUsd: 790, projectedHighUsd: 1090, projectedPct: 156.7,
-      daysElapsed: 10, daysInCycle: 31, projectionReliable: true, cycleStart: '2026-12-01',
+      daysElapsed: 10, daysInCycle: 31, projectionReliable: true, cycleStart: '2026-12-01', cycleEnd: '2027-01-01',
     } as BudgetReport;
     const f = buildTodayFigures(makeDb(), { now: NOW, budget });
     // 9 whole days and 14.5 hours of 31.
     const pace = Math.round(((9 + 14.5 / 24) / 31) * 1000) / 10;
     assert.deepEqual(f.month, {
       label: 'December', usd: 497.4, lastMonth: null,
-      budget: { usd: 600, forecast: { usd: 940, lowUsd: 790, highUsd: 1090 }, gauge: { pct: 82.9, pace, forecast: 156.7 } },
+      // resetsOn: the day the next cycle starts, the budget's reset, for its gauge's tip.
+      budget: { usd: 600, forecast: { usd: 940, lowUsd: 790, highUsd: 1090 }, resetsOn: '2027-01-01', gauge: { pct: 82.9, pace, forecast: 156.7 } },
     });
     const mid = buildTodayFigures(makeDb(), { now: NOW, budget: { ...budget, cycleStart: '2026-11-15', projectionReliable: false } });
     assert.equal(mid.month.label, 'This cycle');

@@ -59,7 +59,7 @@ const view = (over: Partial<BuiltView> = {}): BuiltView => ({
 describe('the outcome bar', () => {
   test('one segment per outcome with spend, said in words for a screen reader', () => {
     const html = renderWhatItBuilt(view());
-    assert.match(html, /<div class="flow" role="img" aria-label="Today&#39;s spend by outcome: Shipped \$40, In flight \$35, Exploring \$20, Main &amp; unplaced \$5\.">/);
+    assert.match(html, /<div class="flow" data-chart role="group" aria-label="Today&#39;s spend by outcome: Shipped \$40, In flight \$35, Exploring \$20, Main &amp; unplaced \$5\.">/);
     assert.equal(html.match(/class="flow-seg"/g)?.length, 4);
     assert.match(html, /\$100 today, every dollar placed/);
   });

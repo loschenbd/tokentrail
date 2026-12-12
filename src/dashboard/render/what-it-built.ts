@@ -10,6 +10,7 @@ import {
 } from '../data/what-it-built.js';
 import { colorForProject } from '../lib/feature-colors.js';
 import { money } from '../ui/day-trail-svg.js';
+import { tipAttr, type ChartTip } from '../ui/chart-tip.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
 import { inferred, notFetched } from './honest.js';
 import { prReceiptHref, receiptLink, tokens, usd } from './receipt.js';
@@ -89,12 +90,30 @@ export function renderWhatItBuilt(v: BuiltView): string {
 
 // --- The outcome bar --------------------------------------------------------
 
+/** A segment's tip: its dollars and share, what it counts, what the outcome means. */
+function flowTip(s: OutcomeSlice, ofWhole: number, prs: Unknown | null): ChartTip {
+  const t = SPEND_OUTCOME_TEXT[s.outcome];
+  const rows: NonNullable<ChartTip['rows']> = [[money(s.usd), `${shareText(ofWhole)} of today`]];
+  const n = s.count;
+  if (s.outcome === 'shipped') {
+    if (n > 0) rows.push([String(n), n === 1 ? 'PR merged' : 'PRs merged']);
+    if (s.gitMerges > 0) rows.push([String(s.gitMerges), s.gitMerges === 1 ? 'branch merged in git' : 'branches merged in git']);
+  } else if (s.outcome === 'in-flight') {
+    rows.push([String(n), n === 1 ? 'branch, no merge on record' : 'branches, no merge on record']);
+  }
+  // Its first sentence: the "not all checked" pill by the label has the how-to.
+  const unsure = s.outcome === 'in-flight' && prs ? ` Not all checked: ${prs.reason.replace(/(?<=\.)\s.*$/s, '')}` : '';
+  return { h: t.label, rows, note: `${t.how}${unsure}` };
+}
+
 function renderFlow(b: WhatItBuilt, prs: Unknown | null): SafeHtml {
   const slices = b.flow.filter((s) => s.usd > 0);
   const share = (s: OutcomeSlice) => s.usd / b.totalUsd;
   const sentence = slices.map((s) => `${SPEND_OUTCOME_TEXT[s.outcome].label} ${money(s.usd)}`).join(', ');
+  // One chart: each segment is a mark, and its tip names it, so a slice too
+  // thin to label in place still says itself on hover, a tap or a key.
   const segs = slices.map(
-    (s) => html`<i class="flow-seg" data-outcome="${s.outcome}" style="--g:${grow(share(s))}" title="${`${SPEND_OUTCOME_TEXT[s.outcome].label}: ${money(s.usd)}, ${Math.round(share(s) * 100)}% of today. ${SPEND_OUTCOME_TEXT[s.outcome].how}`}"></i>`
+    (s) => html`<i class="flow-seg" data-outcome="${s.outcome}" style="--g:${grow(share(s))}"${raw(tipAttr(flowTip(s, share(s), prs)))}></i>`
   );
   const labels = slices.map((s) => {
     const small = share(s) < LABEL_MIN_SHARE;
@@ -104,7 +123,7 @@ function renderFlow(b: WhatItBuilt, prs: Unknown | null): SafeHtml {
   const more = smalls.length
     ? html`<p class="flow-more">${smalls.map((s, i) => html`${i > 0 ? ' · ' : ''}<span class="flow-key" data-outcome="${s.outcome}" aria-hidden="true"></span>${SPEND_OUTCOME_TEXT[s.outcome].label} <b>${money(s.usd)}</b>`)}</p>`
     : null;
-  return html`<div class="flow" role="img" aria-label="${`Today's spend by outcome: ${sentence}.`}">${segs}</div>
+  return html`<div class="flow" data-chart role="group" aria-label="${`Today's spend by outcome: ${sentence}.`}">${segs}</div>
     <div class="flow-labels">${labels}</div>
     ${more}`;
 }
@@ -192,19 +211,37 @@ export function featuresSheet(v: SheetInput, p: SheetPeriod = TODAY_PERIOD): Saf
     const color = colorOf(v, f.projectKey);
     const href = `/feature/${encodeURIComponent(f.key)}`;
     const name = f.inferred ? raw(inferred(html`${f.name}`.value, f.inferred.how, { inLink: true })) : html`${f.name}`;
+    const ofWhole = f.usd / v.built.totalUsd;
+    const tip: ChartTip = {
+      h: f.name,
+      rows: [[usd(f.usd), `${shareText(ofWhole)} of ${p.noun}`], [String(f.sessions), f.sessions === 1 ? 'session' : 'sessions']],
+      note: barNote(f.usd / top, 'feature'),
+    };
     return html`<tr>
       <td><div class="b-name">${hue(color, 'b-dot')}<div><a href="${href}">${name}</a><span class="b-sub">${f.projectName} · ${f.branch ?? placeOf(f)}</span><span class="b-pill-phone">${outcomePill(f)}</span></div></div></td>
       <td class="b-desk">${outcomePill(f)}</td>
-      <td class="b-wide b-share-cell">${share(hue(color, 'b-fill', pct(f.usd / top)), f.usd / v.built.totalUsd)}</td>
+      <td class="b-wide b-share-cell">${share(hue(color, 'b-fill', pct(f.usd / top)), ofWhole, tip)}</td>
       <td class="r">${p.receipt ? raw(receiptLink(`/receipt/feature/${encodeURIComponent(f.key)}?${p.receipt}`, usd(f.usd))) : usd(f.usd)}</td>
       <td class="r b-wide">${f.sessions}</td>
     </tr>`;
   });
-  return html`<table class="b-ledger">
+  return html`${sheetChart(`${p.possessive} spend by feature`, html`<table class="b-ledger">
     <caption class="sr-only">${p.possessive} spend by feature, costliest first</caption>
     <thead><tr><th scope="col">Feature</th><th scope="col" class="b-desk">Outcome</th><th scope="col" class="b-wide">Share of ${p.noun}</th><th scope="col" class="r">Cost</th><th scope="col" class="r b-wide">Sessions</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>${fold(list.slice(max).map((f) => ({ name: f.name, usd: f.usd })))}`;
+  </table>`)}${fold(list.slice(max).map((f) => ({ name: f.name, usd: f.usd })))}`;
+}
+
+/** A sheet is one chart: its share bars are the marks, and the table stays a table inside it. */
+function sheetChart(label: string, table: SafeHtml): SafeHtml {
+  return html`<div class="b-chart" data-chart role="group" aria-label="${label}">${table}</div>`;
+}
+
+/** What a share bar's length says: it's measured against the sheet's costliest row. */
+function barNote(rel: number, noun: string): string {
+  if (rel >= 1) return `The costliest ${noun}: the other bars are measured against it.`;
+  const p = rel * 100;
+  return `The bar: ${p < 1 ? '<1' : Math.min(99, Math.round(p))}% of the costliest ${noun}.`;
 }
 
 const PLACE_TEXT: Record<BuiltFeature['place'], string> = {
@@ -238,7 +275,8 @@ function projectsSheet(v: BuiltView): SafeHtml {
   const list = v.built.projects;
   const rows = list.slice(0, BUILT_ROWS).map((p) => {
     const color = colorOf(v, p.key);
-    const mini = outcomeMini(p.byOutcome, p.usd);
+    // Its segments are marks of the sheet's chart.
+    const mini = outcomeMini(p.byOutcome, p.usd, { name: p.name, own: false });
     const href = p.key.startsWith('__') ? null : `/project/${encodeURIComponent(p.key)}`;
     return html`<tr>
       <td><div class="b-name">${hue(color, 'b-dot')}<div>${href ? html`<a href="${href}">${p.name}</a>` : html`${p.name}`}<span class="b-sub">${p.features} ${p.features === 1 ? 'feature' : 'features'}</span></div></div></td>
@@ -247,29 +285,35 @@ function projectsSheet(v: BuiltView): SafeHtml {
       <td class="r b-wide">${p.sessions}</td>
     </tr>`;
   });
-  return html`<table class="b-ledger">
+  return html`${sheetChart("Today's spend by project", html`<table class="b-ledger">
     <caption class="sr-only">Today's spend by project, costliest first, with what each project's spend built</caption>
     <thead><tr><th scope="col">Project</th><th scope="col" class="b-wide">What it built</th><th scope="col" class="r">Cost</th><th scope="col" class="r b-wide">Sessions</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>${fold(list.slice(BUILT_ROWS).map((p) => ({ name: p.name, usd: p.usd })))}`;
+  </table>`)}${fold(list.slice(BUILT_ROWS).map((p) => ({ name: p.name, usd: p.usd })))}`;
 }
 
 export function modelsSheet(b: WhatItBuilt, p: SheetPeriod = TODAY_PERIOD): SafeHtml {
   const top = b.models[0]?.usd || 1;
-  const rows = b.models.map(
-    (m) => html`<tr>
+  const rows = b.models.map((m) => {
+    const ofWhole = m.usd / b.totalUsd;
+    const tip: ChartTip = {
+      h: m.model === 'unknown' ? 'Model not recorded' : m.model,
+      rows: [[usd(m.usd), `${shareText(ofWhole)} of ${p.noun}`], [m.calls.toLocaleString('en-US'), m.calls === 1 ? 'call' : 'calls'], [tokens(m.tokens), 'tokens']],
+      note: barNote(m.usd / top, 'model'),
+    };
+    return html`<tr>
       <td>${m.model === 'unknown' ? html`<span class="muted">Model not recorded</span>` : html`<code class="b-model">${m.model}</code>`}</td>
       <td class="r b-wide">${m.calls.toLocaleString('en-US')}</td>
       <td class="r">${tokens(m.tokens)}</td>
-      <td class="b-wide b-share-cell">${share(neutralFill(m.usd / top), m.usd / b.totalUsd)}</td>
+      <td class="b-wide b-share-cell">${share(neutralFill(m.usd / top), ofWhole, tip)}</td>
       <td class="r">${usd(m.usd)}</td>
-    </tr>`
-  );
-  return html`<table class="b-ledger">
+    </tr>`;
+  });
+  return sheetChart(`${p.possessive} spend by model`, html`<table class="b-ledger">
     <caption class="sr-only">${p.possessive} spend by model, costliest first</caption>
     <thead><tr><th scope="col">Model</th><th scope="col" class="r b-wide">Calls</th><th scope="col" class="r">Tokens</th><th scope="col" class="b-wide">Share of ${p.noun}</th><th scope="col" class="r">Cost</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>`;
+  </table>`);
 }
 
 export function kindsSheet(b: WhatItBuilt, p: SheetPeriod = TODAY_PERIOD): SafeHtml {
@@ -278,29 +322,49 @@ export function kindsSheet(b: WhatItBuilt, p: SheetPeriod = TODAY_PERIOD): SafeH
   const top = rows[0]?.usd || 1;
   const body = rows.map((k) => {
     const t = KIND_TEXT[k.kind];
+    const ofWhole = split > 0 ? k.usd / split : 0;
+    const searches = k.kind === 'webSearch';
+    const tip: ChartTip = {
+      h: t.name,
+      rows: [[usd(k.usd), `${shareText(ofWhole)} of the cost`], searches ? [k.tokens.toLocaleString('en-US'), k.tokens === 1 ? 'search' : 'searches'] : [tokens(k.tokens), 'tokens']],
+      note: barNote(k.usd / top, 'kind'),
+    };
     return html`<tr>
       <td><div class="b-kind">${t.name}<span class="b-sub">${t.how}</span></div></td>
-      <td class="r">${k.kind === 'webSearch' ? `${k.tokens.toLocaleString('en-US')} ${k.tokens === 1 ? 'search' : 'searches'}` : tokens(k.tokens)}</td>
-      <td class="b-wide b-share-cell">${share(neutralFill(k.usd / top), split > 0 ? k.usd / split : 0)}</td>
+      <td class="r">${searches ? `${k.tokens.toLocaleString('en-US')} ${k.tokens === 1 ? 'search' : 'searches'}` : tokens(k.tokens)}</td>
+      <td class="b-wide b-share-cell">${share(neutralFill(k.usd / top), ofWhole, tip)}</td>
       <td class="r">${usd(k.usd)}</td>
     </tr>`;
   });
   const unsplit = b.kinds.unsplitUsd > 0
     ? html`<p class="b-note">${usd(b.kinds.unsplitUsd)} of ${p.noun} came from models the rate card doesn't price, so it isn't split by kind.</p>`
     : null;
-  return html`<table class="b-ledger">
+  return html`${sheetChart(`${p.possessive} tokens by kind`, html`<table class="b-ledger">
     <caption class="sr-only">${p.possessive} tokens by kind, and the part of the cost each carried</caption>
     <thead><tr><th scope="col">Kind</th><th scope="col" class="r">Tokens</th><th scope="col" class="b-wide">Share of the cost</th><th scope="col" class="r">Cost</th></tr></thead>
     <tbody>${body}</tbody>
-  </table>${unsplit}<p class="b-note">Each call's cost is split by the rate card's prices for its tokens. Estimated.</p>`;
+  </table>`)}${unsplit}<p class="b-note">Each call's cost is split by the rate card's prices for its tokens. Estimated.</p>`;
 }
 
-/** A project's spend split by outcome, as one small bar that names its parts. */
-export function outcomeMini(byOutcome: Record<SpendOutcome, number>, total: number): SafeHtml {
+/**
+ * A project's spend split by outcome, as one small bar that names its parts.
+ * Each part is a mark. Inside a chart (`own: false`, as in Today's Projects
+ * sheet) its parts join that chart; anywhere else the bar is its own chart.
+ */
+export function outcomeMini(
+  byOutcome: Record<SpendOutcome, number>,
+  total: number,
+  opts: { name?: string; own?: boolean } = {},
+): SafeHtml {
   const parts = SPEND_OUTCOMES.filter((o) => byOutcome[o] > 0);
   const words = parts.map((o) => `${SPEND_OUTCOME_TEXT[o].label} ${money(byOutcome[o])}`).join(', ');
-  return html`<span class="b-mini" role="img" aria-label="${words}" title="${words}">${parts.map(
-    (o) => html`<i data-outcome="${o}" style="--g:${grow(byOutcome[o] / total)}"></i>`
+  const tip = (o: SpendOutcome): ChartTip => ({
+    h: opts.name ? `${opts.name}: ${SPEND_OUTCOME_TEXT[o].label}` : SPEND_OUTCOME_TEXT[o].label,
+    rows: [[money(byOutcome[o]), `${shareText(total > 0 ? byOutcome[o] / total : 0)} of its spend`]],
+  });
+  const own = opts.own ?? true;
+  return html`<span class="b-mini"${raw(own ? ' data-chart role="group"' : ' role="img"')} aria-label="${words}">${parts.map(
+    (o) => html`<i class="b-mini-seg" data-outcome="${o}" style="--g:${grow(byOutcome[o] / total)}"${raw(tipAttr(tip(o)))}></i>`
   )}</span>`;
 }
 
@@ -312,12 +376,17 @@ export function fold(rest: Array<{ name: string; usd: number }>): SafeHtml | nul
   return html`<div class="b-fold"><span>${rest.length} more: ${names}</span><span class="num">${usd(sum)}</span></div>`;
 }
 
-/** A bar sized against the costliest row, beside the row's share of the
- *  whole in words: the bar compares rows, the number is the fact. */
-function share(bar: SafeHtml, ofWhole: number): SafeHtml {
+/** "40%", or "<1%" for a share that isn't nothing. */
+function shareText(ofWhole: number): string {
   const p = ofWhole * 100;
-  const text = p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`;
-  return html`<span class="b-share"><span class="b-track">${bar}</span><span class="b-pct">${text}</span></span>`;
+  return p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`;
+}
+
+/** A bar sized against the costliest row, beside the row's share of the
+ *  whole in words: the bar compares rows, the number is the fact. The track
+ *  is the mark: the same size on every row, whatever its fill. */
+function share(bar: SafeHtml, ofWhole: number, tip: ChartTip): SafeHtml {
+  return html`<span class="b-share"><span class="b-track"${raw(tipAttr(tip))}>${bar}</span><span class="b-pct">${shareText(ofWhole)}</span></span>`;
 }
 
 function neutralFill(x: number): SafeHtml {

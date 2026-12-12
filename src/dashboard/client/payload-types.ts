@@ -33,13 +33,6 @@ export type SessionTrailRun = {
   usd: number;
 };
 
-/** Today's hour strip tooltips (#hour-burn-data); hours with spend only. */
-export type HourBurnPayload = Array<{
-  hour: number;
-  usd: number;
-  projects: Array<{ name: string; usd: number; color: string }>;
-}>;
-
 /** A PR merged today, as a ◆ on Today's trail. Hours are local, since midnight. */
 export type TrailMerge = { h: number; usd: number; repo: string; number: number; title: string | null };
 

@@ -6,8 +6,8 @@ import { featureChartSvg, featureDaysHtml, featureLegendHtml, isFeatureChart } f
 import { escapeHtml } from '../ui/html.js';
 import { initChartTips } from './chart-tip.js';
 import { liftDomBands } from './palette.js';
-import type { FeatureActivityPayload, HourBurnPayload } from './payload-types.js';
-import { cssVar } from './theme.js';
+import type { FeatureActivityPayload } from './payload-types.js';
+import { cacheTip, type CacheTipInput } from '../ui/cache-tip.js';
 
 function main(): void {
   // One tooltip for every chart's marks: hover, tap and keyboard.
@@ -162,62 +162,6 @@ function main(): void {
   });
   window.addEventListener('scroll', hideWhy, { passive: true });
 
-  // Hour-bar tooltips (Today page). Payload: [{hour, usd, projects:[{name,usd,color}]}].
-  // One shared body-level singleton,
-  // pointer-events:none via .chart-tooltip, display-before-measure,
-  // viewport-clamped. Zero-spend hours are absent from the payload and
-  // get no listeners.
-  let hourTip: HTMLDivElement | null = null;
-  function ensureHourTip(): HTMLDivElement {
-    if (!hourTip) {
-      hourTip = document.createElement('div');
-      hourTip.className = 'chart-tooltip hour-tooltip';
-      hourTip.style.display = 'none';
-      document.body.appendChild(hourTip);
-    }
-    return hourTip;
-  }
-
-  function renderHourBarTips(): void {
-    const dataNode = document.getElementById('hour-burn-data');
-    if (!dataNode) return;
-    let payload: HourBurnPayload | null;
-    try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
-    if (!Array.isArray(payload)) return;
-    const byHour = new Map(payload.map((h) => [h.hour, h]));
-    const MAX_ROWS = 6;
-
-    document.querySelectorAll<HTMLElement>('.hour-bar[data-hour]').forEach((bar) => {
-      const entry = byHour.get(Number(bar.dataset.hour));
-      if (!entry || !(entry.usd > 0)) return;
-      bar.addEventListener('mouseenter', () => {
-        const tip = ensureHourTip();
-        const hh = String(entry.hour).padStart(2, '0');
-        const next = String((entry.hour + 1) % 24).padStart(2, '0');
-        const projects = Array.isArray(entry.projects) ? entry.projects : [];
-        const rows = projects.slice(0, MAX_ROWS).map((p) => {
-          const usd = Number(p.usd) || 0;
-          return `<div class="hour-tip-row">` +
-            `<span class="swatch" style="background:${esc(p.color || cssVar('--color-swatch-fallback','#a8a29a'))}"></span>` +
-            `<span class="name">${esc(p.name || '')}</span>` +
-            `<span class="amt">$${usd < 1 ? usd.toFixed(2) : usd.toFixed(0)}</span>` +
-            `</div>`;
-        });
-        if (projects.length > MAX_ROWS) {
-          rows.push(`<div class="hour-tip-row hour-tip-more">+${projects.length - MAX_ROWS} more</div>`);
-        }
-        tip.innerHTML =
-          `<div class="hour-tip-head">${hh}:00–${next}:00 · $${entry.usd.toFixed(2)}</div>` + rows.join('');
-        // Display before measuring — offsetWidth is 0 while display:none.
-        tip.style.display = 'flex';
-        positionChartTip(tip, bar.getBoundingClientRect());
-      });
-      bar.addEventListener('mouseleave', () => {
-        if (hourTip) hourTip.style.display = 'none';
-      });
-    });
-  }
-
   // Text and attribute escaping (ui/html.ts); takes numbers too.
   function esc(s: unknown): string {
     return escapeHtml(String(s));
@@ -353,7 +297,6 @@ function main(): void {
       });
     });
 
-    renderHourBarTips();
     setupRowExpanders();
     setupClusterJumps();
     wireProjectUnattCta();
@@ -371,15 +314,28 @@ function main(): void {
       const s = Math.ceil(ms / 1000);
       return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left';
     }
+    // The bar's tip, written again from its data-cache. The shared tip reads
+    // data-tip each time it opens; it counts in minutes, so one left open
+    // between ticks stays right.
+    function retip(track: HTMLElement | null, warm: boolean): void {
+      const raw = track ? track.getAttribute('data-cache') : null;
+      if (!track || !raw) return;
+      let c: CacheTipInput;
+      try { c = JSON.parse(raw); } catch (e) { return; }
+      const next = JSON.stringify(cacheTip(c, warm, Date.now()));
+      if (track.getAttribute('data-tip') !== next) track.setAttribute('data-tip', next);
+    }
     function tick() {
       slot.querySelectorAll('[data-expires]').forEach(function (el) {
         const left = Date.parse(el.getAttribute('data-expires') ?? '') - Date.now();
         const row = el.closest<HTMLElement>('.rn-row');
         // The bar is what's left of the cache's lifetime; the last minute
         // turns it to the warning ink.
-        const bar = row ? row.querySelector<HTMLElement>('.rn-bar i') : null;
+        const track = row ? row.querySelector<HTMLElement>('.rn-bar') : null;
+        const bar = track ? track.querySelector<HTMLElement>('i') : null;
         const ttl = row ? Number(row.dataset.ttlMs) : NaN;
-        if (left > 0 && !(row && row.classList.contains('rn-lapsed'))) {
+        const warm = left > 0 && !(row && row.classList.contains('rn-lapsed'));
+        if (warm) {
           el.textContent = fmt(left);
           if (bar && ttl > 0) bar.style.setProperty('--p', Math.min(100, (left / ttl) * 100).toFixed(1) + '%');
           if (row) row.classList.toggle('rn-soon', left < 60000);
@@ -388,15 +344,27 @@ function main(): void {
           if (bar) bar.style.setProperty('--p', '0%');
           if (row) { row.classList.add('rn-lapsed'); row.classList.remove('rn-soon'); }
         }
+        retip(track, warm);
       });
     }
     tick();
     setInterval(tick, 1000);
     setInterval(function () {
       if (document.hidden) return;
+      // A tip open on one of the bars would lose its mark to the new card:
+      // wait for it to close (the ticker keeps the bars right meanwhile).
+      if (slot.querySelector('.is-tip')) return;
       fetch('/fragment/running', { credentials: 'same-origin' })
         .then(function (r) { return r.ok ? r.text() : null; })
-        .then(function (html) { if (html !== null) { slot.innerHTML = html; tick(); } })
+        .then(function (html) {
+          if (html === null || slot.querySelector('.is-tip')) return;
+          // Keep the keyboard on a bar when one had focus: the same place in the list.
+          const tracks = () => Array.from(slot.querySelectorAll<HTMLElement>('.rn-track'));
+          const at = tracks().findIndex((t) => t === document.activeElement);
+          slot.innerHTML = html;
+          tick();
+          if (at >= 0) { const next = tracks(); next[Math.min(at, next.length - 1)]?.focus(); }
+        })
         .catch(function () { /* keep the last card */ });
     }, 60000);
   }

@@ -831,29 +831,6 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 .hidden-none { font-size: var(--size-small); color: var(--color-ink-muted); }
 .hide-project-row { display: flex; align-items: center; gap: 8px; }
 
-/* --- Hour-bar tooltip (Today strip): column variant of the shared tip --- */
-.hour-tooltip {
-  position: fixed; /* appended to <body>, placed from getBoundingClientRect's viewport coords: fixed, or scrolling offsets the tip */
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
-  min-width: 150px;
-}
-.hour-tip-head {
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  padding-bottom: 3px;
-  margin-bottom: 2px;
-  border-bottom: 1px solid var(--color-card-border);
-}
-.hour-tip-row { display: flex; align-items: center; gap: 6px; }
-.hour-tip-row .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-.hour-tip-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hour-tip-row .amt { font-variant-numeric: tabular-nums; font-weight: 600; }
-
-.hour-tip-more { color: var(--color-ink-muted); }
-
 /* ── Today: the day in a sentence, the figures that say whether it's
    normal, and the trail that shows where it's heading. ─────────────── */
 .mast { margin: 0 0 var(--space-m); }
@@ -882,7 +859,12 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 
 /* A gauge: a fill for use so far, a tick where a steady pace would be now,
    and (for a budget) a hatched stretch out to the forecast. */
-.gauge { position: relative; height: 6px; margin: 8px 0 6px; border-radius: 3px; background: var(--color-fill-track); }
+.gauge { position: relative; height: 6px; border-radius: 3px; background: var(--color-fill-track); }
+/* Each gauge is a chart of one mark (its tip says what the fill, the tick and
+   the hatching mean), padded to 24px for a pointer or a finger to land in.
+   The margins keep the gauge 8px under the figure and 6px over its line. */
+.gauge-chart { padding: 9px 0; margin: -1px 0 -3px; }
+.gauge-chart[data-chart]:focus-visible { outline-offset: -3px; }
 .gauge i { position: absolute; inset: 0 auto 0 0; width: var(--p); border-radius: 3px; background: var(--color-accent); }
 .gauge.hot i { background: var(--color-warm); }
 .gauge s {
@@ -1090,6 +1072,8 @@ a.fp-sha:hover { text-decoration: underline; }
 
 /* --- Meter audit (/meter) --- */
 .meter-page .meter-scroll { overflow-x: auto; margin: 12px 0; }
+/* The table is one chart, its $ / point bars the marks; its text stays selectable. */
+.meter-scroll[data-chart] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 .meter-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .meter-table th { font-family: var(--font-serif); font-weight: 400; font-size: var(--size-caption); color: var(--color-ink-subtle); text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
 .meter-table td { padding: 8px; border-bottom: 1px solid var(--color-hairline); vertical-align: top; }
@@ -1384,10 +1368,15 @@ a.rail-aside { color: var(--color-sage-ink); }
 .rn-title { color: inherit; min-width: 0; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; text-decoration: none; }
 .rn-title:hover { color: var(--color-accent-hover); text-decoration: underline; }
 .rn-amt { font-family: var(--font-serif); font-size: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rn-meta { font-size: var(--size-caption); color: var(--color-ink-muted); margin: 4px 0 10px; line-height: 1.5; }
+.rn-meta { font-size: var(--size-caption); color: var(--color-ink-muted); margin: 4px 0 15px; line-height: 1.5; }
 .rn-meta .pill { margin-right: 4px; }
 .rn-meta a { color: inherit; }
 .rn-cache { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; font-size: var(--size-caption); }
+/* Each bar is a chart of one mark, padded up into the space above it so a
+   pointer or a finger has 24px to land in; the countdown under it, with its
+   own note, stays outside. Margins keep the layout where it was. */
+.rn-track { grid-column: 1 / -1; padding: 15px 0 4px; margin: -15px 0 -4px; }
+.rn-track[data-chart]:focus-visible { outline-offset: 0; }
 .rn-bar { grid-column: 1 / -1; position: relative; height: 5px; border-radius: 3px; background: var(--color-fill-muted); overflow: hidden; }
 .rn-bar i { position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); border-radius: 3px; background: var(--color-warm); transition: width 1s linear; }
 .rn-soon .rn-bar i { background: var(--color-warn-ink); }
@@ -1452,6 +1441,8 @@ a.rail-aside { color: var(--color-sage-ink); }
    2px gaps, so each label sits under its own segment. */
 .flow { display: flex; gap: 2px; height: 30px; border-radius: 4px; overflow: hidden; }
 .flow-seg { display: block; flex: var(--g) 1 0; min-width: 6px; }
+/* The bar clips its segments, so the one with its tip open is ringed inside. */
+[data-chart] .flow-seg.is-tip, [data-chart] .b-mini i.is-tip { box-shadow: inset 0 0 0 2px var(--color-ink); }
 .flow-labels { display: flex; gap: 2px; margin-top: 8px; }
 .flow-label { flex: var(--g) 1 0; min-width: 0; padding-right: 8px; }
 .flow-label b { display: block; font-family: var(--font-serif); font-size: 17px; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -1495,6 +1486,9 @@ a.rail-aside { color: var(--color-sage-ink); }
   box-shadow: var(--color-shadow-card); padding: 14px var(--space-m) var(--space-m); min-width: 0;
 }
 
+/* A sheet is one chart (its share bars are the marks), but its table is
+   text to select and links to press and hold, as before. */
+.b-chart[data-chart] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 .b-ledger { width: 100%; border-collapse: collapse; font-size: var(--size-meta); font-variant-numeric: tabular-nums; }
 .b-ledger th { font-family: var(--font-serif); font-weight: 400; color: var(--color-ink-muted); text-align: left; padding: 0 10px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
 .b-ledger td { padding: 10px; border-bottom: 1px solid var(--color-hairline); vertical-align: middle; }

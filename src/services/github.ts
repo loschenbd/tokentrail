@@ -10,11 +10,18 @@ export type PrInfo = {
   linkedIssue: number | null;
 };
 
+export type GitHubServiceOptions = {
+  /** Told of each failed lookup other than "no PR for that branch". */
+  onError?: (err: unknown) => void;
+};
+
 export class GitHubService {
   private readonly client: Octokit;
+  private readonly onError: ((err: unknown) => void) | undefined;
 
-  constructor(token: string) {
+  constructor(token: string, opts: GitHubServiceOptions = {}) {
     this.client = new Octokit({ auth: token });
+    this.onError = opts.onError;
   }
 
   // Look up the most recent PR whose head branch is `branch` on `owner/repo`.
@@ -55,6 +62,7 @@ export class GitHubService {
       if (status === 404) return null;
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`  github: ${owner}/${repo}#${branch} lookup failed: ${msg}`);
+      this.onError?.(err);
       return null;
     }
   }

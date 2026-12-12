@@ -1,17 +1,18 @@
 import open from 'open';
 import { buildServer } from '../dashboard/server.js';
-import { startLiveIngest } from '../dashboard/freshen.js';
+import { startLiveIngest, startStatusWriter } from '../dashboard/freshen.js';
 import { readSetupStatus, type SetupStatus } from '../dashboard/data/setup-status.js';
 import { claudeLimitsMonitor } from '../services/claude-limits.js';
 import { withWeeklyForecast } from '../services/limit-forecast.js';
 import { withLimitAlerts } from '../services/limit-alerts.js';
 import { readSettings } from '../lib/settings.js';
 import { getDb } from '../db/db.js';
-import { followInstalledVersion, isLaunchdDaemon } from './self-update.js';
+import { followInstalledVersion, isLaunchdDaemon, runningVersion } from './self-update.js';
 import {
   TOKEN_QUERY,
   currentUid,
   dashboardBaseUrl,
+  defaultDashboardPort,
   ensureDaemonToken,
 } from '../lib/daemon-identity.js';
 
@@ -67,6 +68,9 @@ export async function runDashboard(opts: DashboardOptions): Promise<void> {
   // Once a minute, read the active transcripts so "Running now" stays live.
   // Unref'd, so it never holds the process open on its own.
   const stopLive = startLiveIngest();
+  // status.json describes the daemon the menu-bar app and the statusline
+  // talk to, so a second dashboard on another port leaves it alone.
+  const stopStatus = opts.port === defaultDashboardPort() ? startStatusWriter({ version: runningVersion() }) : () => {};
   if (isLaunchdDaemon()) {
     followInstalledVersion(() => app.close()).catch((err) => {
       console.error('[daemon] could not follow the installed version:', err instanceof Error ? err.message : err);
@@ -82,6 +86,7 @@ export async function runDashboard(opts: DashboardOptions): Promise<void> {
   // Keep the event loop alive on SIGINT
   process.on('SIGINT', () => {
     stopLive();
+    stopStatus();
     app.close().finally(() => process.exit(0));
   });
 }

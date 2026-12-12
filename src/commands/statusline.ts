@@ -9,6 +9,7 @@ import {
   type StatuslineData,
 } from '../lib/statusline.js';
 import { TOKEN_HEADER, currentUid, dashboardBaseUrl, readDaemonToken } from '../lib/daemon-identity.js';
+import { readStatus, type TrailStatus } from '../lib/status-file.js';
 
 // Claude Code runs the statusline after every response (300 ms debounce),
 // and cancels a run that is still going when the next one starts. So this
@@ -30,6 +31,8 @@ export type StatuslineDeps = {
   columns: number;
   color: boolean;
   runChain: (command: string, stdin: string) => Promise<string>;
+  /** status.json, read straight from disk: no round trip to the daemon. */
+  readStatus?: () => TrailStatus | null;
 };
 
 /**
@@ -86,7 +89,13 @@ export async function renderStatusline(stdinText: string, opts: { chain?: string
     askDaemon(daemonBody(raw ?? {}), deps),
     opts.chain ? deps.runChain(opts.chain, stdinText).catch(() => '') : Promise.resolve(''),
   ]);
-  const ours = formatStatusline(input, data, { now: deps.now(), columns: deps.columns, color: deps.color });
+  let status: TrailStatus | null = null;
+  try {
+    status = deps.readStatus?.() ?? null;
+  } catch {
+    status = null;
+  }
+  const ours = formatStatusline(input, data, { now: deps.now(), columns: deps.columns, color: deps.color, status });
   const theirs = chained.replace(/\s+$/, '');
   if (!theirs) return ours;
   return ours === '—' ? theirs : `${theirs}\n${ours}`;
@@ -172,6 +181,7 @@ export async function runStatusline(opts: StatuslineOptions): Promise<void> {
       columns: Number.parseInt(process.env.COLUMNS ?? '', 10),
       color: opts.color !== false && !process.env.NO_COLOR,
       runChain: runChained,
+      readStatus: () => readStatus(),
     });
   } catch {
     line = '—';

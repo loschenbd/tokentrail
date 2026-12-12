@@ -1,6 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -126,11 +128,19 @@ describe('renderDoctor', () => {
 });
 
 describe('tokentrail doctor (CLI)', () => {
+  // Its own settings folder and ledger: doctor reads the status file there,
+  // and the ledger when the file is missing, never this machine's.
+  const isolated = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tt-doctor-'));
+    return { ...process.env, TOKENTRAIL_SETTINGS_DIR: join(dir, 'settings'), TRACKER_DB_PATH: join(dir, 'tracker.db') };
+  };
+
   test('from a source checkout: --json says it is not a Homebrew install, exit 0', () => {
     const r = spawnSync(process.execPath, ['--import', 'tsx', join(repoRoot, 'src', 'index.ts'), 'doctor', '--json'], {
       cwd: repoRoot,
       encoding: 'utf8',
       timeout: 60_000,
+      env: isolated(),
     });
     assert.equal(r.status, 0, r.stderr);
     const j = JSON.parse(r.stdout);
@@ -138,5 +148,25 @@ describe('tokentrail doctor (CLI)', () => {
     const check = j.checks.find((c: { id: string }) => c.id === 'brew-trust');
     assert.equal(check.status, 'skip');
     assert.equal(check.result.kind, 'not-brew');
+  });
+
+  test('--json reports trail health from the status file, and a stall exits 1', () => {
+    const env = isolated();
+    const status = {
+      schema: 'tokentrail.status.v1', writtenAt: new Date().toISOString(), pid: 1, version: null,
+      state: 'stalled', label: 'Capture stalled', detail: 'Reading transcripts has failed 2 times in a row.',
+      issues: [{ id: 'capture-stalled', state: 'stalled', level: 'bad', label: 'Capture stalled', detail: 'Reading transcripts has failed 2 times in a row.' }],
+    };
+    mkdirSync(env.TOKENTRAIL_SETTINGS_DIR, { recursive: true });
+    writeFileSync(join(env.TOKENTRAIL_SETTINGS_DIR, 'status.json'), JSON.stringify(status));
+    const r = spawnSync(process.execPath, ['--import', 'tsx', join(repoRoot, 'src', 'index.ts'), 'doctor', '--json'], {
+      cwd: repoRoot, encoding: 'utf8', timeout: 60_000, env,
+    });
+    assert.equal(r.status, 1, r.stderr);
+    const health = JSON.parse(r.stdout).checks.find((c: { id: string }) => c.id === 'trail-health');
+    assert.equal(health.status, 'fail');
+    assert.equal(health.result.state, 'stalled');
+    assert.equal(health.result.stale, false);
+    assert.equal(health.result.issues[0].id, 'capture-stalled');
   });
 });

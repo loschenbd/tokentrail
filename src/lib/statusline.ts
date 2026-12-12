@@ -8,6 +8,9 @@
 // rate_limits only reaches Pro, Max and Ultra subscribers, and only after the
 // session's first response; prompt_cache needs v2.1.251+.
 
+import { canonicalModelId } from './rate-book.js';
+import { isStale, type TrailStatus } from './status-file.js';
+
 export type StatuslineWindow = { pct: number; resetsAt: string | null };
 
 export type StatuslineCache = {
@@ -118,6 +121,8 @@ export type FormatOptions = {
   now: number;
   columns: number; // Claude Code sets $COLUMNS for each run
   color: boolean;
+  /** status.json (lib/status-file.ts), when there is one. */
+  status?: TrailStatus | null;
 };
 
 type Tone = 'plain' | 'warn' | 'bad';
@@ -170,8 +175,17 @@ export function columnsOf(s: string): number {
   return n;
 }
 
-function segments(input: StatuslineInput, data: StatuslineData | null, now: number): Segment[] {
+function segments(input: StatuslineInput, data: StatuslineData | null, now: number, status: TrailStatus | null): Segment[] {
   const out: Segment[] = [];
+  // Trail health, only where it touches the figures on this line: a stalled
+  // capture makes them stale, and a model with no rate prices the session by
+  // another's. The rest is for the menu bar and doctor. A stale file says
+  // nothing: it describes a daemon that may be gone.
+  const issues = status && !isStale(status, now) ? status.issues : [];
+
+  if (issues.some((i) => i.id === 'capture-stalled')) {
+    out.push({ variants: ['capture stalled'], drop: 0, tone: 'bad' });
+  }
 
   if (data?.alert) {
     const t = data.alert.title;
@@ -185,6 +199,13 @@ function segments(input: StatuslineInput, data: StatuslineData | null, now: numb
     const agents = data?.session && data.session.agentUsd >= 0.01 ? ` (agents ${usd(data.session.agentUsd)})` : '';
     const bare = `session ${usd(sessionUsd)}`;
     out.push({ variants: agents ? [bare + agents, bare] : [bare], drop: 2, tone: 'plain' });
+  }
+
+  // Only the daemon's figure is priced by Tokentrail's rates.
+  if (data?.session && input.model) {
+    const model = canonicalModelId(input.model);
+    const borrowed = issues.find((i) => i.id === 'unpriced-models')?.models?.find((m) => m.model === model);
+    if (borrowed) out.push({ variants: [`priced as ${borrowed.pricedAs}`], drop: 7, tone: 'warn' });
   }
 
   if (data?.todayUsd !== null && data?.todayUsd !== undefined) {
@@ -232,11 +253,12 @@ const SGR: Record<Tone, string> = { plain: '', warn: '\x1b[33m', bad: '\x1b[31m'
 /**
  * One line, at most `columns - 6` wide (Claude Code asks for four spare
  * columns, plus any padding). Narrow terminals get shorter forms first, then
- * lose segments: the feature name, the cache, today, the session; the
- * limits and any alert stay. "—" when there is nothing to show.
+ * lose segments: a borrowed rate, the feature name, the cache, today, the
+ * session; the limits, any alert and a stalled capture stay. "—" when there
+ * is nothing to show.
  */
 export function formatStatusline(input: StatuslineInput, data: StatuslineData | null, o: FormatOptions): string {
-  const segs = segments(input, data, o.now).map((seg) => ({ seg, pick: 0, live: true }));
+  const segs = segments(input, data, o.now, o.status ?? null).map((seg) => ({ seg, pick: 0, live: true }));
   if (segs.length === 0) return '—';
   const budget = Math.max(20, (Number.isFinite(o.columns) && o.columns > 0 ? o.columns : 120) - 6);
   const sep = ' · ';

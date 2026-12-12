@@ -302,7 +302,8 @@ It reads these and never changes them.
 ### What it writes
 
 - Its ledger, `tracker.db`, and `settings.json`, in `~/Library/Application Support/Tokentrail/`
-  (`$TRACKER_DB_PATH` and `$TOKENTRAIL_SETTINGS_DIR` move them).
+  (`$TRACKER_DB_PATH` and `$TOKENTRAIL_SETTINGS_DIR` move them). Beside them, the
+  daemon keeps `status.json`, its [trail health](#trail-health), current.
 - **Your prompts, in the ledger.** For the [session page](#receipts), the
   ledger keeps the first 1,000 characters of each prompt you type in a
   session's main thread (table `session_turns`), and the title Claude Code
@@ -506,7 +507,7 @@ tokentrail welcome     # That first run again.
 tokentrail setup       # Each change to this Mac, one at a time: what it writes, why, and the undo.
 tokentrail init        # Every set-up step at once: daemon, Claude skills, hook, menu-bar app.
 tokentrail uninstall   # Undo everything set up on this Mac; its data goes to the Trash (--dry-run, --keep-data).
-tokentrail doctor      # Check the install, such as whether `brew upgrade` will update Tokentrail.
+tokentrail doctor      # Check the install (will `brew upgrade` update Tokentrail?) and trail health.
                        # --network lists every host Tokentrail can contact, and which are on.
 tokentrail network     # Turn a network switch on or off: offline, claude-limits, rates, cursor-cloud.
 tokentrail ingest      # Load new usage events into the local ledger.
@@ -819,6 +820,12 @@ limit alert, when there is one, leads the line. `~$` marks every figure as
 an estimate. Narrow terminals get shorter forms first, then lose the
 feature, the cache, today and the session, in that order.
 
+[Trail health](#trail-health) joins the line only where it bears on these
+figures: `capture stalled` leads it when the daemon has stopped reading
+transcripts, and `priced as Claude Opus 5.5` (say) follows the session's cost
+when this session's model has no rate of its own. It's read from
+`status.json`, so it costs no extra request.
+
 `tokentrail statusline --print-config` prints the `statusLine` block for
 `~/.claude/settings.json`, and `tokentrail setup statusline --apply` adds it
 for you after a backup (`--undo` puts back what was there). An existing
@@ -1130,6 +1137,29 @@ checks, and prints the fix:
 ```bash
 brew trust --formula loschenbd/tokentrail/tokentrail
 ```
+
+### Trail health
+
+The dot in the dashboard's header says whether the ledger is keeping up.
+Sage is up to date; ochre needs a look; clay means the figures are stale.
+Hover it for what happened. The menu-bar panel lists each problem with its
+fix, and `tokentrail doctor` prints the same.
+
+| Says | Means |
+|---|---|
+| Capture stalled | No transcript read in 15 minutes, or two reads in a row failed. Every figure is as of the last good read. |
+| Enrichment N h behind | Commits haven't been matched to sessions for over three hours. Spend is current. |
+| GitHub refused the token, GitHub rate limit, Can't reach GitHub, GitHub refused access, PR lookups failing | The hourly PR lookup failed. A refused token, a rate limit or no network stops it at the first call, and PRs stay as they were at the last good lookup. |
+| No GitHub token | Earlier PR lookups had a `GITHUB_TOKEN` and the last one didn't. It clears a week after the token was last seen, in case you took it out on purpose. |
+| Notion sync failing | The last `tokentrail sync` had failed calls. A day whose page lookup fails is left for the next sync rather than risk a second page for it. |
+| No rate for N models | A Claude model used in the last 30 days has no rate of its own, so its calls borrow the nearest model's. `tokentrail pricing refresh` or `tokentrail pricing set` fixes it. |
+
+A failure shows until a later run gets through, or for a week if nothing
+runs again. The daemon writes the same answer to `status.json` beside
+`settings.json`, when it changes and every five minutes, and the menu-bar app,
+the statusline and `tokentrail doctor` read it from there. A file over 15
+minutes old means the daemon has stopped: the menu bar and the statusline
+ignore it, and `doctor` says so and checks the ledger itself.
 
 ### Reading the numbers
 

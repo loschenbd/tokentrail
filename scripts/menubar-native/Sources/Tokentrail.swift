@@ -278,6 +278,64 @@ struct TrendOther: Decodable {
     let color: String
 }
 
+// MARK: - Trail health
+
+// status.json (src/lib/status-file.ts): what trail health says now, written
+// by the daemon beside settings.json. Read from disk each poll, so the panel
+// says what the statusline and `tokentrail doctor` say. A file the daemon
+// hasn't touched in a quarter hour is ignored, as they ignore it.
+struct TrailIssue: Decodable, Identifiable {
+    let id: String
+    let level: String   // "bad": the figures are stale. "warn": needs a look.
+    let label: String
+    let detail: String
+    let fix: String?
+}
+
+struct TrailStatus: Decodable {
+    let schema: String
+    let writtenAt: String
+    let state: String
+    let label: String
+    let issues: [TrailIssue]
+}
+
+enum StatusFile {
+    static let schema = "tokentrail.status.v1"
+    // Must match STATUS_STALE_MS in src/lib/status-file.ts.
+    static let staleAfter: TimeInterval = 15 * 60
+
+    // settingsDir() in src/lib/settings.ts: TOKENTRAIL_SETTINGS_DIR, else
+    // Application Support.
+    static var url: URL {
+        if let dir = ProcessInfo.processInfo.environment["TOKENTRAIL_SETTINGS_DIR"],
+           !dir.trimmingCharacters(in: .whitespaces).isEmpty {
+            return URL(fileURLWithPath: dir).appendingPathComponent("status.json")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Tokentrail/status.json")
+    }
+
+    /// The status to show: nil when it doesn't decode, is another schema, or is stale.
+    static func decode(_ data: Data, now: Date) -> TrailStatus? {
+        guard let s = try? JSONDecoder().decode(TrailStatus.self, from: data),
+              s.schema == schema,
+              let at = Fmt.isoDate(s.writtenAt),
+              now.timeIntervalSince(at) <= staleAfter else { return nil }
+        return s
+    }
+
+    static func read(now: Date = Date()) -> TrailStatus? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return decode(data, now: now)
+    }
+
+    /// The panel's colours for a level: the budget's warn and over tints.
+    static func tint(_ level: String) -> Color {
+        Color(hex: level == "bad" ? "#b5533f" : "#b88a3a")
+    }
+}
+
 // MARK: - Networking
 
 enum ApiError: Error {
@@ -433,6 +491,7 @@ func newlyCrossed(
 final class Store: ObservableObject {
     @Published var today: TodayResponse?
     @Published var error: String?
+    @Published var trail: TrailStatus?
     private var timer: Timer?
     private var budgetMarkers: Set<String> =
         Set(UserDefaults.standard.stringArray(forKey: "budgetMarkers") ?? [])
@@ -448,8 +507,9 @@ final class Store: ObservableObject {
         UserDefaults.standard.object(forKey: "findingNoteSentAt") as? Date
     private var didRequestAuth = false
 
-    init(preloaded: TodayResponse? = nil) {
+    init(preloaded: TodayResponse? = nil, trail: TrailStatus? = nil) {
         self.today = preloaded
+        self.trail = trail
     }
 
     func start() {
@@ -462,6 +522,7 @@ final class Store: ObservableObject {
     }
 
     func refresh() async {
+        trail = StatusFile.read()
         do {
             let t = try await Api.fetch()
             today = t
@@ -1033,6 +1094,10 @@ struct PanelView: View {
     // clips at the panel edges, not inside an outer pad.
     private var scrollBody: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let s = store.trail, !s.issues.isEmpty {
+                trailHealthView(s)
+                Divider()
+            }
             if let t = store.today {
                 if hasCursor(t) || hasCopilot(t) {
                     Picker("", selection: $sourceTab) {
@@ -1479,6 +1544,33 @@ struct PanelView: View {
         }
     }
 
+    // Trail health, when something is wrong: each issue's few words in its
+    // tint, what happened, and what to do. Commands in the fix are code and
+    // can be selected to copy.
+    private func trailHealthView(_ s: TrailStatus) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(s.issues) { i in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Circle().fill(StatusFile.tint(i.level)).frame(width: 7, height: 7)
+                        Text(i.label)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(StatusFile.tint(i.level))
+                    }
+                    Text(i.detail)
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let fix = i.fix {
+                        Text((try? AttributedString(markdown: fix)) ?? AttributedString(fix))
+                            .font(.system(size: 11))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+    }
+
     private func actions() -> some View {
         HStack(spacing: 4) {
             Link("Open dashboard", destination: Api.link("/"))
@@ -1700,6 +1792,23 @@ enum Main {
         let old = (0..<150).map { "o\($0)" }
         let grown = findingNote(seen: old, alerts: Array(many.prefix(100)), lastSent: nil, now: t0).seen
         check(grown.count == 200 && grown.last == "m99", "capped as it grows, newest kept")
+
+        // status.json: shown while fresh; stale, another schema or garbage is nothing.
+        func status(_ writtenAt: String, schema: String = "tokentrail.status.v1") -> Data {
+            Data(("{\"schema\":\"\(schema)\",\"writtenAt\":\"\(writtenAt)\",\"pid\":1,\"version\":null," +
+                "\"state\":\"stalled\",\"label\":\"Capture stalled\",\"detail\":\"d\"," +
+                "\"issues\":[{\"id\":\"capture-stalled\",\"state\":\"stalled\",\"level\":\"bad\"," +
+                "\"label\":\"Capture stalled\",\"detail\":\"d\"}]}").utf8)
+        }
+        let written = Date(timeIntervalSince1970: 1_800_000_000)
+        let stamp = "2027-01-15T08:00:00.000Z"
+        check(Fmt.isoDate(stamp) == written, "the stamp is the date the checks use")
+        let fresh = StatusFile.decode(status(stamp), now: written + 15 * 60)
+        check(fresh?.state == "stalled" && fresh?.issues.first?.level == "bad" && fresh?.issues.first?.fix == nil,
+              "a fresh status decodes, fix optional")
+        check(StatusFile.decode(status(stamp), now: written + 15 * 60 + 1) == nil, "stale after a quarter hour")
+        check(StatusFile.decode(status(stamp, schema: "tokentrail.status.v2"), now: written) == nil, "another schema")
+        check(StatusFile.decode(Data("{not json".utf8), now: written) == nil, "garbage")
         FileHandle.standardError.write("selftest-notifications OK\n".data(using: .utf8)!)
         exit(0)
     }
@@ -1708,7 +1817,7 @@ enum Main {
     @MainActor
     static func renderPNG(to path: String) {
         let data = Api.fetchSync()
-        let store = Store(preloaded: data)
+        let store = Store(preloaded: data, trail: StatusFile.read())
         let view = PanelView(store: store, bounded: false)
             .background(Color(nsColor: .windowBackgroundColor))
         let renderer = ImageRenderer(content: view)

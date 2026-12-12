@@ -4,7 +4,9 @@ import { activeTranscripts } from '../services/active-transcripts.js';
 import { runRollup } from '../commands/rollup.js';
 import { getDb } from '../db/db.js';
 import { COSTS_CHANGED_KEY, ROLLUP_BUILT_KEY } from '../db/reprice.js';
-import type { FreshnessReadings } from './lib/trail-health.js';
+import { trailHealth, type FreshnessReadings, type LedgerReadings, type TrailHealth } from './lib/trail-health.js';
+import { ledgerReadings } from '../lib/trail-readings.js';
+import { buildStatus, statusPath, statusWriter } from '../lib/status-file.js';
 
 // The full-history rollup allocates native SQLite scratch (a GROUP BY +
 // GROUP_CONCAT over every event) that better-sqlite3 frees but the OS
@@ -125,6 +127,46 @@ export function freshnessReadings(): FreshnessReadings {
     enrichInFlight,
     lastEnrichOkAt,
   };
+}
+
+// The ledger's part of trail health (lib/trail-readings.ts), read at most
+// once a minute: the header dot asks on every page, and the unpriced-model
+// check groups 30 days of calls.
+export const LEDGER_READ_EVERY_MS = 60_000;
+const NO_LEDGER: LedgerReadings = { prLookup: null, github: null, notion: null, unpriced: [] };
+let ledgerRead: { at: number; value: LedgerReadings } | null = null;
+
+function ledgerNow(now: number): LedgerReadings {
+  if (ledgerRead && now - ledgerRead.at < LEDGER_READ_EVERY_MS) return ledgerRead.value;
+  let value = NO_LEDGER;
+  try {
+    value = ledgerReadings(getDb(), now);
+  } catch (err) {
+    console.error('[dashboard] trail health: reading the ledger failed:', err);
+  }
+  ledgerRead = { at: now, value };
+  return value;
+}
+
+/** Trail health as the header dot and the status file both say it. */
+export function currentHealth(now: number = Date.now()): TrailHealth {
+  return trailHealth(freshnessReadings(), now, ledgerNow(now));
+}
+
+/**
+ * Keeps status.json (lib/status-file.ts) current for the menu-bar app, the
+ * statusline and `tokentrail doctor`: writes now, then checks each minute.
+ * Only the daemon those readers talk to should run this.
+ */
+export function startStatusWriter(o: { version: string | null; path?: string; everyMs?: number }): () => void {
+  const tick = statusWriter({
+    path: o.path ?? statusPath(),
+    build: (now) => buildStatus(currentHealth(now), { now, pid: process.pid, version: o.version }),
+  });
+  tick(Date.now());
+  const timer = setInterval(() => tick(Date.now()), o.everyMs ?? LIVE_TICK_MS);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 // The live tick: once a minute, read the active transcripts so "Running now"

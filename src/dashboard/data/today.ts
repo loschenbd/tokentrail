@@ -8,6 +8,7 @@ import {
   matchesHiddenPattern,
 } from '../lib/hidden-projects.js';
 import { shippedKnowledge, type ShippedKnowledge } from './shipped-state.js';
+import { localDay, localToday } from '../../lib/local-day.js';
 
 const TOP_PROJECTS_LIMIT = 5;
 const SHIPPED_ITEMS_LIMIT = 5;
@@ -66,6 +67,8 @@ export function buildTodayVM(
   const visibleSql = rollupVisiblePredicate(hiddenKeys);
   const eventsVisibleSql = eventsVisiblePredicate(hidden, hiddenKeys);
   const overview = buildOverview({ db, days: 1, hidden });
+  // Today's calls, by the timestamp index: [start, end) of the local day.
+  const day = localDay(localToday());
 
   const yesterdayRow = db
     .prepare(
@@ -88,12 +91,12 @@ export function buildTodayVM(
               MAX(COALESCE(s.feature_override, ue.inferred_feature_key)) AS featureKey
          FROM usage_events ue
          LEFT JOIN sessions s ON s.session_id = ue.session_id
-        WHERE date(ue.timestamp, 'localtime') = date('now', 'localtime')
+        WHERE ue.timestamp >= @start AND ue.timestamp < @end
           AND ${eventsVisiblePredicate(hidden, hiddenKeys, 'ue')}
         GROUP BY ue.session_id
         ORDER BY MIN(ue.timestamp) ASC`
     )
-    .all() as Array<{
+    .all(day) as Array<{
       sessionId: string; startTs: string; endTs: string; usd: number;
       title: string | null; projectDir: string | null;
       featureName: string | null; featureKey: string | null;
@@ -134,11 +137,11 @@ export function buildTodayVM(
       `SELECT CAST(strftime('%H', timestamp, 'localtime') AS INTEGER) AS hour,
               SUM(estimated_cost_usd) AS usd
          FROM usage_events
-        WHERE date(timestamp, 'localtime') = date('now', 'localtime')
+        WHERE timestamp >= @start AND timestamp < @end
           AND ${eventsVisibleSql}
         GROUP BY hour`
     )
-    .all() as { hour: number; usd: number }[];
+    .all(day) as { hour: number; usd: number }[];
   for (const r of hourRows) hourly[r.hour]!.usd = round2(r.usd);
 
   // Per-project hourly breakdown.
@@ -150,11 +153,11 @@ export function buildTodayVM(
               repo,
               SUM(estimated_cost_usd) AS usd
          FROM usage_events
-        WHERE date(timestamp, 'localtime') = date('now', 'localtime')
+        WHERE timestamp >= @start AND timestamp < @end
           AND ${eventsVisibleSql}
         GROUP BY hour, featureKey, featureName, repo`
     )
-    .all() as Array<{ hour: number; featureKey: string; featureName: string; repo: string | null; usd: number }>;
+    .all(day) as Array<{ hour: number; featureKey: string; featureName: string; repo: string | null; usd: number }>;
 
   // Bucket TS-side (same as Overview), re-aggregate per (hour, projectKey).
   const perHour = new Map<number, Map<string, { name: string; usd: number; color: string }>>();
@@ -177,7 +180,7 @@ export function buildTodayVM(
     .prepare(
       `WITH today_sessions AS (
          SELECT DISTINCT session_id FROM usage_events
-          WHERE date(timestamp, 'localtime') = date('now', 'localtime')
+          WHERE timestamp >= @start AND timestamp < @end
             AND ${eventsVisibleSql}
        )
        SELECT sc.commit_sha AS sha, MAX(sc.subject) AS subject, MAX(sc.authored_at) AS at, MAX(sc.repo) AS repo
@@ -188,13 +191,13 @@ export function buildTodayVM(
         GROUP BY sc.commit_sha
         ORDER BY at DESC`
     )
-    .all() as { sha: string; subject: string | null; at: string; repo: string | null }[];
+    .all(day) as { sha: string; subject: string | null; at: string; repo: string | null }[];
 
   const prRows = db
     .prepare(
       `WITH today_sessions AS (
          SELECT DISTINCT session_id FROM usage_events
-          WHERE date(timestamp, 'localtime') = date('now', 'localtime')
+          WHERE timestamp >= @start AND timestamp < @end
             AND ${eventsVisibleSql}
        )
        SELECT sp.repo AS repo, sp.pr_number AS n, MAX(sp.pr_title) AS title,
@@ -207,14 +210,14 @@ export function buildTodayVM(
         GROUP BY sp.repo, sp.pr_number
         ORDER BY COALESCE(mergedAt, '9999') DESC`
     )
-    .all() as { repo: string; n: number; title: string | null; state: string | null; mergedAt: string | null }[];
+    .all(day) as { repo: string; n: number; title: string | null; state: string | null; mergedAt: string | null }[];
 
   const todaySessionIds = (db
     .prepare(
       `SELECT DISTINCT session_id AS id FROM usage_events
-        WHERE date(timestamp, 'localtime') = date('now', 'localtime') AND ${eventsVisibleSql}`
+        WHERE timestamp >= @start AND timestamp < @end AND ${eventsVisibleSql}`
     )
-    .all() as Array<{ id: string }>).map((r) => r.id);
+    .all(day) as Array<{ id: string }>).map((r) => r.id);
   const shipped = {
     prCount: prRows.length,
     mergedCount: prRows.filter((p) => p.mergedAt !== null).length,

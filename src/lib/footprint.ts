@@ -2,7 +2,9 @@
 //
 // - `tokentrail footprint` runs daemons on the demo's made-up ledger in a
 //   temporary folder and holds them to the published budget below. The
-//   release gate runs it on a clean Mac.
+//   release gate runs it on a clean Mac, with `--app`: an isolated copy of
+//   the menu-bar app beside the idle daemon, its panel opened and closed a
+//   few times, held to the app's lines of the same budget.
 // - The live daemon keeps a meter of its own: CPU over the last ten minutes
 //   (its short-lived rollup children included) and its resident memory. It
 //   lands in status.json, where `tokentrail doctor` reads it.
@@ -17,6 +19,10 @@ export const FOOTPRINT_BUDGET = {
   rssMb: 150,
   /** Slowest answer to the menu bar's poll. */
   pollMs: 1_000,
+  /** The menu-bar app's average CPU once its panel has been opened and closed. */
+  appCpuPct: 0.5,
+  /** The app's resident memory at its largest. */
+  appRssMb: 150,
 } as const;
 
 export type FootprintPhase = 'idle' | 'active';
@@ -40,7 +46,7 @@ export type FootprintRun = {
 };
 
 export type FootprintCheck = {
-  id: `${FootprintPhase}-cpu` | `${FootprintPhase}-memory` | `${FootprintPhase}-polls`;
+  id: `${FootprintPhase | 'app'}-cpu` | `${FootprintPhase | 'app'}-memory` | `${FootprintPhase | 'app'}-polls`;
   status: 'ok' | 'fail';
   value: number;
   limit: number;
@@ -74,6 +80,94 @@ export function judgeFootprint(r: FootprintRun, budget: typeof FOOTPRINT_BUDGET 
           : `${r.polls.failed} of ${r.polls.ok + r.polls.failed} polls went unanswered`,
     },
   ];
+}
+
+// ── The menu-bar app ────────────────────────────────────────────────────
+
+/**
+ * The panel drill the app's copy runs (FootprintDrill in Tokentrail.swift,
+ * which must match): openings 20 s apart from 30 s after launch, 3 s each.
+ */
+export const APP_DRILL = { openings: 5, firstAtS: 30, everyS: 20, openForS: 3 } as const;
+
+/** When the app's idle stretch starts: ten seconds after the last closing. */
+export function appIdleMarkMs(d: { openings: number; firstAtS: number; everyS: number; openForS: number } = APP_DRILL): number {
+  return (d.firstAtS + (d.openings - 1) * d.everyS + d.openForS + 10) * 1000;
+}
+
+/**
+ * The most polls an app may make in `ranS` seconds: one at launch, one a
+ * minute, one per opening, and one for the timer's slack. An app that adds a
+ * poll timer with each opening, as 0.24.1 did, goes well past it.
+ */
+export function appPollLimit(ranS: number, openings: number): number {
+  return 2 + Math.floor(ranS / 60) + openings;
+}
+
+export type AppFootprintRun = {
+  /** CPU seconds up to 25 s after launch. */
+  startCpuS: number;
+  /** CPU seconds from then to the idle mark: the panel drill. */
+  drillCpuS: number;
+  /** Seconds from the idle mark to the end, and the CPU seconds in them. */
+  wallS: number;
+  cpuS: number;
+  rssMaxMb: number;
+  rssEndMb: number;
+  /** Seconds from launch to the end. */
+  ranS: number;
+  /** Openings asked for, and how many the app's own store counted. */
+  panel: { asked: number; opened: number };
+  /** Requests for Today the app made, and how many went unanswered. */
+  polls: { made: number; failed: number };
+  /** Why the run doesn't count: the app quit early, or found no menu-bar item. */
+  problem: string | null;
+};
+
+/** The app against its lines of the budget: CPU once idle, memory, and its polls. */
+export function judgeAppFootprint(r: AppFootprintRun, budget: typeof FOOTPRINT_BUDGET = FOOTPRINT_BUDGET): FootprintCheck[] {
+  const limit = appPollLimit(r.ranS, r.panel.asked);
+  if (r.problem) {
+    const not = 'not measured: the run did not finish';
+    return [
+      { id: 'app-cpu', status: 'fail', value: 0, limit: budget.appCpuPct, detail: not },
+      { id: 'app-memory', status: 'fail', value: Math.round(r.rssMaxMb), limit: budget.appRssMb, detail: not },
+      { id: 'app-polls', status: 'fail', value: r.polls.made, limit, detail: r.problem },
+    ];
+  }
+  const cpuPct = r.wallS > 0 ? (100 * r.cpuS) / r.wallS : Number.POSITIVE_INFINITY;
+  const opened = r.panel.opened >= r.panel.asked;
+  const pollsOk = opened && r.polls.made >= 1 && r.polls.made <= limit && r.polls.failed === 0;
+  const times = (n: number) => (n === 1 ? 'once' : `${n} times`);
+  return [
+    {
+      id: 'app-cpu', status: cpuPct <= budget.appCpuPct ? 'ok' : 'fail', value: +cpuPct.toFixed(3), limit: budget.appCpuPct,
+      detail: `${pct(cpuPct)} of a core over ${Math.round(r.wallS)} s after its panel opened and closed ${times(r.panel.asked)} (limit ${pct(budget.appCpuPct)}); `
+        + `starting took ${r.startCpuS.toFixed(1)} s of CPU and the openings ${r.drillCpuS.toFixed(1)} s`,
+    },
+    {
+      id: 'app-memory', status: r.rssMaxMb <= budget.appRssMb ? 'ok' : 'fail', value: Math.round(r.rssMaxMb), limit: budget.appRssMb,
+      detail: `${mb(r.rssMaxMb)} at most, ${mb(r.rssEndMb)} at the end (limit ${mb(budget.appRssMb)})`,
+    },
+    {
+      id: 'app-polls', status: pollsOk ? 'ok' : 'fail', value: r.polls.made, limit,
+      detail: !opened
+        ? `the panel opened ${r.panel.opened} of the ${r.panel.asked} times asked`
+        : r.polls.failed > 0
+          ? `${r.polls.failed} of ${r.polls.made} polls went unanswered`
+          : r.polls.made === 0
+            ? 'no poll was made'
+            : `${r.polls.made} polls in ${Math.round(r.ranS / 60)} min with the panel opened ${times(r.panel.opened)} (at most ${limit})`,
+    },
+  ];
+}
+
+/** The drill's log: the openings the app's store counted, or why there were none. */
+export function parseDrillLog(text: string): { opened: number; problem: string | null } {
+  if (/^no status item$/m.test(text)) return { opened: 0, problem: "the app's copy found no menu-bar item to click" };
+  let opened = 0;
+  for (const m of text.matchAll(/^open \d+ counted (\d+)$/gm)) opened = Math.max(opened, Number(m[1]));
+  return { opened, problem: null };
 }
 
 /** `ps -o time=`: "M:SS.ss", "H:MM:SS" or "D-HH:MM:SS", as seconds. */

@@ -346,7 +346,8 @@ program
   .option('--minutes <n>', 'How long each daemon runs (default 5; shorter runs overstate CPU)')
   .option('--json', 'Print JSON')
   .option('--keep', 'Keep the temporary folders')
-  .action(async (opts: { minutes?: string; json?: boolean; keep?: boolean }) => {
+  .option('--app [path]', 'Also measure a copy of the menu-bar app (this install\'s, or the one at path) beside the idle daemon; its icon shows while it runs')
+  .action(async (opts: { minutes?: string; json?: boolean; keep?: boolean; app?: string | boolean }) => {
     const { runFootprintCommand } = await import('./commands/footprint.js');
     await runFootprintCommand(opts);
   });

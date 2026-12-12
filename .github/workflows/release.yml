@@ -57,9 +57,11 @@ jobs:
         run: node dist/src/index.js smoke --app scripts/menubar-native/dist/Tokentrail.app
 
       # The published budget (README: Footprint): two daemons on made-up
-      # data, idle and with a session writing, five minutes each, side by side.
+      # data, idle and with a session writing, five minutes each, side by side,
+      # and a copy of the app built above polling the idle one, its panel
+      # opened and closed five times.
       - name: Footprint within budget
-        run: node dist/src/index.js footprint --minutes 5
+        run: node dist/src/index.js footprint --minutes 5 --app scripts/menubar-native/dist/Tokentrail.app
 
   notify-tap:
     needs: gate

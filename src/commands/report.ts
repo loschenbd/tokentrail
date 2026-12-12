@@ -138,7 +138,10 @@ export function buildSourceReport(
   const visibleSql = eventsVisiblePredicate(hidden, hiddenFeatureKeys(db, hidden));
   const placeholders = opts.sources.map(() => '?').join(',');
   const params: Array<string | number> = [...opts.sources, opts.days];
-  let where = `source IN (${placeholders}) AND date(timestamp) >= date('now', '-' || ? || ' days') AND ${visibleSql}`;
+  // UTC days, as this report has always counted them. A stored timestamp
+  // sorts after its own UTC date ('2026-12-01T…' >= '2026-12-01'), so the
+  // bare column compares against the date and the index can serve it.
+  let where = `source IN (${placeholders}) AND timestamp >= date('now', '-' || ? || ' days') AND ${visibleSql}`;
   if (opts.repo) {
     where += ` AND repo LIKE '%' || ? || '%'`;
     params.push(opts.repo);

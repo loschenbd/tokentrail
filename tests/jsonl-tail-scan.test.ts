@@ -64,6 +64,14 @@ describe('scanSessionFile', () => {
     assert.equal(s.meta.lastSeenAt, '2026-07-01T10:01:00Z');
   });
 
+  // Time filters compare stored timestamps against UTC day bounds, so a call
+  // whose line carries an offset is stored in UTC.
+  test("a call's timestamp is stored as UTC ISO whatever form the line used", async () => {
+    writeFileSync(file, usageLine('msg_1', '2026-07-01T10:00:05.250Z') + usageLine('msg_2', '2026-07-01T12:00:05+02:00'));
+    const { events } = await scan(0);
+    assert.deepEqual(events.map((e) => e.timestamp), ['2026-07-01T10:00:05.250Z', '2026-07-01T10:00:05.000Z']);
+  });
+
   test('consumedBytes equals file size for a newline-terminated file', async () => {
     const content = usageLine('msg_1', '2026-07-01T10:00:00Z');
     writeFileSync(file, content);

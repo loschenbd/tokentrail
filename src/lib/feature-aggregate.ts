@@ -1,6 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
 import { attribute, type Attribution } from './attribution.js';
 import { bucketFromProjectDir } from './project-dir.js';
+import { localDay } from './local-day.js';
 
 // A (date, feature) bucket aggregated from usage_events. This is the single
 // source of truth for "usage_events → feature attribution", shared by the
@@ -86,6 +87,7 @@ export function featureEventsBySession(
 ): Map<string, Array<{ atMs: number; usd: number; source: string }>> {
   const out = new Map<string, Array<{ atMs: number; usd: number; source: string }>>();
   if (sessionIds.length === 0) return out;
+  const since = localDay((db.prepare(`SELECT ${sinceDateSql} AS d`).get() as { d: string }).d).start;
   const rows = db
     .prepare(
       `SELECT e.session_id                              AS session_id,
@@ -104,9 +106,9 @@ export function featureEventsBySession(
          LEFT JOIN sessions s ON s.session_id = e.session_id
         WHERE e.session_id IN (SELECT value FROM json_each(?))
           AND e.estimated_cost_usd > 0
-          AND date(e.timestamp, 'localtime') >= ${sinceDateSql}`
+          AND e.timestamp >= ?`
     )
-    .all(JSON.stringify([...new Set(sessionIds)])) as Array<
+    .all(JSON.stringify([...new Set(sessionIds)]), since) as Array<
     FeatureSignals & { session_id: string; timestamp: string; usd: number; source: string }
   >;
   const memo = new Map<string, string>();
@@ -250,13 +252,14 @@ export function aggregateUsageDetail(
 ): UsageDetailRow[] {
   const where: string[] = [opts.visibleSql ?? '1=1'];
   const params: Record<string, string> = {};
+  // Local days as timestamp bounds, so the filter can use the index.
   if (opts.fromDate) {
-    where.push(`date(e.timestamp, 'localtime') >= @fromDate`);
-    params.fromDate = opts.fromDate;
+    where.push(`e.timestamp >= @fromTs`);
+    params.fromTs = localDay(opts.fromDate).start;
   }
   if (opts.toDate) {
-    where.push(`date(e.timestamp, 'localtime') <= @toDate`);
-    params.toDate = opts.toDate;
+    where.push(`e.timestamp < @toTs`);
+    params.toTs = localDay(opts.toDate).end;
   }
   const sessionCol = opts.bySession ? 'e.session_id' : 'NULL';
   const rows = db

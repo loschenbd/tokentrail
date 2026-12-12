@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import type { UsageIteration } from '../lib/cost.js';
 import { owningProjectFolder, remoteSessionId } from '../lib/attribution.js';
+import { isoTimestamp } from '../lib/local-day.js';
 import { createReadStream } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -602,7 +603,10 @@ function extractAssistantUsage(
   const eventId =
     asString(msg.id) ?? asString(row.uuid) ?? `${asString(row.timestamp)}-${Math.random()}`;
   const sessionId = asString(row.sessionId) ?? sessionFallback;
-  const timestamp = asString(row.timestamp) ?? new Date().toISOString();
+  // Stored as UTC ISO, so time filters can compare it against day bounds
+  // (lib/local-day.ts). Claude Code already writes that form.
+  const raw = asString(row.timestamp);
+  const timestamp = raw ? isoTimestamp(raw) : new Date().toISOString();
   const model = asString(msg.model) ?? 'unknown';
 
   return {

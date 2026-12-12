@@ -7,6 +7,7 @@ import { contextCostSummary } from '../services/context-costs.js';
 import { eventsVisiblePredicate, hiddenFeatureKeys } from '../dashboard/lib/hidden-projects.js';
 import { visibleUsage } from '../mcp/tools.js';
 import { hiddenPatternsSafe } from '../lib/output-format.js';
+import { localRange, nextYmd } from '../lib/local-day.js';
 import type { SetupContext } from '../lib/setup-steps.js';
 import { linePrompt, realSetupContext, setupSummary, walkSetup, withInstallers, type Prompt } from './setup.js';
 
@@ -108,14 +109,15 @@ export function buildFirstLook(
     if (r.featureKey.startsWith('mainline-')) mainline += r.cost;
   }
   const keys = hiddenFeatureKeys(db, opts.hidden);
+  const span = localRange(opts.from, nextYmd(opts.to));
   const subagents = (
     db
       .prepare(
         `SELECT COALESCE(SUM(e.estimated_cost_usd), 0) AS u FROM usage_events e
-          WHERE e.agent_id IS NOT NULL AND date(e.timestamp, 'localtime') BETWEEN ? AND ?
+          WHERE e.agent_id IS NOT NULL AND e.timestamp >= ? AND e.timestamp < ?
             AND ${eventsVisiblePredicate(opts.hidden, keys, 'e')}`
       )
-      .get(opts.from, opts.to) as { u: number }
+      .get(span.start, span.end) as { u: number }
   ).u;
   // The window ends at the end of `to`, or now if that's sooner.
   const end = Math.min(opts.now.getTime(), parseDay(shiftDays(opts.to, 1)).getTime());
@@ -338,7 +340,8 @@ export async function runWelcome(opts: WelcomeOptions = {}, deps: WelcomeDeps = 
     readOlder = true;
     const visible = eventsVisiblePredicate(hidden, hiddenFeatureKeys(db, hidden), 'e');
     const last = (
-      db.prepare(`SELECT MAX(date(e.timestamp, 'localtime')) AS d FROM usage_events e WHERE ${visible}`).get() as {
+      // The latest call's local day: the same as the latest local day, and the index finds it.
+      db.prepare(`SELECT date(MAX(e.timestamp), 'localtime') AS d FROM usage_events e WHERE ${visible}`).get() as {
         d: string | null;
       }
     ).d;

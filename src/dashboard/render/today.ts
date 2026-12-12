@@ -1,15 +1,21 @@
 import type { TodayVM } from '../data/today.js';
 import type { DayTrail } from '../data/day-trail.js';
 import type { TodayFigures } from '../data/today-figures.js';
+import type { PrCost, RailFindings } from '../data/today-rail.js';
 import { escapeHtml, jsonForScriptTag } from './shell.js';
 import { renderProjectRows } from './project-rows.js';
-import { honestCount, notFetched } from './honest.js';
 import { receiptLink, sessionReceiptHref } from './receipt.js';
 import { renderFigures, renderMasthead, renderTrailCard, type DeckTop } from './today-head.js';
+import { renderRailFindings, renderShippedToday } from './today-rail.js';
 import type { BurnPathsPayload, HourBurnPayload } from '../client/payload-types.js';
 
-/** The top of the page: the day in a sentence, its figures and its trail. */
-export type TodayHead = { trail: DayTrail; figures: TodayFigures; now: Date };
+/** The right-hand rail: Running now (already rendered, as /fragment/running
+ *  serves it), the findings worth a look, and each merged PR's cost. */
+export type TodayRail = { running: string; findings: RailFindings; costs: ReadonlyMap<string, PrCost> };
+
+/** The top of the page (the day in a sentence, its figures and its trail)
+ *  and the rail beside it. */
+export type TodayHead = { trail: DayTrail; figures: TodayFigures; now: Date; rail: TodayRail };
 
 /** Today's biggest project, and its biggest feature when that has a real name. */
 export function deckTop(vm: TodayVM): DeckTop | null {
@@ -26,7 +32,7 @@ export function renderToday(vm: TodayVM, head: TodayHead): string {
   return `
 ${renderMasthead(head.trail, head.now, deckTop(vm))}
 ${renderFigures(head.trail, head.figures, head.now)}
-<div class="layout">
+<div class="layout today-layout">
   <section class="main-col">
     ${renderTrailCard(head.trail, renderHourBars(vm))}
 
@@ -42,16 +48,9 @@ ${renderFigures(head.trail, head.figures, head.now)}
   </section>
 
   <aside class="side-col">
-    <div class="card">
-      <div class="label">Shipped today</div>
-      ${renderShipped(vm.shipped)}
-    </div>
-
-    <div class="card">
-      <div class="label">Findings</div>
-      ${vm.anomalies.length === 0 ? '<div class="muted">No anomalies today.</div>' : renderAnomalies(vm.anomalies)}
-      ${vm.anomalies.length > 0 ? '<div class="footer-link"><a href="/findings">See all →</a></div>' : ''}
-    </div>
+    <div id="running-slot" class="running-slot">${head.rail.running}</div>
+    ${renderRailFindings(head.rail.findings)}
+    ${renderShippedToday(vm.shipped, head.rail.costs)}
   </aside>
 </div>
 <script type="application/json" id="burn-paths-data">${jsonForScriptTag(vm.projectFeatureMix satisfies BurnPathsPayload)}</script>
@@ -99,26 +98,6 @@ function renderSessions(items: TodayVM['sessions']): string {
     .join('');
 }
 
-function renderShipped(shipped: TodayVM['shipped']): string {
-  const k = shipped.knowledge ?? { commits: null, prs: null };
-  if (shipped.prCount === 0 && shipped.commitCount === 0) {
-    if (k.commits?.kind === 'not-fetched') {
-      return `<div class="muted">Today's commits ${notFetched(k.commits.reason, 'not fetched yet')}</div>`;
-    }
-    if (k.commits?.kind === 'not-recorded') return `<div class="muted">${escapeHtml(`Not recorded: ${k.commits.reason}`)}</div>`;
-    return '<div class="muted">Nothing shipped yet — the trail\'s still being walked.</div>';
-  }
-  const head = `<div class="kicker">${honestCount(shipped.prCount, k.prs)} PR${shipped.prCount === 1 ? '' : 's'} · ${honestCount(shipped.commitCount, k.commits)} commit${shipped.commitCount === 1 ? '' : 's'}</div>`;
-  const rows = shipped.items
-    .map((i) =>
-      i.kind === 'pr'
-        ? `<div class="pr-row"><span class="muted">${escapeHtml(i.state ?? 'pr')}</span> <span class="subject">${escapeHtml(i.title)}</span></div>`
-        : `<div class="commit-row"><span class="subject">${escapeHtml(i.title)}</span></div>`
-    )
-    .join('');
-  return head + rows;
-}
-
 function isEmpty(vm: TodayVM): boolean {
   return vm.todayUsd === 0 && vm.sessionsToday === 0 && vm.topProjects.length === 0;
 }
@@ -133,14 +112,4 @@ function renderEmptyState(): string {
 </div>
 </div>
   `;
-}
-
-function renderAnomalies(items: TodayVM['anomalies']): string {
-  return items
-    .slice(0, 5)
-    .map(
-      (a) =>
-        `<div class="anomaly-row"><span class="anomaly-date">${escapeHtml(a.date)}</span><span class="anomaly-reason">${escapeHtml(a.reason)}</span></div>`
-    )
-    .join('');
 }

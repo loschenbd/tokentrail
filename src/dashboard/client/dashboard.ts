@@ -1015,12 +1015,19 @@ function main(): void {
     function tick() {
       slot.querySelectorAll('[data-expires]').forEach(function (el) {
         const left = Date.parse(el.getAttribute('data-expires') ?? '') - Date.now();
-        const row = el.closest('.rn-row');
+        const row = el.closest<HTMLElement>('.rn-row');
+        // The bar is what's left of the cache's lifetime; the last minute
+        // turns it to the warning ink.
+        const bar = row ? row.querySelector<HTMLElement>('.rn-bar i') : null;
+        const ttl = row ? Number(row.dataset.ttlMs) : NaN;
         if (left > 0 && !(row && row.classList.contains('rn-lapsed'))) {
           el.textContent = fmt(left);
+          if (bar && ttl > 0) bar.style.setProperty('--p', Math.min(100, (left / ttl) * 100).toFixed(1) + '%');
+          if (row) row.classList.toggle('rn-soon', left < 60000);
         } else {
           el.textContent = 'lapsed';
-          if (row) row.classList.add('rn-lapsed');
+          if (bar) bar.style.setProperty('--p', '0%');
+          if (row) { row.classList.add('rn-lapsed'); row.classList.remove('rn-soon'); }
         }
       });
     }
@@ -1082,7 +1089,8 @@ function main(): void {
   document.addEventListener('click', async function (e) {
     const btn = e.target instanceof Element ? e.target.closest<HTMLButtonElement>('.anomaly-action') : null;
     if (!btn) return;
-    const row = btn.closest<HTMLElement>('.anomaly-row');
+    // A row on the Findings page, or a finding in Today's rail.
+    const row = btn.closest<HTMLElement>('[data-anomaly-id]');
     if (!row) return;
     const id = row.dataset.anomalyId;
     const action = btn.dataset.action;

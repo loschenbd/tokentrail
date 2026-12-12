@@ -39,6 +39,16 @@ export const TOKENS = {
     ruleAccent:    'rgba(95,111,94,0.4)',  // link underline / ghost-button border
     shadowCard:    '0 1px 0 rgba(60,58,54,0.04)',
     shadowPop:     '0 12px 40px -16px rgba(60,58,54,0.25), 0 1px 0 rgba(60,58,54,0.04)',
+    // Glass: the surface for live things you watch (Running now), where paper
+    // is for ledgers you work through. Translucent over the page, with a
+    // sheen at the top and a long soft shadow.
+    acrylic:       'rgba(252,251,247,0.80)',
+    acrylicEdge:   'rgba(255,255,255,0.85)',
+    acrylicShadow: '0 1px 2px rgba(60,58,54,0.06), 0 22px 48px -24px rgba(60,58,54,0.32)',
+    sheen:         'linear-gradient(180deg, rgba(255,255,255,0.55), rgba(255,255,255,0) 42%)',
+    // Pill washes: a status as a dot and a word on a faint tint.
+    sageWash:      'rgba(95,111,94,0.11)',
+    warnWash:      'rgba(184,138,58,0.15)',
     // Page atmosphere glow washes (body::before). Kept as full gradient
     // strings so the two themes can diverge completely.
     glow:          'radial-gradient(ellipse 100% 55% at 50% -15%, rgb(255 252 247 / 0.95), transparent 52%), radial-gradient(ellipse 55% 40% at 0% 100%, rgb(236 233 224 / 0.55), transparent 50%), radial-gradient(ellipse 45% 45% at 100% 60%, rgb(232 236 229 / 0.4), transparent 48%)',
@@ -114,6 +124,12 @@ export const DARK_COLORS: Record<keyof typeof TOKENS.color, string> = {
   ruleAccent:    'rgba(154,171,151,0.45)',
   shadowCard:    '0 1px 0 rgba(0,0,0,0.35)',                                   // site --shadow-card
   shadowPop:     '0 12px 40px -16px rgba(0,0,0,0.55), 0 1px 0 rgba(0,0,0,0.35)', // site --shadow-card-hover
+  acrylic:       'rgba(45,43,38,0.72)',
+  acrylicEdge:   'rgba(255,255,255,0.07)',
+  acrylicShadow: '0 22px 48px -24px rgba(0,0,0,0.7)',
+  sheen:         'linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0) 42%)',
+  sageWash:      'rgba(154,171,151,0.13)',
+  warnWash:      'rgba(216,176,106,0.13)',
   // Site --page-glow (dark): faint warm halos on charcoal.
   glow:          'radial-gradient(ellipse 100% 55% at 50% -15%, rgb(45 44 40 / 0.9), transparent 52%), radial-gradient(ellipse 55% 40% at 0% 100%, rgb(55 52 46 / 0.45), transparent 50%), radial-gradient(ellipse 45% 45% at 100% 60%, rgb(48 52 46 / 0.35), transparent 48%)',
   dotOpacity:    '0.46',               // site keeps the .page-grid-overlay layer opacity in both themes

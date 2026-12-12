@@ -41,6 +41,25 @@ describe('the masthead sentence', () => {
     assert.equal(headline(trail({ totalUsd: 0 })), 'Nothing spent yet today.');
   });
 
+  test('a day already past a whole usual one says so, instead of dropping the pace', () => {
+    // A usual Thursday is done by now (the projection adds under $1) and tops
+    // out at $140 all day; today is at $150.
+    const past = trail({ totalUsd: 150, projection: { usd: 150.4, low: 150, high: 151 } });
+    assert.equal(headline(past), '$150 so far today, already past a usual Thursday.');
+    assert.equal(deck(past), 'A usual Thursday comes to $60–$140 all day.');
+    // Exactly at the top of the range isn't past it.
+    assert.equal(headline(trail({ totalUsd: 140, projection: { usd: 140.4, low: 140, high: 141 } })), '$140 so far today.');
+    // A pace that still adds a dollar wins: it says more.
+    assert.equal(headline(trail({ totalUsd: 150, projection: { usd: 175, low: 160, high: 200 } })), '$150 so far today, on pace for about $175 by midnight.');
+    assert.match(deck(trail({ totalUsd: 150, projection: { usd: 175, low: 160, high: 200 } })), /^That's above a usual Thursday, which has reached/);
+    // A weekday that spends next to nothing all day.
+    const quiet = trail({ totalUsd: 5, band: { days: 8, p25: ramp(0), median: ramp(0.2), p75: ramp(0.5) }, usualByNow: { low: 0, high: 0.4 }, projection: { usd: 5.1, low: 5, high: 5.2 } });
+    assert.equal(headline(quiet), '$5 so far today, already past a usual Thursday.');
+    assert.equal(deck(quiet), 'A usual Thursday spends under $1 all day.');
+    // No usual day to compare with: nothing to be past.
+    assert.equal(headline(trail({ totalUsd: 150, band: null, usualByNow: null, projection: null })), '$150 so far today.');
+  });
+
   test('compares today with a usual same weekday by now', () => {
     assert.match(deck(trail()), /^That's above a usual Thursday, which has reached \$37–\$86 by now\.$/);
     assert.match(deck(trail({ totalUsd: 20 })), /^That's below a usual Thursday/);

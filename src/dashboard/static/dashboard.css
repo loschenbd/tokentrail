@@ -214,6 +214,7 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   .main-col, .side-col { display: contents; }
   .hero-card    { order: 1; }
   .running-card { order: 1; }   /* right after the headline total (DOM order breaks the tie) */
+  .today-layout .running-card { order: -1; }   /* Today on a phone: the live panel, then the trail */
   .budget-card  { order: 2; }
   .chart-card   { order: 3; }
   .burn-card    { order: 4; }
@@ -1695,24 +1696,98 @@ a .hv-inferred { cursor: inherit; }
 .st-note .st-glyph { display: inline-block; min-width: 1.6em; }
 .st-note-more summary { cursor: pointer; font-size: 12px; padding: 3px 0; }
 
-/* ── Running now (Overview) ────────────────────────────────────────────────
-   Live sessions and their prompt-cache countdowns. The slot is display:
-   contents so an empty one adds no gap; dashboard.js refills it each minute. */
+/* ── Glass and pills ─────────────────────────────────────────────────────────
+   Paper (.card) is for ledgers you work through; glass is for the live things
+   you watch, so only Running now wears it. Rounder than a paper stamp, and
+   translucent over the page. */
+.glass {
+  background: var(--color-acrylic);
+  background-image: var(--color-sheen);
+  -webkit-backdrop-filter: blur(6px) saturate(118%);
+  backdrop-filter: blur(6px) saturate(118%);
+  border: 0;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--color-acrylic-edge), var(--color-acrylic-shadow);
+}
+/* A status as a dot and a word, never colour alone. */
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--font-sans); font-size: var(--size-caption); line-height: 20px;
+  padding: 0 9px; border-radius: 999px; white-space: nowrap;
+  background: var(--color-sage-wash); color: var(--color-ink);
+}
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); flex: none; }
+.pill.idle { background: var(--color-fill-muted); }
+.pill.idle::before { background: var(--color-ink-subtle); }
+.pill.live::before { animation: tt-pulse 2s ease-in-out infinite; }
+@keyframes tt-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .pill.live::before { animation: none; } }
+
+/* A rail card's heading: the name, and an aside or a pill to its right. */
+.rail-h { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.rail-h .label { margin: 0; }
+.rail-h .pill { align-self: center; }
+.rail-aside { font-size: var(--size-meta); color: var(--color-ink-muted); }
+a.rail-aside { color: var(--color-sage-ink); }
+.rail-empty { margin: 0; font-size: var(--size-body); }
+
+/* ── Running now (Today and Spend) ──────────────────────────────────────────
+   Live sessions and their prompt-cache countdowns, each with a bar of what's
+   left of the cache. The slot is display: contents so an empty one adds no
+   gap; dashboard.js refills it each minute and ticks the bars each second. */
 .running-slot { display: contents; }
-.rn-est { font-family: var(--font-sans); font-size: var(--size-small); }
+.rn-est { font-family: var(--font-sans); font-size: var(--size-small); font-weight: 400; }
 .rn-list { list-style: none; margin: 0; padding: 0; }
-.rn-row { padding: 8px 0; border-bottom: 1px solid var(--color-hairline); }
-.rn-row:last-child { border-bottom: 0; padding-bottom: 0; }
-.rn-row:first-child { padding-top: 0; }
-.rn-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.rn-title { color: inherit; min-width: 0; overflow-wrap: anywhere; }
-.rn-title:hover { color: var(--color-accent); }
-.rn-amt { font-family: var(--font-mono); font-size: 13px; white-space: nowrap; }
-.rn-meta { font-size: 12px; color: var(--color-ink-muted); margin-top: 3px; line-height: 1.5; }
+.rn-row { padding: 12px 0; border-top: 1px solid var(--color-hairline); }
+.rn-row:first-child { border-top: 0; padding-top: 2px; }
+.rn-row:last-child { padding-bottom: 0; }
+.rn-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.rn-title { color: inherit; min-width: 0; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; text-decoration: none; }
+.rn-title:hover { color: var(--color-accent-hover); text-decoration: underline; }
+.rn-amt { font-family: var(--font-serif); font-size: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rn-meta { font-size: var(--size-caption); color: var(--color-ink-muted); margin: 4px 0 10px; line-height: 1.5; }
+.rn-meta .pill { margin-right: 4px; }
 .rn-meta a { color: inherit; }
+.rn-cache { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; font-size: var(--size-caption); }
+.rn-bar { grid-column: 1 / -1; position: relative; height: 5px; border-radius: 3px; background: var(--color-fill-muted); overflow: hidden; }
+.rn-bar i { position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); border-radius: 3px; background: var(--color-warm); transition: width 1s linear; }
+.rn-soon .rn-bar i { background: var(--color-warn-ink); }
+.rn-soon .rn-left { color: var(--color-warn-ink); }
+.rn-cache-left { color: var(--color-ink); }
+.rn-cost { color: var(--color-ink-muted); text-align: right; }
 .rn-left { font-variant-numeric: tabular-nums; }
 /* "cache 4:05 left" stays whole, so its dotted underline never splits. */
-.rn-meta .hv-inferred, .rn-reported, .rn-if-warm, .rn-if-lapsed { white-space: nowrap; }
+.rn-cache .hv-inferred, .rn-reported, .rn-if-warm, .rn-if-lapsed { white-space: nowrap; }
 .rn-row:not(.rn-lapsed) .rn-if-lapsed, .rn-row.rn-lapsed .rn-if-warm { display: none; }
 .rn-row.rn-lapsed .rn-left { color: var(--color-warm-deep); }
 .rn-reported { cursor: help; }
+
+/* ── Today's rail: findings and Shipped today ──────────────────────────────── */
+.find { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 10px; padding: 12px 0; border-top: 1px solid var(--color-hairline); }
+.rail-h + .find { border-top: 0; padding-top: 2px; }
+.find .g { font-family: var(--font-serif); font-size: 16px; line-height: 22px; color: var(--color-warm-deep); text-align: center; }
+.find .t { line-height: 1.45; overflow-wrap: anywhere; }
+.find .v { font-family: var(--font-serif); font-size: 17px; line-height: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.find .d { grid-column: 2 / -1; font-size: var(--size-caption); color: var(--color-ink-muted); line-height: 1.5; }
+.find .acts { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; font-size: var(--size-caption); }
+/* Snooze and Dismiss wrap as a pair, never one left alone on a line. */
+.find .acts-set { display: inline-flex; gap: 16px; white-space: nowrap; }
+.find .acts a, .find .acts .anomaly-action { display: inline-flex; align-items: center; min-height: 28px; }
+.find .acts a { color: var(--color-sage-ink); }
+.find .acts .anomaly-action { padding: 0; font-size: var(--size-caption); }
+.find.dismissed { opacity: 0.55; }
+
+.ship-sum { margin: 0 0 6px; font-size: var(--size-body); line-height: 1.5; }
+.ship-list { list-style: none; margin: 0; padding: 0; }
+.ship-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--color-hairline); }
+.ship-list li:first-child { border-top: 0; }
+.ship-list li > a { color: var(--color-ink); text-decoration: none; overflow-wrap: anywhere; }
+.ship-list li > a:hover { color: var(--color-accent-hover); text-decoration: underline; }
+.ship-list b { font-weight: 500; }
+.ship-list .num { font-family: var(--font-serif); font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* An unknown cost sits where the figure would, but doesn't read as one. */
+.ship-list .ship-none { font-size: var(--size-caption); white-space: nowrap; }
+.ship-list .basis { grid-column: 1 / -1; font-size: var(--size-caption); color: var(--color-ink-muted); }
+.ship-list .basis .hv { text-decoration: underline dotted; text-decoration-color: var(--color-ink-subtle); text-underline-offset: 0.2em; }
+.ship-list .ship-commit { display: block; font-size: var(--size-small); padding: 4px 0; border-top: 0; }
+.hv-note { color: var(--color-ink-muted); text-decoration: underline dotted; text-decoration-color: var(--color-ink-subtle); text-underline-offset: 0.2em; }

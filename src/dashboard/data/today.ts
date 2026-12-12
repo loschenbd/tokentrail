@@ -22,7 +22,15 @@ export type TodaySession = {
   usd: number;
 };
 
-export type ShippedItem = { kind: 'pr' | 'commit'; title: string; state?: string; at: string };
+export type ShippedItem = {
+  kind: 'pr' | 'commit';
+  title: string;
+  state?: string;
+  at: string;
+  /** PRs only: where it lives, for its receipt and its cost. */
+  repo?: string;
+  number?: number;
+};
 
 export type TodayVM = {
   todayUsd: number;
@@ -34,7 +42,16 @@ export type TodayVM = {
   anomalies: OverviewVM['anomalies'];
   hourly: { hour: number; usd: number; projects: { name: string; usd: number; color: string }[] }[];
   projectFeatureMix: OverviewVM['projectFeatureMix'];
-  shipped: { prCount: number; commitCount: number; items: ShippedItem[]; knowledge?: ShippedKnowledge };
+  shipped: {
+    prCount: number;
+    /** Of prCount: merged today (the rest are open). */
+    mergedCount?: number;
+    /** Every PR merged today, latest first: items is cut to a few and puts open PRs first. */
+    merged?: Array<{ repo: string; number: number; title: string; at: string }>;
+    commitCount: number;
+    items: ShippedItem[];
+    knowledge?: ShippedKnowledge;
+  };
 };
 
 export function buildTodayVM(
@@ -197,14 +214,20 @@ export function buildTodayVM(
     .all() as Array<{ id: string }>).map((r) => r.id);
   const shipped = {
     prCount: prRows.length,
+    mergedCount: prRows.filter((p) => p.mergedAt !== null).length,
+    merged: prRows
+      .filter((p): p is typeof p & { mergedAt: string } => p.mergedAt !== null)
+      .map((p) => ({ repo: p.repo, number: p.n, title: p.title ?? `PR #${p.n}`, at: p.mergedAt })),
     commitCount: commitRows.length,
     knowledge: shippedKnowledge(db, todaySessionIds, commitRows.map((c) => ({ repo: c.repo, authoredAt: c.at }))),
     items: [
       ...prRows.map((p) => ({
         kind: 'pr' as const,
         title: p.title ?? `PR #${p.n}`,
-        state: p.state ?? undefined,
+        state: p.mergedAt !== null ? 'merged' : (p.state ?? undefined),
         at: p.mergedAt ?? '',
+        repo: p.repo,
+        number: p.n,
       })),
       ...commitRows.map((c) => ({ kind: 'commit' as const, title: c.subject ?? c.sha.slice(0, 8), at: c.at })),
     ].slice(0, SHIPPED_ITEMS_LIMIT),

@@ -40,6 +40,30 @@ export function inferred(html: string, how: string, opts: { inLink?: boolean } =
   return `<span class="hv hv-inferred"${focus} ${why(how)}>${html}<span class="sr-only"> (${escapeHtml(how)})</span></span>`;
 }
 
+/** A count in words, for a sentence or a heading: "2 PRs" when it's
+ *  complete, "at least 2 PRs (not all checked yet)" when some of it is still
+ *  to fetch, and a pill or a muted "no PRs on record" when nothing is known.
+ *  The reason sits on the note, as everywhere else. */
+export function countInWords(
+  n: number,
+  // `bare` names the thing without the verb, for "PRs not checked yet".
+  noun: { one: string; many: string; bare?: string },
+  unknown: Unknown | null,
+  // Starts a sentence: "At least 2…", "No PRs on record".
+  opts: { capital?: boolean } = {}
+): string {
+  const cap = (s: string) => (opts.capital ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+  const word = n === 1 ? noun.one : noun.many;
+  const bare = noun.bare ?? noun.many;
+  if (!unknown) return `${n} ${escapeHtml(word)}`;
+  if (unknown.kind === 'not-recorded') {
+    return n > 0 ? `${n} ${escapeHtml(word)}` : notRecorded(unknown.reason, cap(`no ${bare} on record`));
+  }
+  if (n === 0) return notFetched(unknown.reason, cap(`${bare} not checked yet`));
+  const note = `<span class="hv hv-note" tabindex="0" ${why(`Maybe more: ${unknown.reason}`)}>(not all checked yet)<span class="sr-only">: ${escapeHtml(unknown.reason)}</span></span>`;
+  return `${cap('at least')} ${n} ${escapeHtml(word)} ${note}`;
+}
+
 /** A count, honestly: the number when it's complete, a pill when nothing is
  *  known, the number plus "+?" when some of it is still to fetch. */
 export function honestCount(n: number, unknown: Unknown | null): string {

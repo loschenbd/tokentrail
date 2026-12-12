@@ -1883,6 +1883,9 @@ a.b-pill:hover { text-decoration: underline; }
 .cal-day b { font-family: var(--font-serif); font-weight: 500; font-size: 16px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cal-m { position: absolute; top: 6px; right: 8px; font-size: var(--size-caption); line-height: 1; font-variant-numeric: tabular-nums; }
 .cal-short { display: none; }
+/* $10k and up: whole thousands at every width (render/spend.ts amount). */
+.cal-big .cal-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.cal-big .cal-short { display: inline; }
 .cal-ahead { height: 30px; justify-content: flex-start; color: var(--color-ink-subtle); box-shadow: inset 0 0 0 1px var(--color-card-border); }
 td.cal-wk {
   display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 2px;

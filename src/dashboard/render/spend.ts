@@ -260,6 +260,13 @@ export function dollars(usd: number): string {
 /** A day's dollars, with a shorter form for narrow screens once it reaches four figures. */
 function amount(usd: number): SafeHtml {
   if (usd < 1000) return html`<b>${dollars(usd)}</b>`;
+  // From $10k the full figure fits a cell at no width, and even "$24.1k"
+  // spills on the narrowest phones: whole thousands everywhere, the exact
+  // figure kept for a screen reader and in the day's tip.
+  if (usd >= 10_000) {
+    const k = `$${Math.round(usd / 1000).toLocaleString('en-US')}k`;
+    return html`<b class="cal-big"><span class="cal-full">${dollars(usd)}</span><span class="cal-short" aria-hidden="true">${k}</span></b>`;
+  }
   const short = `$${(Math.round(usd / 100) / 10).toLocaleString('en-US')}k`;
   return html`<b><span class="cal-full">${dollars(usd)}</span><span class="cal-short" aria-hidden="true">${short}</span></b>`;
 }

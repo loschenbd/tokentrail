@@ -85,6 +85,10 @@ describe('the calendar as a chart', () => {
     const tips = marks(out);
     assert.equal(tips.length, 11);
     assert.deepEqual(tips[10]!.tip.rows, [['$10,510', 'so far today'], ['21', 'PRs merged']]);
+    // In the cell, from $10k: whole thousands at every width (the full figure
+    // overflows), the exact figure kept for a screen reader.
+    assert.match(out, /<b class="cal-big"><span class="cal-full">\$10,510<\/span><span class="cal-short" aria-hidden="true">\$11k<\/span><\/b>/);
+    assert.match(out, /<b><span class="cal-full">\$9,961<\/span><span class="cal-short" aria-hidden="true">\$10k<\/span><\/b>/, 'under $10k: the full figure where it fits');
   });
 });
 

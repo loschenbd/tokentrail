@@ -579,6 +579,21 @@ export type PrReceiptVM = {
   project: { projectKey: string; projectName: string } | null;
 };
 
+/** The sessions a PR's figure is cut from: those linked to the PR, and those
+ *  with commits on its branch. Spend's PR strip prices each PR from the same
+ *  sessions, so the strip and the PR's own page agree. */
+export function prSessionIds(db: DatabaseType.Database, repo: string, number: number): string[] {
+  const pr = db
+    .prepare(`SELECT MAX(head_branch) AS branch FROM session_prs WHERE repo = ? AND pr_number = ?`)
+    .get(repo, number) as { branch: string | null };
+  return (db
+    .prepare(
+      `SELECT session_id AS id FROM session_prs WHERE repo = ? AND pr_number = ?
+       UNION SELECT session_id FROM session_commits WHERE repo = ? AND branch = ?`
+    )
+    .all(repo, number, repo, pr.branch ?? '\u0000') as Array<{ id: string }>).map((r) => r.id);
+}
+
 export function buildPrReceipt(
   db: DatabaseType.Database,
   opts: { repo: string; number: number; featureKey?: string; days?: number }
@@ -591,16 +606,7 @@ export function buildPrReceipt(
     sessionIds = featureSessionIds(db, opts.featureKey, since!);
     assignment = featureShipping(db, sessionIds).assignment;
   } else {
-    // Sessions linked to the PR, and those with commits on its branch.
-    const pr = db
-      .prepare(`SELECT MAX(head_branch) AS branch FROM session_prs WHERE repo = ? AND pr_number = ?`)
-      .get(opts.repo, opts.number) as { branch: string | null };
-    sessionIds = (db
-      .prepare(
-        `SELECT session_id AS id FROM session_prs WHERE repo = ? AND pr_number = ?
-         UNION SELECT session_id FROM session_commits WHERE repo = ? AND branch = ?`
-      )
-      .all(opts.repo, opts.number, opts.repo, pr.branch ?? '\u0000') as Array<{ id: string }>).map((r) => r.id);
+    sessionIds = prSessionIds(db, opts.repo, opts.number);
   }
   if (sessionIds.length === 0) return null;
   const cut = spendBoundaries(db, sessionIds, assignment);

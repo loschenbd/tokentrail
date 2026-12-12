@@ -2036,3 +2036,61 @@ td.cal-wk b { font-family: var(--font-serif); font-weight: 500; font-size: 16px;
   .cal-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .cal-short { display: inline; }
 }
+
+/* The calendar beside the month's trail; the trail drops under it once the
+   calendar would get too narrow for four-figure days. */
+.spend-row { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--space-l); align-items: start; margin: 0 0 var(--space-l); }
+.spend-row > .card { margin: 0; }
+@media (max-width: 1180px) { .spend-row { grid-template-columns: minmax(0, 1fr); } }
+.month-trail { margin: 0 -4px; }
+/* Drawn 360 wide: kept near that, so its labels stay the size of the page's. */
+.month-trail-chart { max-width: 400px; }
+/* Under the calendar, the forecast note sits beside the chart, not below it. */
+@media (min-width: 701px) and (max-width: 1180px) {
+  .month-trail-card { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); column-gap: var(--space-l); align-items: end; }
+  .month-trail-card .cal-head { grid-column: 1 / -1; }
+}
+.mt-hit { fill: transparent; }
+.mt-hit:hover { fill: var(--color-hover-bg); }
+.mt-budget { stroke: var(--color-warm); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.day-trail-chart .mt-budget-l { font-weight: 500; fill: var(--color-warm-deep); }
+
+/* What each PR cost: a log scale, one row per standing in the cost per PR.
+   Positions are fractions (--p) of the track less a dot's width, so a dot at
+   either end stays whole. */
+.prs-card { margin: 0 0 var(--space-l); }
+.prs-strip { margin: 4px 0 0; }
+.prs-row { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 0 18px; align-items: center; }
+.prs-row + .prs-row { border-top: 1px solid var(--color-hairline); }
+.prs-row + .prs-axis { border-top: 0; }
+.prs-rl { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; }
+.prs-rl b { font-family: var(--font-serif); font-size: var(--size-body); font-weight: 500; color: var(--color-ink); }
+.prs-rl span { font-size: var(--size-caption); color: var(--color-ink-muted); }
+.prs-track { position: relative; height: 72px; }
+.prs-axis .prs-track { height: 22px; }
+.prs-track.prs-none { height: 30px; }
+.prs-tick, .prs-dot, .prs-med, .prs-lbl, .prs-axis .prs-track span { position: absolute; left: calc(7px + (100% - 14px) * var(--p)); }
+.prs-tick { top: 0; bottom: 0; width: 1px; background: var(--color-chart-grid); }
+.prs-dot {
+  top: calc(50% + var(--dy, 0px)); width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+  background: var(--c); box-shadow: 0 0 0 2px var(--color-card-bg);
+}
+.prs-dot::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
+.prs-dot:hover { z-index: 1; box-shadow: 0 0 0 2px var(--color-card-bg), 0 0 0 4px var(--color-ink); }
+.prs-med { top: 18px; bottom: 8px; width: 2px; margin-left: -1px; background: var(--color-ink); }
+.prs-med span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: var(--size-caption); font-style: normal; line-height: 1.3; color: var(--color-ink); white-space: nowrap; }
+.prs-lbl { top: calc(50% + 10px); transform: translateX(-50%); font-size: var(--size-caption); font-weight: 500; color: var(--color-ink); white-space: nowrap; }
+.prs-lbl[data-anchor="start"] { transform: translateX(-7px); }
+.prs-lbl[data-anchor="end"] { transform: translateX(calc(7px - 100%)); }
+.prs-axis .prs-track span { top: 3px; transform: translateX(-50%); font-size: var(--size-caption); color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
+.prs-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0 0; padding: 0; list-style: none; font-size: var(--size-caption); color: var(--color-ink-muted); }
+.prs-legend li { display: inline-flex; align-items: center; gap: 7px; }
+.prs-legend .sw { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.prs-card .trail-table td .muted { margin-left: 6px; }
+
+@media (max-width: 640px) {
+  /* The row's name and count sit above its track. */
+  .prs-row { grid-template-columns: minmax(0, 1fr); }
+  .prs-rl { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 0 0; }
+  .prs-axis .prs-rl { display: none; }
+}

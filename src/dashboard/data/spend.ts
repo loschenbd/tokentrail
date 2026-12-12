@@ -346,6 +346,50 @@ export function buildCalendar(
   };
 }
 
+// --- The month's trail -----------------------------------------------------------
+
+export type MonthTrailVM = {
+  /** YYYY-MM */
+  month: string;
+  /** Days in the month. */
+  days: number;
+  /** [day of the month, running total at its end], from [0, 0], through today or the month's last day. */
+  line: Array<[number, number]>;
+  totalUsd: number;
+  /** Today's day of the month, when the month is the current one. */
+  today: number | null;
+  /** Where the month is heading: only the current month has one. */
+  forecast: MonthForecast | null;
+  budgetUsd: number | null;
+};
+
+/** The calendar's month as a running total, with the masthead's forecast when the month is under way. */
+export function monthTrail(cal: CalendarVM, o: { forecast: MonthForecast | null; budgetUsd: number | null }): MonthTrailVM {
+  const line: Array<[number, number]> = [[0, 0]];
+  let cum = 0;
+  let today: number | null = null;
+  let days = 0;
+  for (const w of cal.weeks) {
+    for (const d of w.days) {
+      if (!d) continue;
+      days = Math.max(days, d.day);
+      if (d.usd === null) continue;
+      cum += d.usd;
+      line.push([d.day, round2(cum)]);
+      if (d.today) today = d.day;
+    }
+  }
+  return {
+    month: cal.month,
+    days,
+    line,
+    totalUsd: round2(cum),
+    today,
+    forecast: cal.current && today !== null ? o.forecast : null,
+    budgetUsd: o.budgetUsd && o.budgetUsd > 0 ? o.budgetUsd : null,
+  };
+}
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }

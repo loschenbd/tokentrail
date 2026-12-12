@@ -1,3 +1,4 @@
+import { COST_PER_PR_CAVEAT, type CostPerPr } from '../data/pr-receipts.js';
 import {
   CALENDAR_LEVELS,
   FORECAST_WEEKS,
@@ -5,16 +6,23 @@ import {
   type CalendarDay,
   type CalendarVM,
   type CalendarWeek,
+  type MonthTrailVM,
   type SpendHeadVM,
   type SpendWindow,
 } from '../data/spend.js';
+import type { PrStripVM, StripPr, StripRow } from '../data/spend-prs.js';
 import type { SourceScope } from '../data/scoped-rollup.js';
 import { money } from '../ui/day-trail-svg.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
+import { monthTrailSvg, near, nearRange } from '../ui/month-trail-svg.js';
 import { DELTA_FLOOR_USD } from './entity.js';
+import { prReceiptHref } from './receipt.js';
 
-// The top of Spend: a sentence for the window and where the month is
-// heading, the filter row, and the month as a calendar ledger.
+export { near };
+
+// Spend: a sentence for the window and where the month is heading, the
+// filter row, the month as a calendar ledger beside its running total, and
+// what each PR merged in the window cost.
 
 const SOURCE_NAMES: Record<SourceScope, string> = { all: 'All', claude: 'Claude Code', copilot: 'Copilot', cursor: 'Cursor' };
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -38,12 +46,6 @@ export function rangeLabel(from: string, to: string): string {
   if (from.slice(0, 7) === to.slice(0, 7)) return `${day(from)}–${day(to)} ${monthName(to.slice(0, 7))}`;
   const withYear = from.slice(0, 4) !== to.slice(0, 4);
   return `${day(from)} ${monthName(from.slice(0, 7), withYear)} – ${day(to)} ${monthName(to.slice(0, 7), withYear)}`;
-}
-
-/** A forecast is a rough figure: to the dollar under $100, the ten under $1,000, then the hundred. */
-export function near(usd: number): string {
-  const unit = usd < 100 ? 1 : usd < 1000 ? 10 : 100;
-  return money(Math.round(usd / unit) * unit);
 }
 
 function pct(share: number): string {
@@ -76,14 +78,31 @@ function headline(vm: SpendHeadVM): string {
   return first;
 }
 
-function deck(vm: SpendHeadVM, projectDays: number): SafeHtml {
+/**
+ * The window's merges, and what they cost when the cost per PR counts any:
+ * "9 PRs merged, at a median of $34 each." Only PRs merged long enough ago
+ * with no revert seen count, so a window of new PRs says none count yet.
+ */
+export function mergedSentence(merged: number, c: CostPerPr | null | undefined): string {
+  if (merged === 0) return 'No PRs merged.';
+  const n = `${merged.toLocaleString('en-US')} PR${merged === 1 ? '' : 's'} merged`;
+  if (!c) return `${n}.`;
+  if (c.prsCounted === 0 || c.medianUsd === null) return `${n}, none ${c.prsSettling > 0 ? 'yet ' : ''}counted in the cost per PR.`;
+  const usd = dollars(c.medianUsd);
+  if (c.prsCounted === merged) return merged === 1 ? `${n}, at ${usd}.` : `${n}, at a median of ${usd} each.`;
+  return c.prsCounted === 1
+    ? `${n}; the one that counts toward the cost per PR took ${usd}.`
+    : `${n}; the ${c.prsCounted} that count toward the cost per PR took a median of ${usd} each.`;
+}
+
+function deck(vm: SpendHeadVM, projectDays: number, perPr?: CostPerPr | null): SafeHtml {
   const parts: SafeHtml[] = [];
   if (vm.top) {
     const who = html`<a href="${`/project/${encodeURIComponent(vm.top.key)}?days=${projectDays}`}">${vm.top.name}</a>`;
     const s = vm.top.share;
     parts.push(s >= 0.995 ? html`${who} took all of it.` : s > 0.5 ? html`${who} took more than half.` : html`${who} took the most, ${pct(s)}.`);
   }
-  parts.push(html`${vm.merged === 0 ? 'No PRs' : `${vm.merged.toLocaleString('en-US')} PR${vm.merged === 1 ? '' : 's'}`} merged.`);
+  parts.push(html`${mergedSentence(vm.merged, perPr)}`);
   const f = vm.month.forecast;
   if (f) {
     const from = f.historyDays >= FORECAST_WEEKS * 7 ? `the last ${FORECAST_WEEKS} weeks` : `the ${f.historyDays} days so far`;
@@ -94,13 +113,13 @@ function deck(vm: SpendHeadVM, projectDays: number): SafeHtml {
   return html`${parts.map((p, i) => html`${i > 0 ? ' ' : ''}${p}`)}`;
 }
 
-/** The masthead. `projectDays` is the window in days, for the project link. */
-export function renderSpendHead(vm: SpendHeadVM, projectDays: number): SafeHtml {
+/** The masthead. `projectDays` is the window in days, for the project link; `perPr` the window's cost per PR. */
+export function renderSpendHead(vm: SpendHeadVM, projectDays: number, perPr?: CostPerPr | null): SafeHtml {
   const scope = vm.scope === 'all' ? null : html` · ${SOURCE_NAMES[vm.scope]}`;
   return html`<div class="mast spend-mast">
   <p class="meta">${rangeLabel(vm.from, vm.to)}${scope} <span class="est">estimated</span></p>
   <h1>${headline(vm)}</h1>
-  <p class="deck">${deck(vm, projectDays)}</p>
+  <p class="deck">${deck(vm, projectDays, perPr)}</p>
 </div>`;
 }
 
@@ -186,10 +205,17 @@ function weekCell(w: CalendarWeek): SafeHtml {
   return html`<td role="cell" class="cal-wk"><span class="cal-wk-l" aria-hidden="true">Week</span><b>${dollars(w.usd)}</b>${merged}${soFar}</td>`;
 }
 
-/** The masthead, the filter row under it, then the month's calendar. */
+/**
+ * The masthead and the filter row under it; the month's calendar beside its
+ * running total; then what each PR merged in the window cost.
+ */
 export function renderSpendTop(o: {
   head: SpendHeadVM;
   calendar: CalendarVM;
+  trail?: MonthTrailVM;
+  prs?: PrStripVM;
+  /** Why a budget the settings hold isn't drawn on the trail, if it isn't. */
+  budgetNote?: string | null;
   scopes: readonly SourceScope[];
   /** The calendar's month when it was asked for, so the filters keep it. */
   month: string | null;
@@ -197,9 +223,203 @@ export function renderSpendTop(o: {
   days: number;
 }): SafeHtml {
   const { head, calendar } = o;
-  return html`${renderSpendHead(head, o.days)}
+  const thisYear = head.to.slice(0, 4);
+  const cal = renderCalendar(calendar, { window: head.window, scope: head.scope, thisYear });
+  const row = o.trail
+    ? html`<div class="spend-row">${cal}${renderMonthTrail(o.trail, { thisYear, budgetNote: o.budgetNote ?? null })}</div>`
+    : cal;
+  return html`${renderSpendHead(head, o.days, o.prs?.cost)}
 ${renderSpendFilters({ window: head.window, scope: head.scope, scopes: o.scopes, month: o.month })}
-${renderCalendar(calendar, { window: head.window, scope: head.scope, thisYear: head.to.slice(0, 4) })}`;
+${row}
+${o.prs ? renderPrStrip(o.prs, { scope: head.scope }) : null}`;
+}
+
+// --- The month's trail -------------------------------------------------------------
+
+function ordinal(n: number): string {
+  const s = n % 100 >= 11 && n % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+  return `${n}${s}`;
+}
+
+/** What the trail shows, in a sentence, for screen readers. */
+export function monthTrailLabel(t: MonthTrailVM): string {
+  const name = monthName(t.month);
+  const budget = t.budgetUsd ? `, against a ${money(t.budgetUsd)} budget` : '';
+  if (t.today === null) return `${name}'s estimated spend, added up day by day: ${money(t.totalUsd)} by the ${ordinal(t.days)}${budget}.`;
+  const so = `Running total of ${name}'s estimated spend: ${money(t.totalUsd)} by the ${ordinal(t.today)}`;
+  if (!t.forecast) return `${so}${budget}.`;
+  const f = t.forecast;
+  return `${so}, heading for about ${near(f.usd)}, likely ${near(f.lowUsd)} to ${near(f.highUsd)}, by the ${ordinal(t.days)}${budget}.`;
+}
+
+export function renderMonthTrail(t: MonthTrailVM, o: { thisYear: string; budgetNote: string | null }): SafeHtml {
+  const name = monthName(t.month, t.month.slice(0, 4) !== o.thisYear);
+  const aside = t.budgetUsd ? html`<span class="cal-key">budget ${money(t.budgetUsd)}</span>` : null;
+  const notes: SafeHtml[] = [];
+  if (t.forecast) {
+    const from = t.forecast.historyDays >= FORECAST_WEEKS * 7 ? `your last ${FORECAST_WEEKS} weeks` : `the ${t.forecast.historyDays} days so far`;
+    notes.push(html`Forecast from ${from}, weekdays and weekends counted apart: likely ${nearRange(t.forecast.lowUsd, t.forecast.highUsd)}.`);
+  } else if (t.today !== null) {
+    notes.push(html`Too little history yet to forecast the month.`);
+  }
+  if (t.budgetUsd) notes.push(html`<a href="/settings#budget">Change the budget</a>`);
+  else if (o.budgetNote) notes.push(html`${o.budgetNote} <a href="/settings#budget">Budget settings</a>`);
+  else notes.push(html`<a href="/settings#budget">Set a monthly budget</a>`);
+  return html`<section class="card month-trail-card" id="month-trail" aria-labelledby="mt-h">
+  <div class="cal-head"><h2 class="label" id="mt-h">${name}’s trail</h2>${aside}</div>
+  <div class="month-trail">${raw(monthTrailSvg(t, { label: monthTrailLabel(t), monthName: monthName(t.month) }))}</div>
+  <p class="b-note">${notes.map((n, i) => html`${i > 0 ? ' ' : ''}${n}`)}</p>
+</section>`;
+}
+
+// --- What each PR cost ---------------------------------------------------------------
+
+const STRIP_ROWS: ReadonlyArray<{ row: StripRow; name: string }> = [
+  { row: 'counted', name: 'Counted' },
+  { row: 'settling', name: 'Settling' },
+  { row: 'left-out', name: 'Left out' },
+];
+
+/** "fernwood/atlas" → "atlas #209": the repo's last part, as the dashboard names projects. */
+function prName(p: StripPr): string {
+  return `${p.project.name} #${p.number}`;
+}
+
+function shortDate(ymd: string): string {
+  return new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+
+function standingText(p: StripPr, survivalDays: number): string {
+  const s = p.standing;
+  if (!s) return 'Left out: not shipped';
+  if (s.outcome === 'survived') return p.usd === null ? 'Not counted: no figure' : 'Counted';
+  if (s.outcome === 'settling') {
+    const when = s.daysIn === null ? '' : s.daysIn === 0 ? ', merged today' : `, merged ${s.daysIn} day${s.daysIn === 1 ? '' : 's'} ago`;
+    return `Settling${when}; counts after ${survivalDays} days`;
+  }
+  return s.outcome === 'reverted' ? 'Left out: reverted after merge' : 'Left out: a revert';
+}
+
+function colorOf(p: StripPr): string {
+  return p.project.slot ? `var(--series-${p.project.slot})` : 'var(--series-other)';
+}
+
+/** The 1, 2 or 5 times a power of ten at or under `v` (down) or at or over it (up). */
+function roundFigure(v: number, dir: 'down' | 'up'): number {
+  const p = 10 ** Math.floor(Math.log10(v));
+  const m = v / p;
+  const steps = [1, 2, 5, 10];
+  const pick = dir === 'down' ? [...steps].reverse().find((s) => s <= m + 1e-9)! : steps.find((s) => s >= m - 1e-9)!;
+  return Math.round(pick * p * 1e6) / 1e6;
+}
+
+/** A log scale from the round figure under the cheapest PR to the one over the dearest, ticked at 1, 2 and 5. */
+export function stripScale(values: readonly number[]): { pos: (v: number) => number; ticks: number[] } {
+  let lo = roundFigure(Math.min(...values), 'down');
+  let hi = roundFigure(Math.max(...values), 'up');
+  if (hi <= lo) {
+    lo = roundFigure(lo / 2, 'down');
+    hi = roundFigure(hi * 2, 'up');
+  }
+  const span = Math.log10(hi) - Math.log10(lo);
+  const pos = (v: number) => Math.min(1, Math.max(0, (Math.log10(v) - Math.log10(lo)) / span));
+  const mults = span > 3 ? [1] : [1, 2, 5];
+  const ticks: number[] = [];
+  for (let k = Math.floor(Math.log10(lo)); k <= Math.ceil(Math.log10(hi)); k++) {
+    for (const m of mults) {
+      const t = Math.round(m * 10 ** k * 1e6) / 1e6;
+      if (t >= lo - 1e-9 && t <= hi + 1e-9) ticks.push(t);
+    }
+  }
+  return { pos, ticks };
+}
+
+// Dots that would sit on each other step up and down a lane.
+const LANES = [0, -11, 11, -22, 22];
+const LANE_GAP = 0.025;
+
+export function renderPrStrip(s: PrStripVM, o: { scope: SourceScope }): SafeHtml | null {
+  if (!s.anyPrs) return null;
+  const range = rangeLabel(s.from, s.to);
+  const head = html`<div class="cal-head"><h2 class="label" id="prs-h">What each PR cost</h2><span class="cal-key">PRs merged ${range}, estimated</span></div>`;
+  if (s.prs.length === 0) {
+    return html`<section class="card prs-card" id="prs" aria-labelledby="prs-h">${head}<p class="muted">No PRs merged ${range}.</p></section>`;
+  }
+  const c = s.cost;
+  const priced = s.prs.filter((p) => p.usd !== null);
+  const unknown = s.prs.filter((p) => p.usd === null);
+  const parts: SafeHtml[] = [];
+
+  if (priced.length > 0) {
+    const { pos, ticks } = stripScale(priced.map((p) => p.usd!));
+    const top = priced[0]!;
+    const rows = STRIP_ROWS.map(({ row, name }) => {
+      const dots = priced.filter((p) => p.row === row).sort((a, b) => a.usd! - b.usd!);
+      if (dots.length === 0 && row !== 'counted') return null;
+      const sub =
+        row === 'counted'
+          ? dots.length === 0
+            ? 'none yet'
+            : dots.length === 1
+              ? `1 PR · ${dollars(dots[0]!.usd!)}`
+              : `${dots.length} PRs · median ${dollars(c.medianUsd ?? 0)}`
+          : row === 'settling'
+            ? `${dots.length} merged in the last ${c.survivalDays} days`
+            : `${dots.length} reverted, or a revert`;
+      const last = LANES.map(() => -1);
+      const marks = dots.map((p) => {
+        const x = pos(p.usd!);
+        let lane = last.findIndex((l) => x - l >= LANE_GAP);
+        if (lane < 0) lane = last.indexOf(Math.min(...last));
+        last[lane] = x;
+        const said = `${prName(p)} · ${dollars(p.usd!)}${p.title ? ` · ${p.title}` : ''}`;
+        return html`<a class="prs-dot" href="${prReceiptHref(p.repo, p.number)}" tabindex="-1" title="${said}" style="${`--p:${x.toFixed(4)};--dy:${LANES[lane]}px;--c:${colorOf(p)}`}"></a>`;
+      });
+      const median = row === 'counted' && dots.length > 1 && c.medianUsd !== null ? html`<i class="prs-med" style="${`--p:${pos(c.medianUsd).toFixed(4)}`}"><span>median</span></i>` : null;
+      const xTop = pos(top.usd!);
+      const label =
+        top.row === row
+          ? html`<span class="prs-lbl" data-anchor="${xTop > 0.75 ? 'end' : xTop < 0.25 ? 'start' : 'mid'}" style="${`--p:${xTop.toFixed(4)}`}">${prName(top)} · ${dollars(top.usd!)}</span>`
+          : null;
+      const track = html`<div class="prs-track${dots.length === 0 ? ' prs-none' : ''}">${ticks.map((t) => html`<i class="prs-tick" style="${`--p:${pos(t).toFixed(4)}`}"></i>`)}${median}${marks}${label}</div>`;
+      return html`<div class="prs-row" data-row="${row}"><div class="prs-rl"><b>${name}</b><span>${sub}</span></div>${track}</div>`;
+    });
+    const axis = html`<div class="prs-row prs-axis"><div class="prs-rl"></div><div class="prs-track">${ticks.map((t) => html`<span style="${`--p:${pos(t).toFixed(4)}`}">${money(t)}</span>`)}</div></div>`;
+    parts.push(html`<div class="prs-strip" aria-hidden="true">${rows}${axis}</div>`);
+
+    const seen = new Map<string, StripPr>();
+    for (const p of priced) if (!seen.has(p.project.key)) seen.set(p.project.key, p);
+    const legend = [...seen.values()].sort((a, b) => (a.project.slot ?? 99) - (b.project.slot ?? 99) || a.project.name.localeCompare(b.project.name));
+    parts.push(html`<ul class="legend prs-legend" aria-hidden="true">${legend.map((p) => html`<li><span class="sw" style="${`--c:${colorOf(p)}`}"></span>${p.project.name}</li>`)}</ul>`);
+  }
+
+  const note: string[] = [
+    `Each figure is session-joined: the estimated spend of the sessions that made the PR's commits, up to each commit and its merge${c.priceBasisText ? `, at ${c.priceBasisText}` : ''}.`,
+    `The cost per PR counts PRs merged ${c.survivalDays}+ days ago with no revert seen${c.prsCounted > 0 && c.medianUsd !== null ? `: here ${c.prsCounted === 1 ? `one, at ${dollars(c.medianUsd)}` : `a median of ${dollars(c.medianUsd)} over ${c.prsCounted}`}` : ''}.`,
+  ];
+  if (o.scope !== 'all') note.push(`A PR's figure counts every source: a PR has no single one.`);
+  if (c.prsCounted > 0) note.push(COST_PER_PR_CAVEAT);
+  parts.push(html`<p class="b-note">${note.join(' ')}</p>`);
+
+  if (unknown.length > 0) {
+    const one = unknown.length === 1;
+    parts.push(
+      html`<p class="b-note">${one ? '1 merged PR' : `${unknown.length} merged PRs`} had no session spend before ${one ? 'its' : 'their'} merge, so ${one ? 'it shows' : 'they show'} as unknown, not $0: ${unknown.map(
+        (p, i) => html`${i > 0 ? ', ' : ''}<a href="${prReceiptHref(p.repo, p.number)}">${prName(p)}</a>`
+      )}.</p>`
+    );
+  }
+
+  parts.push(html`<details class="trail-table"><summary>Show as a table</summary>
+    <table><caption class="sr-only">PRs merged ${range}, what each cost to make, estimated, and whether the cost per PR counts it</caption>
+      <thead><tr><th scope="col">PR</th><th scope="col">Merged</th><th scope="col" class="r">Cost</th><th scope="col">In the cost per PR</th></tr></thead>
+      <tbody>${s.prs.map(
+        (p) => html`<tr><td><a href="${prReceiptHref(p.repo, p.number)}">${prName(p)}</a>${p.title ? html` <span class="muted">${p.title}</span>` : null}</td><td>${shortDate(p.mergedOn)}</td><td class="r">${p.usd === null ? 'unknown' : dollars(p.usd)}</td><td>${standingText(p, c.survivalDays)}</td></tr>`
+      )}</tbody>
+    </table>
+  </details>`);
+
+  return html`<section class="card prs-card" id="prs" aria-labelledby="prs-h">${head}${parts}</section>`;
 }
 
 export function renderCalendar(cal: CalendarVM, o: { window: SpendWindow; scope: SourceScope; thisYear: string }): SafeHtml {

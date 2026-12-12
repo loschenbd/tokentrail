@@ -195,4 +195,26 @@ describe('tokentrail doctor (CLI)', () => {
     assert.equal(health.result.stale, false);
     assert.equal(health.result.issues[0].id, 'capture-stalled');
   });
+
+  test("the daemon's footprint, from its status file: a check in --json, a section in text", () => {
+    const env = isolated();
+    mkdirSync(env.TOKENTRAIL_SETTINGS_DIR, { recursive: true });
+    const write = (footprint: unknown) => writeFileSync(join(env.TOKENTRAIL_SETTINGS_DIR, 'status.json'), JSON.stringify({
+      schema: 'tokentrail.status.v1', writtenAt: new Date().toISOString(), pid: 1, version: null,
+      state: 'ok', label: 'Up to date', detail: null, issues: [], footprint,
+    }));
+    const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(repoRoot, 'src', 'index.ts'), 'doctor', ...args], {
+      cwd: repoRoot, encoding: 'utf8', timeout: 60_000, env,
+    });
+    write({ rssMb: 66, cpuPct: 0.12, windowMin: 10 });
+    const j = run(['--json']);
+    assert.equal(j.status, 0, j.stderr);
+    const fp = JSON.parse(j.stdout).checks.find((c: { id: string }) => c.id === 'footprint');
+    assert.deepEqual(fp, { id: 'footprint', status: 'ok', result: { rssMb: 66, cpuPct: 0.12, windowMin: 10 } });
+    assert.match(run([]).stdout, /\nFootprint\n  · The daemon: 66 MB of memory, 0\.12% of a core over the last 10 min/);
+
+    write(null);
+    const none = JSON.parse(run(['--json']).stdout).checks.find((c: { id: string }) => c.id === 'footprint');
+    assert.deepEqual(none, { id: 'footprint', status: 'skip', result: null }, 'its first minute');
+  });
 });

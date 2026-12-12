@@ -170,6 +170,23 @@ export const OUTCOME = {
   dark:  { shipped: '#69ae78', inFlight: '#2b703e', exploring: '#c57133' },
 } as const;
 
+// The Spend calendar: five shades of the accent's sage, least spent to most,
+// spaced evenly in OKLab lightness. Each step is at least dE 12 (light) or
+// 11 (dark) from the next, and the first still shows on the card (dE 7).
+// Each step names the ink its text wears, whichever of the mode's two inks
+// reads better; every one reaches 4.8:1, with room under the 4.5:1 floor.
+// tests/calendar-ramp.test.ts reruns the checks.
+export const CALENDAR = {
+  light: {
+    steps: ['#d9e6d8', '#aabea9', '#819a80', '#5d735c', '#3e4c3d'],
+    ink:   ['#2a2825', '#2a2825', '#2a2825', '#faf9f6', '#faf9f6'],
+  },
+  dark: {
+    steps: ['#2e352e', '#4b564a', '#798c78', '#98af96', '#bad2b9'],
+    ink:   ['#ebe8e2', '#ebe8e2', '#1a1917', '#1a1917', '#1a1917'],
+  },
+} as const;
+
 // Map a token camelCase key to its CSS custom-property name.
 // paper -> --color-paper, hoverBgStrong -> --color-hover-bg-strong.
 function cssVarName(key: string): string {
@@ -183,6 +200,7 @@ function colorVars(source: Record<string, string>, mode: 'light' | 'dark'): stri
     ...series.map((hex, i) => `    --series-${i + 1}: ${hex};`),
     `    --series-other: ${mode === 'light' ? SERIES.otherLight : SERIES.otherDark};`,
     ...Object.entries(OUTCOME[mode]).map(([k, v]) => `    ${cssVarName(k).replace('--color-', '--outcome-')}: ${v};`),
+    ...CALENDAR[mode].steps.map((hex, i) => `    --cal-${i + 1}: ${hex};\n    --cal-ink-${i + 1}: ${CALENDAR[mode].ink[i]};`),
   ].join('\n');
 }
 

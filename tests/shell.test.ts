@@ -154,28 +154,23 @@ describe('renderShell filter row', () => {
   });
 
   test('shown only where a window scopes the page', () => {
-    for (const tab of ['spend', 'feature', 'project'] as const) {
+    for (const tab of ['feature', 'project'] as const) {
       const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
       assert.match(html, /name="days"/, `window selector missing on ${tab}`);
     }
     // Today is one day, Settings has no time, receipts carry their window in
-    // the URL, and Findings, Limits and Welcome don't read one.
-    for (const tab of ['today', 'settings', 'receipt', 'findings', 'limits', 'welcome'] as const) {
+    // the URL, Findings, Limits and Welcome don't read one, and Spend draws
+    // its own row of window and source links.
+    for (const tab of ['spend', 'today', 'settings', 'receipt', 'findings', 'limits', 'welcome'] as const) {
       const html = renderShell({ title: 't', activeTab: tab, days: 30 }, '');
       assert.doesNotMatch(html, /name="days"/, `window selector leaked onto ${tab}`);
       assert.doesNotMatch(html, />Window</, `Window label leaked onto ${tab}`);
     }
   });
 
-  test('the Source picker joins the Window on Spend when there is a choice', () => {
-    const one = renderShell({ title: 't', activeTab: 'spend', days: 30, scope: 'all', scopes: ['all'] }, '');
-    assert.doesNotMatch(one, /name="source"/);
-    const two = renderShell({ title: 't', activeTab: 'spend', days: 90, scope: 'claude', scopes: ['all', 'claude'] }, '');
-    const filters = block(two, 'page-filters', 'div');
-    assert.match(filters, /<select id="source" name="source"[^>]*>[\s\S]*<option value="claude" selected>/);
-    // Each form carries the other's value so switching one keeps the other.
-    assert.match(filters, /<input type="hidden" name="days" value="90">/);
-    assert.match(filters, /<input type="hidden" name="source" value="claude">/);
+  test('the shell has no Source picker: Spend keeps its own', () => {
+    const html = renderShell({ title: 't', activeTab: 'spend', days: 90 }, '');
+    assert.doesNotMatch(html, /name="source"|page-filters/);
   });
 });
 

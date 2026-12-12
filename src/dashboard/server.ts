@@ -8,6 +8,8 @@ import { getDb } from '../db/db.js';
 import { buildOverview } from './data/overview.js';
 import { materializeScopedRollup, presentScopes, isSourceScope, type SourceScope } from './data/scoped-rollup.js';
 import { renderOverview } from './render/overview.js';
+import { buildCalendar, buildSpendHead, localYmd, parseCalendarMonth, parseSpendWindow, windowRange } from './data/spend.js';
+import { renderSpendTop } from './render/spend.js';
 import { escapeHtml, renderShell, type Crumb, type ShellOptions } from './render/shell.js';
 import { tokensCss } from './tokens.js';
 import { CLIENT_ENTRIES, clientEntryFor, devClientBundle } from './client-bundle.js';
@@ -199,10 +201,13 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   const sessionName = (title: string | null, copilot: boolean) =>
     title ? shortTitle(title, 60) : copilot ? 'Copilot session' : 'Session';
 
-  // Spend: any window of the ledger. Until phase 3 rebuilds it, this is the
-  // old Overview, which used to live at /.
+  // Spend: any window of the ledger. The masthead, filters and calendar sit
+  // on top; below them, until the rest is rebuilt, the old Overview.
   app.get('/spend', async (req, reply) => {
-    const days = parseDays(req.query, opts.defaultDays);
+    const query = (typeof req.query === 'object' && req.query !== null ? req.query : {}) as Record<string, unknown>;
+    const now = new Date();
+    const window = parseSpendWindow(query.days, opts.defaultDays);
+    const days = windowRange(window, now).days;
     const db = getDb();
     const scopes = presentScopes(db);
     // Requested harness scope, falling back to 'all' if absent/unknown or the
@@ -212,17 +217,23 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const requested = parseSource(req.query);
     const scope: SourceScope = requested && scopes.includes(requested) ? requested : 'all';
     const rollupTable = materializeScopedRollup(db, scope);
-    const vm = buildOverview({ db, days, hidden: hiddenProjectPatterns(), rollupTable });
+    const hidden = hiddenProjectPatterns();
+    const vm = buildOverview({ db, days, hidden, rollupTable });
+    // The budget sentence is about the calendar month, so only a budget
+    // whose cycle is the calendar month joins it.
+    const cfg = getConfig();
+    const budgetUsd = cfg.budgetCycleStartDay !== 1 ? null : scope === 'all' ? cfg.monthlyBudgetUsd : cfg.sourceBudgets[scope];
+    const head = buildSpendHead(db, { window, now, rollupTable, hidden, scope, budgetUsd, projects: vm.topProjects });
+    const month = parseCalendarMonth(query.month, now);
+    const calendar = buildCalendar(db, { month: month ?? localYmd(now).slice(0, 7), now, rollupTable, hidden });
     // Receipts are all-source, so a source-scoped total doesn't link to one.
     // "Running now" lists Claude Code sessions, so the Copilot and Cursor
     // views leave it out (no slot, so no refresh either).
     const live = scope === 'all' || scope === 'claude' ? runningHtml() : undefined;
-    const body = renderOverview(vm, { receiptDays: scope === 'all' ? days : undefined, running: live });
+    const rest = renderOverview(vm, { receiptDays: scope === 'all' ? days : undefined, running: live, ledger: head.hasData });
+    const body = head.hasData ? `${renderSpendTop({ head, calendar, scopes, month, days })}\n${rest}` : rest;
     reply.type('text/html; charset=utf-8');
-    return shell(
-      { title: 'Spend · Tokentrail', activeTab: 'spend', days, scope, scopes },
-      body
-    );
+    return shell({ title: 'Spend · Tokentrail', activeTab: 'spend', days }, body);
   });
 
   app.get<{ Params: { key: string } }>('/feature/:key', async (req, reply) => {

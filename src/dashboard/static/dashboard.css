@@ -208,12 +208,11 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   /* Single column: flatten both columns into one flow (display:contents) so
      cards from the main and side columns can be interleaved into a sensible
      mobile reading order via `order`, instead of "all main cards, then all
-     side cards". Order: headline total → budget → trend → burn paths →
-     this week → unattributed → worth a look → recent commits. */
+     side cards". Order: running now → budget → trend → burn paths →
+     this week → unattributed → findings → recent commits. */
   .layout { display: flex; flex-direction: column; gap: var(--space-l); }
   .main-col, .side-col { display: contents; }
-  .hero-card    { order: 1; }
-  .running-card { order: 1; }   /* right after the headline total (DOM order breaks the tie) */
+  .running-card { order: 1; }
   .today-layout .running-card { order: -1; }   /* Today on a phone: the live panel, then the trail */
   .budget-card  { order: 2; }
   .chart-card   { order: 3; }
@@ -1182,12 +1181,6 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   .page-filters { gap: var(--space-s); }
   .range-form { gap: 6px; min-width: 0; }
   .range-form select { padding: 3px 6px; font-size: var(--size-small); }
-  /* Source select truncates instead of forcing its own row. */
-  .source-form { min-width: 0; }
-  .source-form select {
-    max-width: 108px; min-width: 0;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
 
   /* Legend gets a 4th column for the mobile nav chevron. */
   .trend-legend-row { grid-template-columns: 14px 1fr auto auto; }
@@ -1941,4 +1934,105 @@ a.b-pill:hover { text-decoration: underline; }
   .track .step { font-size: var(--size-caption); padding-right: 6px; }
   .sp-tn { width: 2.2em; }
   .ent-folder { scroll-margin-top: 12px; }
+}
+
+/* ── Spend: the window in a sentence, the row of filters under it, and
+   the month as a calendar ledger. ────────────────────────────────── */
+.spend-mast .deck a { color: var(--color-sage-ink); }
+
+.spend-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 0 0 var(--space-l); }
+.seg-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.seg-label { font-size: var(--size-meta); color: var(--color-ink-muted); }
+.seg {
+  display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px;
+  background: var(--color-tab-back); box-shadow: inset 0 0 0 1px var(--color-card-border);
+}
+.seg a {
+  display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 7px;
+  font-size: var(--size-meta); color: var(--color-ink-muted); text-decoration: none; white-space: nowrap;
+}
+.seg a:hover { color: var(--color-ink); background: var(--color-hover-bg-mid); }
+.seg a[aria-current="true"] {
+  background: var(--color-card-bg); color: var(--color-ink);
+  box-shadow: inset 0 0 0 1px var(--color-card-border), var(--color-shadow-card);
+}
+
+.cal-card { margin: 0 0 var(--space-l); }
+.cal-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 0 12px; }
+.cal-head h2 { margin: 0; }
+.cal-nav { display: inline-flex; gap: 2px; }
+.cal-nav a {
+  display: inline-flex; align-items: center; min-height: 32px; padding: 0 8px; border-radius: 6px;
+  font-size: var(--size-meta); color: var(--color-sage-ink); text-decoration: none;
+}
+.cal-nav a:hover { background: var(--color-hover-bg); }
+.cal-key { margin-left: auto; font-size: var(--size-caption); color: var(--color-ink-muted); }
+
+/* A real table, laid out as grids: the roles in the markup keep it a table
+   for screen readers once its rows stop being table rows. */
+.cal { display: block; width: 100%; border-collapse: separate; border-spacing: 0; }
+.cal thead, .cal tbody { display: block; }
+.cal tr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)) 11rem; gap: 4px; }
+.cal tbody tr { margin-top: 4px; }
+.cal th {
+  padding: 0 4px 2px; text-align: left; font-family: var(--font-serif); font-weight: 400;
+  font-size: var(--size-meta); color: var(--color-ink-muted);
+}
+.cal th abbr { text-decoration: none; }
+.cal th.cal-wk { text-align: right; }
+.cal td { min-width: 0; }
+.cal-day {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between;
+  height: 66px; padding: 6px 8px; border-radius: 8px; color: var(--color-ink);
+  box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+.cal-day[data-level="1"] { background: var(--cal-1); color: var(--cal-ink-1); box-shadow: none; }
+.cal-day[data-level="2"] { background: var(--cal-2); color: var(--cal-ink-2); box-shadow: none; }
+.cal-day[data-level="3"] { background: var(--cal-3); color: var(--cal-ink-3); box-shadow: none; }
+.cal-day[data-level="4"] { background: var(--cal-4); color: var(--cal-ink-4); box-shadow: none; }
+.cal-day[data-level="5"] { background: var(--cal-5); color: var(--cal-ink-5); box-shadow: none; }
+/* Today: a ring in the ink with a card-coloured line inside it, so it shows
+   on the palest step and the darkest alike, and stays inside its own cell. */
+.cal-day[aria-current="date"] { box-shadow: inset 0 0 0 2px var(--color-ink), inset 0 0 0 3px var(--color-card-bg); }
+.cal-n { font-size: var(--size-caption); line-height: 1; }
+.cal-day b { font-family: var(--font-serif); font-weight: 500; font-size: 16px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cal-m { position: absolute; top: 6px; right: 8px; font-size: var(--size-caption); line-height: 1; font-variant-numeric: tabular-nums; }
+.cal-short { display: none; }
+.cal-ahead { height: 30px; justify-content: flex-start; color: var(--color-ink-subtle); box-shadow: inset 0 0 0 1px var(--color-card-border); }
+td.cal-wk {
+  display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 2px;
+  padding-right: 4px; text-align: right; font-size: var(--size-caption); color: var(--color-ink-muted);
+}
+td.cal-wk b { font-family: var(--font-serif); font-weight: 500; font-size: 16px; font-variant-numeric: tabular-nums; color: var(--color-ink); }
+.cal-wk .up { color: var(--color-warm-deep); }
+.cal-wk .down { color: var(--color-sage-ink); }
+.cal-wk-l { display: none; }
+.cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 0; font-size: var(--size-caption); color: var(--color-ink-muted); }
+.cal-legend i { width: 22px; height: 10px; border-radius: 2px; }
+.cal-legend i[data-level="1"] { background: var(--cal-1); }
+.cal-legend i[data-level="2"] { background: var(--cal-2); }
+.cal-legend i[data-level="3"] { background: var(--cal-3); }
+.cal-legend i[data-level="4"] { background: var(--cal-4); }
+.cal-legend i[data-level="5"] { background: var(--cal-5); }
+
+@media (max-width: 640px) {
+  /* Each control is a full-width row of equal parts, a label above it; a
+     long label wraps inside its own part rather than the row wrapping. */
+  .spend-filters { flex-direction: column; align-items: stretch; gap: 12px; }
+  .seg-group { display: grid; gap: 6px; }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .seg a { justify-content: center; min-height: 44px; padding: 2px 4px; text-align: center; white-space: normal; line-height: 1.15; }
+  .cal td.cal-wk.cal-wk-ahead { display: none; }
+  .cal tr { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+  .cal th { padding: 0 2px 2px; font-size: var(--size-caption); }
+  .cal th.cal-wk { display: none; }
+  /* The week's total drops under its days, as a line of its own. */
+  .cal td.cal-wk { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 10px; padding: 2px 2px 6px; }
+  .cal-wk-l { display: inline; margin-right: auto; }
+  .cal-day { height: 50px; padding: 4px; border-radius: 6px; }
+  .cal-day b { font-size: 12px; }
+  .cal-m { top: 4px; right: 4px; }
+  .cal-ahead { height: 26px; }
+  .cal-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .cal-short { display: inline; }
 }

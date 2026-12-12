@@ -5,17 +5,17 @@ import type { SessionPageVM, SessionTrack, SessionTurn } from '../data/session-p
 import { idleText } from '../data/session-trail.js';
 import type { TokenKind } from '../data/token-kinds.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
+import { columns, figures as figureStrip, folder, masthead as entityMasthead, track, type FolderTab, type Step } from './entity.js';
 import { notRecorded } from './honest.js';
 import { receiptQuery, renderAttribution, renderCalls, renderSlices, sessionCallsNotes, shortTitle, tokens, usd } from './receipt.js';
 import { renderRailFindings } from './today-rail.js';
 import { renderTurnChart } from './turn-chart.js';
 
-// One session: its title and first prompt, what it led to, its figures, how
-// its cost built up turn by turn, then folder tabs (its turns, its calls with
-// their trail, how it was attributed) beside a rail that says where the cost
-// went, what it counted toward and what's worth a look. The tabs are links
-// (?tab=…#detail), so the page works without script and a sheet can be
-// bookmarked; only the open sheet is drawn.
+// One session, on the entity template (render/entity.ts): its title and
+// first prompt, what it led to, its figures, how its cost built up turn by
+// turn, then folder tabs (its turns, its calls with their trail, how it was
+// attributed) beside a rail that says where the cost went, what it counted
+// toward and what's worth a look.
 
 export const SESSION_TABS = ['turns', 'calls', 'attribution'] as const;
 export type SessionTab = (typeof SESSION_TABS)[number];
@@ -59,7 +59,8 @@ export function sessionTitle(page: SessionPageVM): string | null {
 }
 
 export function renderSessionPage(v: SessionPageView): string {
-  return html`<div class="sp-page">
+  const here = `/session/${encodeURIComponent(v.page.sessionId)}`;
+  return html`<div class="ent-page">
   ${masthead(v.page)}
   ${figures(v.page)}
   ${raw(renderTurnChart(v.page, {
@@ -67,19 +68,10 @@ export function renderSessionPage(v: SessionPageView): string {
     tableHref: tabHref(v, 'turns', { order: 'time', all: '1' }),
     filtered: Boolean(v.receipt.filter),
   }))}
-  <div class="layout">
-    <div class="main-col">
-      <section class="sp-folder" id="detail" aria-label="Session detail">
-        ${tabs(v)}
-        <div class="fsheet">${sheet(v)}</div>
-      </section>
-    </div>
-    <div class="side-col">
-      ${kinds(v.page)}
-      ${counted(v.page)}
-      ${v.page.findings.items.length > 0 ? raw(renderRailFindings(v.page.findings, { sessionId: v.page.sessionId })) : null}
-    </div>
-  </div>
+  ${columns(
+    [folder('Session detail', tabs(v), tabNote(v), sheet(v))],
+    [kinds(v.page), counted(v.page), v.page.findings.items.length > 0 ? raw(renderRailFindings(v.page.findings, { here })) : null]
+  )}
 </div>`.value;
 }
 
@@ -94,14 +86,12 @@ function masthead(p: SessionPageVM): SafeHtml {
   const who = p.copilot ? 'Copilot session' : 'Session';
   const where = p.head.projectName ? ` in ${p.head.projectName}` : '';
   const basis = p.copilot ? 'estimated from the recorded cost' : 'estimated at list prices';
-  return html`<div class="mast sp-mast">
-  <div class="sp-mast-text">
-    <p class="meta">${who}${where}, ${span(p.head.firstAt, p.head.lastAt)} <span class="est">${basis}</span></p>
-    <h1>${h1}</h1>
-    ${deck(prompt, Boolean(p.head.aiTitle))}
-  </div>
-  ${track(p.track)}
-</div>`;
+  return entityMasthead({
+    meta: html`${who}${where}, ${span(p.head.firstAt, p.head.lastAt)} <span class="est">${basis}</span>`,
+    title: h1,
+    deck: deck(prompt, Boolean(p.head.aiTitle)),
+    track: p.track ? track(trackSteps(p.track)) : null,
+  });
 }
 
 /** The first prompt under the title: in full behind a disclosure when it's
@@ -132,8 +122,6 @@ function hhmm(d: Date): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-type Step = { state: 'done' | 'now' | 'todo'; text: SafeHtml };
-
 /** Branch → commits → PR → merged, each step done, under way, or not yet. */
 export function trackSteps(t: SessionTrack): Step[] {
   const steps: Step[] = [];
@@ -155,13 +143,6 @@ export function trackSteps(t: SessionTrack): Step[] {
   return steps;
 }
 
-function track(t: SessionTrack | null): SafeHtml | null {
-  if (!t) return null;
-  return html`<ol class="track" aria-label="What it led to">${trackSteps(t).map(
-    (s) => html`<li class="${`step ${s.state}`}"><span class="sr-only">${s.state === 'done' ? 'Done: ' : s.state === 'now' ? 'Under way: ' : 'Not yet: '}</span>${s.text}</li>`
-  )}</ol>`;
-}
-
 // --- Figures ------------------------------------------------------------------
 
 const ORDINAL = ['', 'the', '2nd', '3rd', '4th', '5th'];
@@ -172,20 +153,20 @@ function figures(p: SessionPageVM): SafeHtml {
   const pauses = f.pauses === 0 ? 'no pause over 5 min' : `${f.pauses} ${f.pauses === 1 ? 'pause' : 'pauses'} over 5 min`;
   const runs = f.agentRuns === 0 ? 'no subagents' : `plus ${f.agentRuns} subagent ${f.agentRuns === 1 ? 'run' : 'runs'}`;
   const turns = f.turns === null
-    ? html`<div class="fig"><span class="k">Calls</span><b>${f.calls.toLocaleString('en-US')}</b><em>${f.agentRuns === 0 ? 'no subagents' : `${f.agentRuns} subagent ${f.agentRuns === 1 ? 'run' : 'runs'}`}; prompts not on record</em></div>`
-    : html`<div class="fig"><span class="k">Turns</span><b>${f.turns.toLocaleString('en-US')}</b><em>${runs}</em></div>`;
+    ? { k: 'Calls', v: f.calls.toLocaleString('en-US'), note: `${f.agentRuns === 0 ? 'no subagents' : `${f.agentRuns} subagent ${f.agentRuns === 1 ? 'run' : 'runs'}`}; prompts not on record` }
+    : { k: 'Turns', v: f.turns.toLocaleString('en-US'), note: runs };
   const rebuilt = f.lapsed > 0
     ? html`<span class="up">${usd(f.lapsedUsd)}</span> rewriting a lapsed cache`
     : f.rebuilds > 0
       ? html`none after a pause`
       : html`the cache held throughout`;
-  return html`<section class="figs sp-figs" aria-label="Session figures">
-  <div class="fig"><span class="k">Cost</span><b>${usd(f.usd)}</b><em>${rank}</em></div>
-  <div class="fig"><span class="k">Active</span><b>${duration(f.activeMs)}</b><em>of ${duration(f.spanMs)}; ${pauses}</em></div>
-  ${turns}
-  <div class="fig"><span class="k">Cache hit</span><b>${f.cacheHit === null ? '—' : html`${Math.round(f.cacheHit * 100)}<small>%</small>`}</b><em>of input tokens read from cache</em></div>
-  <div class="fig"><span class="k">Rebuilds</span><b>${f.rebuilds.toLocaleString('en-US')}</b><em>${rebuilt}</em></div>
-</section>`;
+  return figureStrip('Session figures', [
+    { k: 'Cost', v: usd(f.usd), note: rank },
+    { k: 'Active', v: duration(f.activeMs), note: `of ${duration(f.spanMs)}; ${pauses}` },
+    turns,
+    { k: 'Cache hit', v: f.cacheHit === null ? '—' : html`${Math.round(f.cacheHit * 100)}<small>%</small>`, note: 'of input tokens read from cache' },
+    { k: 'Rebuilds', v: f.rebuilds.toLocaleString('en-US'), note: rebuilt },
+  ]);
 }
 
 /** "3h 28m", "42m", "<1m". */
@@ -203,7 +184,7 @@ function tabHref(v: SessionPageView, tab: SessionTab, extra: Record<string, stri
   return `${receiptQuery(v.receipt.filter?.query ?? {}, { tab, ...extra })}#detail`;
 }
 
-function tabs(v: SessionPageView): SafeHtml {
+function tabs(v: SessionPageView): FolderTab[] {
   const r = v.receipt;
   const turns = v.page.turns ? v.page.turns.filter((t) => t.n > 0).length : null;
   const items: Array<[SessionTab, string, number | null]> = [
@@ -211,16 +192,17 @@ function tabs(v: SessionPageView): SafeHtml {
     ['calls', 'Calls', r.filter ? r.shownCalls : r.sessionCalls],
     ['attribution', 'Attribution', null],
   ];
-  const strip = items.map(([t, text, n]) => html`<a class="ftab" href="${tabHref(v, t)}"${t === v.tab ? raw(' aria-current="page"') : ''}>${text}${n !== null ? html` <span class="n">${n.toLocaleString('en-US')}</span>` : null}</a>`);
-  let note: SafeHtml | null = null;
+  return items.map(([t, text, n]) => ({ href: tabHref(v, t), text, n, current: t === v.tab }));
+}
+
+function tabNote(v: SessionPageView): SafeHtml | null {
   if (v.tab === 'turns') {
-    note = v.order === 'cost'
-      ? html`<span class="ftabs-note">Most expensive first · <a href="${tabHref(v, 'turns', { order: 'time', ...(v.all ? { all: '1' } : {}) })}">in order</a></span>`
-      : html`<span class="ftabs-note">In order · <a href="${tabHref(v, 'turns', v.all ? { all: '1' } : {})}">most expensive first</a></span>`;
-  } else if (v.tab === 'calls') {
-    note = html`<span class="ftabs-note">Oldest first · open one for its rate and transcript</span>`;
+    return v.order === 'cost'
+      ? html`Most expensive first · <a href="${tabHref(v, 'turns', { order: 'time', ...(v.all ? { all: '1' } : {}) })}">in order</a>`
+      : html`In order · <a href="${tabHref(v, 'turns', v.all ? { all: '1' } : {})}">most expensive first</a>`;
   }
-  return html`<nav class="ftabs" aria-label="Session views"><div class="ftabs-strip">${strip}</div>${note}</nav>`;
+  if (v.tab === 'calls') return html`Oldest first · open one for its rate and transcript`;
+  return null;
 }
 
 function sheet(v: SessionPageView): SafeHtml {

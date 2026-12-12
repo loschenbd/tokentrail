@@ -12,6 +12,7 @@ import {
   turnChartSvg,
   turnFocus,
   turnLayout,
+  turnRows,
   turnSpoken,
   type TurnChartPayload,
   type TurnLayout,
@@ -76,8 +77,8 @@ function main(): void {
       tip.hidden = true;
       return;
     }
-    const row = document.getElementById(`turn-${p.turns[sel].n}`);
-    if (row) row.classList.add('is-focus');
+    // The turn's row and the subagent rows under it light together.
+    for (const r of turnRows(document.getElementById(`turn-${p.turns[sel].n}`))) r.classList.add('is-focus');
     tip.innerHTML = turnCardHtml(p, sel, mode === 'pinned' ? hrefOf(sel) : null);
     tip.hidden = false;
     place();

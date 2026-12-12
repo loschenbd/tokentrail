@@ -52,8 +52,10 @@ export function findingValue(f: RailFinding): string {
  * look here", and a finding's link to that same session is left off: you're
  * on it.
  */
-export function renderRailFindings(f: RailFindings, opts: { sessionId?: string } = {}): string {
-  const here = opts.sessionId ? `/session/${encodeURIComponent(opts.sessionId)}` : null;
+/** `here`: the page's own path when the rail is a session's, feature's or
+ *  project's; its findings then don't link back to it. */
+export function renderRailFindings(f: RailFindings, opts: { here?: string } = {}): string {
+  const here = opts.here ?? null;
   const title = here ? 'Worth a look here' : 'Findings';
   const aside = f.active === 0 || here
     ? ''

@@ -119,6 +119,23 @@ describe('buildRailFindings', () => {
     assert.equal(f.items[2]!.sessions, 1);
   });
 
+  test("a feature's or project's page keeps the findings on its features or its sessions", () => {
+    const db = findingsDb();
+    seedFinding(db, { feature: 'offline-maps', reason: 'on the feature' });
+    seedFinding(db, { session: 's-own', reason: 'its own session' });
+    seedFinding(db, { kind: 'cache_rebuild', sessions: ['s-elsewhere', 's-own'], reason: 'one of several sessions' });
+    seedFinding(db, { feature: 'saved-searches', reason: 'another feature' });
+    seedFinding(db, { session: 's-other', reason: 'another session' });
+    seedFinding(db, { kind: 'meter_drift', reason: 'the meter' });
+    const reasons = (within: { featureKeys: string[]; sessionIds: string[] }) =>
+      buildRailFindings(db, { now: NOW, within }).items.map((i) => i.reason).sort();
+    assert.deepEqual(reasons({ featureKeys: ['offline-maps'], sessionIds: ['s-own'] }), ['its own session', 'on the feature', 'one of several sessions']);
+    assert.deepEqual(reasons({ featureKeys: ['offline-maps'], sessionIds: [] }), ['on the feature']);
+    // Nothing to keep: nothing kept, not everything.
+    assert.deepEqual(reasons({ featureKeys: [], sessionIds: [] }), []);
+    assert.equal(buildRailFindings(db, { now: NOW, within: { featureKeys: [], sessionIds: [] } }).active, 0);
+  });
+
   test('hidden projects keep their findings off Today too', () => {
     const db = findingsDb();
     db.prepare(`INSERT INTO feature_rollups (id, date, feature_key, feature_name, repo, total_cost_usd)

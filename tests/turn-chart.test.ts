@@ -20,6 +20,7 @@ import {
   turnChartSvg,
   turnFocus,
   turnLayout,
+  turnRows,
   turnSpoken,
 } from '../src/dashboard/ui/turn-chart-svg.js';
 
@@ -407,5 +408,31 @@ describe('the turn chart’s card on the page', () => {
     assert.equal(page.turns, null);
     assert.equal(turnChartPayload(page, ''), null);
     assert.equal(renderTurnChart(page, opts), '');
+  });
+});
+
+describe('the rows a turn in focus lights', () => {
+  // A stand-in for the Turns table's rows: just what turnRows reads.
+  type Row = { name: string; nextElementSibling: Row | null; classList: { contains(c: string): boolean } };
+  const rows = (...specs: string[]): Row[] => {
+    const out: Row[] = specs.map((s) => {
+      const [name, cls] = s.split('.');
+      return { name: name!, nextElementSibling: null, classList: { contains: (c: string) => c === cls } };
+    });
+    out.forEach((r, i) => { r.nextElementSibling = out[i + 1] ?? null; });
+    return out;
+  };
+
+  test('its own row and the subagent rows under it, up to the next turn', () => {
+    const t = rows('turn-1', 'wf.sp-agent', 'task.sp-agent', 'turn-2', 'other.sp-agent');
+    assert.deepEqual(turnRows(t[0]!).map((r) => r.name), ['turn-1', 'wf', 'task']);
+    assert.deepEqual(turnRows(t[3]!).map((r) => r.name), ['turn-2', 'other']);
+  });
+
+  test('a turn with no subagents is its row alone; no row, nothing', () => {
+    const t = rows('turn-1', 'turn-2.sp-agent');
+    assert.deepEqual(turnRows(rows('turn-1', 'turn-2')[0]!).map((r) => r.name), ['turn-1']);
+    assert.deepEqual(turnRows(t[1]!).map((r) => r.name), ['turn-2']);
+    assert.deepEqual(turnRows(null), []);
   });
 });

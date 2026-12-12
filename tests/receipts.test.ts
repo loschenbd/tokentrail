@@ -252,18 +252,23 @@ describe('receipt formatting', () => {
 
 describe('costs link to their receipts', () => {
   test('feature page: the total, each session and each PR', () => {
-    const html = renderFeature(buildFeatureDetail(db, { featureKey: 'faster-search', days: 30 })!, { days: 30 });
+    const vm = buildFeatureDetail(db, { featureKey: 'faster-search', days: 30 })!;
+    const html = renderFeature(vm, { days: 30 });
     assert.match(html, /<a class="receipt-link" href="\/receipt\/feature\/faster-search\?days=30"/);
-    assert.match(html, /href="\/session\/s1\?feature=faster-search&amp;days=30"/);
+    assert.match(renderFeature(vm, { days: 30, tab: 'sessions' }), /href="\/session\/s1\?feature=faster-search&amp;days=30"/);
     // The PR row is a GitHub link, so its cost is a routed span, not a nested link.
     assert.match(html, /<span class="receipt-link fp-pr-cost" role="link" tabindex="0" data-receipt="\/receipt\/pr\?repo=me%2Fapp&amp;n=9&amp;feature=faster-search&amp;days=30"/);
     assert.doesNotMatch(html, /<a [^>]*fp-pr-row[^>]*>(?:(?!<\/a>).)*<a /s);
   });
 
   test('project page and project rows', () => {
-    const html = renderProject(buildProjectDetail(db, { projectKey: 'repo:me/app', days: 30 })!);
+    const vm = buildProjectDetail(db, { projectKey: 'repo:me/app', days: 30 })!;
+    const html = renderProject({ vm, tab: 'features', all: false, findings: { items: [], active: 0, fresh: 0 } });
     assert.match(html, /href="\/receipt\/project\/repo%3Ame%2Fapp\?days=30"/);
     assert.match(html, /data-receipt="\/receipt\/feature\/faster-search\?days=30"/);
+    // Its sessions open their receipts; its merged PRs, theirs.
+    assert.match(renderProject({ vm, tab: 'sessions', all: false, findings: { items: [], active: 0, fresh: 0 } }), /href="\/session\/s1"/);
+    assert.match(renderProject({ vm, tab: 'prs', all: false, findings: { items: [], active: 0, fresh: 0 } }), /href="\/receipt\/pr\?repo=me%2Fapp&amp;n=9&amp;days=30"/);
     const rows = renderProjectRows([{ key: 'repo:me/app', name: 'app', totalUsd: 34, pct: 100, featureCount: 2, color: '#000' }], { days: 7 });
     assert.match(rows, /href="\/receipt\/project\/repo%3Ame%2Fapp\?days=7"/);
     assert.doesNotMatch(renderProjectRows([{ key: 'repo:me/app', name: 'app', totalUsd: 34, pct: 100, featureCount: 2, color: '#000' }]), /receipt/);

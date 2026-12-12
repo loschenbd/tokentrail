@@ -26,6 +26,8 @@ import { TranscriptLocator } from '../src/services/transcripts.js';
 
 const UNKIND = /abandon|\bwaste/i;
 const BASIS = /API list prices on the day of use|recorded cost/;
+// The feature page's cost-per-PR figure.
+const PER_PR = /<span class="k">Per PR<\/span>/;
 
 const roots: string[] = [];
 const savedConfig = process.env.TOKENTRAIL_CONFIG;
@@ -83,7 +85,7 @@ describe('the demo holds every PR standing', () => {
 });
 
 describe('a cost per PR never shows without its method, price basis and coverage', () => {
-  test('feature pages: the median chip comes with its label line', () => {
+  test('feature pages: the Per PR figure comes with its label line', () => {
     let chips = 0;
     for (const key of featureKeys()) {
       const vm = buildFeatureDetail(db, { featureKey: key, days: DAYS });
@@ -91,9 +93,9 @@ describe('a cost per PR never shows without its method, price basis and coverage
       const html = renderFeature(vm, { days: DAYS });
       assert.doesNotMatch(html, UNKIND, key);
       assert.doesNotMatch(html, /\/ merged PR/, `${key}: the old total ÷ count chip`);
-      if (!/median \/ PR/.test(html)) continue;
+      if (!PER_PR.test(html)) continue;
       chips++;
-      const line = html.match(/<div class="fp-note fp-per-pr">([^<]*)<\/div>/)?.[1] ?? '';
+      const line = html.match(/<p class="b-note">(Per PR: [^<]*)<\/p>/)?.[1] ?? '';
       assert.match(line, /merged 14\+ days ago with no revert seen/, key);
       assert.match(line, /session-joined/, key);
       assert.match(line, BASIS, key);
@@ -107,7 +109,7 @@ describe('a cost per PR never shows without its method, price basis and coverage
     const ranking = buildFeatureDetail(db, { featureKey: 'rank-search-results-by-recency', days: DAYS })!;
     assert.equal(ranking.costPerPr?.prsReverted, 1);
     assert.equal(ranking.costPerPr?.medianUsd, null);
-    assert.doesNotMatch(renderFeature(ranking, { days: DAYS }), /median \/ PR/);
+    assert.doesNotMatch(renderFeature(ranking, { days: DAYS }), PER_PR);
     const saved = buildFeatureDetail(db, { featureKey: 'saved-searches', days: DAYS })!;
     assert.equal(saved.costPerPr?.prsSettling, 1);
     assert.equal(saved.costPerPr?.medianUsd, null);

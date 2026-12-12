@@ -12,7 +12,7 @@ import { escapeHtml, renderShell, type Crumb, type ShellOptions } from './render
 import { tokensCss } from './tokens.js';
 import { CLIENT_ENTRIES, clientEntryFor, devClientBundle } from './client-bundle.js';
 import { buildFeatureDetail, windowCoveringFeature } from './data/feature.js';
-import { renderFeature } from './render/feature.js';
+import { featureTab, renderFeature } from './render/feature.js';
 import { buildProjectDetail } from './data/project.js';
 import { buildRunning, observeCacheReport, type CacheReport } from './data/running.js';
 import { buildRailFindings, prCosts } from './data/today-rail.js';
@@ -20,7 +20,7 @@ import { buildWhatItBuilt } from './data/what-it-built.js';
 import { renderRunning } from './render/running.js';
 import { buildSessionTrail } from './data/session-trail.js';
 import { renderSessionTrail } from './render/session-trail.js';
-import { renderProject } from './render/project.js';
+import { projectTab, renderProject } from './render/project.js';
 import { buildWorthALook } from './data/worth-a-look.js';
 import { renderWorthALook } from './render/worth-a-look.js';
 import { renderMeter } from './render/meter.js';
@@ -242,12 +242,28 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         '<div class="card"><div class="hero">Not found</div><div class="muted">No feature with this key has any recorded spend.</div></div>'
       );
     }
-    const body = renderFeature(vm, wider ? { widenedFrom: asked, days } : { days });
+    const q = (typeof req.query === 'object' && req.query !== null ? req.query : {}) as Record<string, unknown>;
+    // What's worth a look on this feature or in its sessions.
+    const findings = buildRailFindings(getDb(), {
+      hidden: hiddenProjectPatterns(),
+      muted: mutedAnomalyKinds(),
+      within: { featureKeys: [vm.featureKey], sessionIds: vm.sessions.map((s) => s.sessionId) },
+    });
+    const body = renderFeature(vm, {
+      days,
+      ...(wider ? { widenedFrom: asked } : {}),
+      tab: featureTab(q.tab),
+      all: q.all === '1',
+      findings,
+    });
+    // Spend › its project › this feature.
+    const crumbs: Crumb[] = [spendCrumb(days)];
+    if (vm.project && !vm.project.projectKey.startsWith('__') && vm.project.projectName !== vm.featureName) {
+      crumbs.push({ label: vm.project.projectName, href: `/project/${encodeURIComponent(vm.project.projectKey)}?days=${days}` });
+    }
+    crumbs.push({ label: vm.featureName });
     reply.type('text/html; charset=utf-8');
-    return shell(
-      { title: `${vm.featureName} · Tokentrail`, activeTab: 'feature', days, crumbs: [spendCrumb(days), { label: vm.featureName }] },
-      body
-    );
+    return shell({ title: `${vm.featureName} · Tokentrail`, activeTab: 'feature', days, crumbs }, body);
   });
 
   // Receipts: the calls behind a cost, and how they were attributed.
@@ -371,7 +387,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         '<div class="card"><div class="hero">Not found</div></div>'
       );
     }
-    const body = renderProject(vm);
+    const q = (typeof req.query === 'object' && req.query !== null ? req.query : {}) as Record<string, unknown>;
+    // What's worth a look on its features or in its sessions.
+    const findings = buildRailFindings(getDb(), {
+      hidden: hiddenProjectPatterns(),
+      muted: mutedAnomalyKinds(),
+      within: { featureKeys: vm.features.map((f) => f.featureKey), sessionIds: vm.sessions.map((s) => s.sessionId) },
+    });
+    const body = renderProject({ vm, tab: projectTab(q.tab), all: q.all === '1', findings });
     reply.type('text/html; charset=utf-8');
     return shell(
       { title: `${vm.projectName} · Tokentrail`, activeTab: 'project', days, crumbs: [spendCrumb(days), { label: vm.projectName }] },

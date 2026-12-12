@@ -1,322 +1,348 @@
 import type { ProjectDetailVM } from '../data/project.js';
 import type { BranchLifecycle } from '../data/branches.js';
-import { escapeHtml } from './shell.js';
+import type { RailFindings } from '../data/today-rail.js';
 import { shadeForFeature } from '../lib/feature-colors.js';
+import { money } from '../ui/day-trail-svg.js';
+import { html, raw, type SafeHtml } from '../ui/html.js';
+import { COMMIT_LIST_NOTE, commitList, monthDay } from './commit-list.js';
+import { columns, delta, figures, folder, masthead, pickTab, type FolderTab } from './entity.js';
+import { inferred, notRecorded } from './honest.js';
+import { prReceiptHref, receiptLink, sessionReceiptHref, shortTitle } from './receipt.js';
 import { renderSparkline } from './sparkline.js';
+import { renderRailFindings } from './today-rail.js';
 import { renderVelocityChart } from './velocity.js';
-import { isGithubSlug } from '../data/shipped-state.js';
-import { inferred } from './honest.js';
-import { receiptLink } from './receipt.js';
 
-export function renderProject(vm: ProjectDetailVM): string {
-  // Canonical color from the VM — never re-resolve locally, or this page
-  // could disagree with the overview/menubar when hue rotation kicks in.
-  const color = vm.color;
-  return `
-<div class="project-page pp-page" data-project-key="${escapeHtml(vm.projectKey)}" data-project-color="${escapeHtml(color)}">
-  ${renderHero(vm)}
-  <div class="pp-layout">
-    <div class="pp-main">
-      ${renderVelocity(vm, color)}
-      ${renderActiveWork(vm)}
-    </div>
-    <div class="pp-rail">
-      ${renderWorthReconciling(vm)}
-      ${renderFeatures(vm, color)}
-    </div>
-  </div>
-</div>
-  `;
+// A project on the entity template (render/entity.ts): what it is and where
+// most of it went, its figures, its daily cost, then folder tabs (its
+// features, its branches and commits, its sessions, its PRs) beside a rail
+// of what's worth a look and what isn't attributed yet.
+
+export const PROJECT_TABS = ['features', 'branches', 'sessions', 'prs'] as const;
+export type ProjectTab = (typeof PROJECT_TABS)[number];
+
+export function projectTab(v: unknown): ProjectTab {
+  return pickTab(v, PROJECT_TABS, 'features');
 }
 
-function renderHero(vm: ProjectDetailVM): string {
-  const label = renderRepoLabel(vm.projectKey);
-  const win = vm.dailySeries.length;
-  const mostActive = vm.features.length > 0
-    ? `<div class="pp-stat pp-stat-active"><div class="pp-stat-k">Most active</div><div class="pp-stat-v"><a href="/feature/${encodeURIComponent(vm.features[0]!.featureKey)}">${escapeHtml(vm.features[0]!.featureName || vm.features[0]!.featureKey)}</a> · $${vm.features[0]!.totalUsd.toFixed(0)}</div></div>`
-    : '';
-  return `
-    <section class="card project-hero" data-section="hero">
-      <div class="label">${label}</div>
-      <div class="hero">${escapeHtml(vm.projectName)}</div>
-      <div class="pp-statstrip">
-        <div class="pp-stat"><div class="pp-stat-k">Total · ${win}d</div><div class="pp-stat-v pp-stat-total">${receiptLink(`/receipt/project/${encodeURIComponent(vm.projectKey)}?days=${win}`, `$${formatUsdCommas(vm.totalUsd)}`)}</div></div>
-        ${renderDeltaCell(vm)}
-        <div class="pp-stat"><div class="pp-stat-k">Sessions</div><div class="pp-stat-v">${vm.sessionCount}</div></div>
-        <div class="pp-stat"><div class="pp-stat-k">Features</div><div class="pp-stat-v">${vm.featureCount}</div></div>
-        ${mostActive}
-      </div>
-    </section>`;
-}
+export type ProjectPageView = {
+  vm: ProjectDetailVM;
+  tab: ProjectTab;
+  // Every row of the open sheet, not its first few.
+  all: boolean;
+  findings: RailFindings;
+};
 
-function renderRepoLabel(projectKey: string): string {
-  // The namespaced key in its natural case — the `.label` class renders it in
-  // the Spectral naming voice (mixed-case), so no upper-casing here.
-  return escapeHtml(projectKey);
-}
+/** Rows a sheet shows before its fold. */
+export const SHEET_ROWS = 10;
 
-function renderDeltaCell(vm: ProjectDetailVM): string {
-  const win = vm.dailySeries.length;
-  if (vm.priorUsd === 0 && vm.totalUsd > 0) {
-    return `<div class="pp-stat pp-stat-delta"><div class="pp-stat-k">vs prior ${win}d</div><div class="pp-stat-v up">new project</div></div>`;
-  }
-  const arrow = vm.deltaPct >= 0 ? '▲' : '▼';
-  const cls = vm.deltaPct >= 0 ? 'up' : 'down';
-  const diff = vm.totalUsd - vm.priorUsd;
-  const diffStr = `${diff >= 0 ? '+' : '−'}$${formatUsdCommas(Math.abs(diff))}`;
-  return `<div class="pp-stat pp-stat-delta"><div class="pp-stat-k">vs prior ${win}d</div><div class="pp-stat-v ${cls}">${arrow}${Math.abs(vm.deltaPct)}% <span class="pp-delta-diff">${diffStr}</span></div></div>`;
-}
-
-function formatUsdCommas(n: number): string {
-  return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
-
-function renderVelocity(vm: ProjectDetailVM, color: string): string {
-  const chart = renderVelocityChart({
-    days: vm.dailySeries.map((d) => ({ date: d.date, total: d.total })),
-    color,
-    peakDate: vm.peakDay?.date ?? null,
-  });
-  const ws = vm.weekStats;
-  const statLine = `$${formatUsdCommas(vm.totalUsd)} total · $${Math.round(vm.avgUsdPerDay)}/day avg · ${vm.deltaPct >= 0 ? '▲' : '▼'}${Math.abs(vm.deltaPct)}% vs prior ${vm.dailySeries.length}d`;
-  const arrow = (n: number) => (n >= 0 ? '▲' : '▼');
-  const abs = (n: number) => Math.abs(n);
-  const peak = vm.peakDay
-    ? `<div class="velocity-row"><span class="k">Peak day</span><span class="v">${formatMonDay(vm.peakDay.date)} · $${formatUsdCommas(vm.peakDay.totalUsd)} <span class="muted">(Feature: <a href="/feature/${encodeURIComponent(vm.peakDay.featureKey)}">${escapeHtml(vm.peakDay.featureName || vm.peakDay.featureKey)}</a>)</span></span></div>`
-    : '';
-  return `
-    <section class="card chart-card" data-section="velocity">
-      <div class="label">Velocity · last ${vm.dailySeries.length} days</div>
-      <div class="velocity-stat">${statLine}</div>
-      <div class="velocity-chart">${chart}</div>
-      <div class="velocity-rows">
-        <div class="velocity-row"><span class="k">This week</span><span class="v">$${formatUsdCommas(ws.thisWeekUsd)}  <span class="muted">${arrow(ws.thisVsLastPct)}${abs(ws.thisVsLastPct)}% vs last week</span></span></div>
-        <div class="velocity-row"><span class="k">Last week</span><span class="v">$${formatUsdCommas(ws.lastWeekUsd)}  <span class="muted">${arrow(ws.lastVsPriorPct)}${abs(ws.lastVsPriorPct)}% vs prior week</span></span></div>
-        ${peak}
-      </div>
-    </section>`;
-}
-
-function formatMonDay(iso: string): string {
-  const [_, m, dRaw] = iso.split('-').map(Number);
-  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  return `${MONTHS[(m ?? 1) - 1]} ${dRaw ?? 1}`;
-}
-
-function renderActiveWork(vm: ProjectDetailVM): string {
-  const bg = vm.branchGraph;
-  const hasBranches = !!(bg && bg.branches && bg.branches.length > 0);
-  const hasCommits = vm.recentCommits.length > 0;
-  if (!hasBranches && !hasCommits) {
-    return `
-    <section class="card" data-section="active-work">
-      <div class="label">Active work · last 30d</div>
-      <div class="muted">No branches touched ${escapeHtml(vm.projectName)} in this window.</div>
-    </section>`;
-  }
-  const totalBranchUsd = hasBranches ? bg!.totalUsd : 0;
-  const table = hasBranches ? renderBranchTable(bg!) : '';
-  const commits = hasCommits
-    ? `<div class="commits-inline">
-         <div class="label subheader">Recent commits</div>
-         ${vm.recentCommits.map((c) => {
-           const shaShort = c.sha.slice(0, 8);
-           const url = isGithubSlug(c.repo) ? `https://github.com/${c.repo}/commit/${c.sha}` : null;
-           const sha = url
-             ? `<a class="sha" href="${escapeHtml(url)}" target="_blank" rel="noopener">${shaShort}</a>`
-             : `<span class="sha">${shaShort}</span>`;
-           return `<div class="commit-row">${sha} <span class="subject">${escapeHtml(c.subject)}</span></div>`;
-         }).join('')}
-       </div>`
-    : '';
-  return `
-    <section class="card" data-section="active-work">
-      <div class="label">Active work · last ${bg?.days ?? 30}d <span class="amt-tag">$${totalBranchUsd.toFixed(0)}</span></div>
-      ${table}
-      ${commits}
-    </section>`;
-}
-
-function renderBranchTable(bg: NonNullable<ProjectDetailVM['branchGraph']>): string {
-  const branches = (bg.branches ?? []).slice().sort((a, b) => b.totalUsd - a.totalUsd);
-  const leader = branches[0]?.totalUsd || 1;
-
-  const row = (b: BranchLifecycle): string => {
-    const barPct = Math.max((b.totalUsd / leader) * 100, 1.2);
-    const tick = b.status === 'merged' ? '<span class="bwork-tick">✓</span>' : '';
-    // Full timestamps (lastEventAt/mergedAt) → take the date part for formatting.
-    const lastDate = formatMonDay((b.mergedAt || b.lastEventAt).slice(0, 10));
-    const inner = `
-        <span class="bwork-dot"></span>
-        <span class="bwork-name">${escapeHtml(b.branch)}${tick}</span>
-        <span class="bwork-last">last ${lastDate}</span>
-        <span class="bwork-spend"><span class="bwork-bar"><span class="bwork-fill" style="width:${barPct.toFixed(1)}%"></span></span><span class="bwork-amt">$${b.totalUsd.toFixed(0)}</span></span>
-        <span class="bwork-sess">${b.sessionCount}</span>`;
-    // The branch maps to a feature bucket — make the row open that feature's
-    // page. Branches with no feature attribution stay a plain (non-link) row.
-    const cls = `bwork-row bwork-${b.status}`;
-    return b.featureKey
-      ? `<a class="${cls}" href="/feature/${encodeURIComponent(b.featureKey)}">${inner}</a>`
-      : `<div class="${cls}">${inner}</div>`;
-  };
-
-  const HEAD = 10;
-  const headRows = branches.slice(0, HEAD).map(row).join('');
-  const tail = branches.slice(HEAD);
-  let tailBlock = '';
-  if (tail.length > 0) {
-    const tailSum = tail.reduce((s, b) => s + b.totalUsd, 0);
-    tailBlock = `
-      <button class="tail-toggle" type="button" data-tail-toggle aria-expanded="false">
-        <span class="tail-toggle-label">+ ${tail.length} more · $${tailSum.toFixed(0)} total</span><span class="tail-toggle-caret">›</span>
-      </button>
-      <div class="tail-body" hidden>${tail.map(row).join('')}</div>`;
-  }
-  return `
-    <div class="bwork">
-      <div class="bwork-head">
-        <span></span>
-        <span class="bwork-hlabel-l">branch</span>
-        <span class="bwork-hlabel-l">last active</span>
-        <span class="bwork-hlabel">spend</span>
-        <span class="bwork-hlabel">sess</span>
-      </div>
-      ${headRows}
-      ${tailBlock}
-    </div>`;
-}
-
-function renderWorthReconciling(vm: ProjectDetailVM): string {
-  const hasAnoms = vm.anomalies.length > 0;
-  const hasUnatt = vm.unattributed !== null;
-  if (!hasUnatt && !hasAnoms) {
-    return `<div class="reconciled-note">All clear on ${escapeHtml(vm.projectName)}.</div>`;
-  }
-  const unattBlock = hasUnatt
-    ? renderUnattSubblock(vm, vm.unattributed!)
-    : renderUnattEmpty(vm);
-  const anomBlock = hasAnoms
-    ? renderAnomalyRows(vm.anomalies)
-    : `<div class="muted">No anomalies flagged in this window.</div>`;
-  return `
-    <section class="card" data-section="worth-reconciling">
-      <div class="label">Worth reconciling</div>
-      <div class="wr-block wr-unatt">
-        <div class="wr-sub-label">Unattributed on ${escapeHtml(vm.projectName)}</div>
-        ${unattBlock}
-      </div>
-      <div class="wr-block wr-anoms">
-        <div class="wr-sub-label">Anomalies <span class="muted">${vm.anomalies.length} active</span></div>
-        ${anomBlock}
-      </div>
-    </section>`;
-}
-
-function renderUnattEmpty(_vm: ProjectDetailVM): string {
-  return `
-    <div class="wr-unatt-empty">
-      <span class="wr-check">✓</span> $0 <span class="muted">· all sessions attributed</span>
-    </div>`;
-}
-
-function renderUnattSubblock(vm: ProjectDetailVM, u: NonNullable<ProjectDetailVM['unattributed']>): string {
-  // Sparkline uses muted grey (matches overview unattributed card), NOT
-  // the project's hue — visually distinguishes "reconcile" from "spend".
-  const svg = renderSparkline({
-    points: u.sparkline.map((p) => ({ date: p.date, totalUsd: p.usd })),
-    color: 'var(--color-stripe-fg)',
-    width: 220,
-    height: 40,
-    ariaLabel: 'Unattributed sparkline',
-  });
-  return `
-    <div class="wr-unatt-hero">$${u.totalUsd.toFixed(0)} <span class="muted">of ${escapeHtml(vm.projectName)}</span></div>
-    <div class="wr-unatt-spark">${svg}</div>
-    <button class="unatt-cta" type="button" data-project-cta>Run <code>tokentrail infer-mainline</code> →</button>
-    <div class="unatt-cta-status" role="status" aria-live="polite" hidden></div>`;
-}
-
-function renderAnomalyRows(items: ProjectDetailVM['anomalies']): string {
-  return items.map((a) => {
-    const causeLine = a.cause
-      ? (a.cause.kind === 'session'
-          ? `<a class="wr-anom-cause" href="/session/${encodeURIComponent(a.cause.ref)}">${escapeHtml(a.cause.label)}</a>`
-          : `<span class="wr-anom-cause muted">${escapeHtml(a.cause.label)}</span>`)
-      : '';
-    return `
-      <div class="wr-anom">
-        <div class="wr-anom-head"><span class="wr-anom-date">${escapeHtml(a.date)}</span> $${a.amount.toFixed(0)} — ${escapeHtml(a.reason)}</div>
-        ${causeLine ? `<div class="wr-anom-cause-row">${causeLine}</div>` : ''}
-      </div>`;
-  }).join('');
-}
-
-// Glyphs for a feature's lifecycle status — a distinct mark per state:
-// an open waypoint (opened), a check (closed/merged), a resting moon (stale).
-const FEATURE_STATUS: Record<'opened' | 'closed' | 'stale', { glyph: string; label: string }> = {
+// Glyphs for a feature's lifecycle status, a distinct mark per state: an
+// open waypoint (opened), a check (closed: a PR merged), a resting moon (stale).
+export const FEATURE_STATUS: Record<'opened' | 'closed' | 'stale', { glyph: string; label: string }> = {
   opened: { glyph: '◇', label: 'opened' },
   closed: { glyph: '✓', label: 'closed' },
   stale: { glyph: '☾', label: 'stale' },
 };
 
-function renderFeatures(vm: ProjectDetailVM, color: string): string {
-  if (vm.features.length === 0) {
-    return `
-    <section class="card" data-section="features">
-      <div class="label">Features</div>
-      <div class="muted">No features in window.</div>
-    </section>`;
+export function renderProject(v: ProjectPageView): string {
+  const vm = v.vm;
+  const here = `/project/${encodeURIComponent(vm.projectKey)}`;
+  // Canonical color from the VM; never re-resolve locally, or this page
+  // could disagree with Spend and the menu bar when hue rotation kicks in.
+  return html`<div class="ent-page project-page" data-project-key="${vm.projectKey}" data-project-color="${vm.color}">
+  ${mast(vm)}
+  ${figs(vm)}
+  ${velocity(vm)}
+  ${columns(
+    [folder('Project detail', tabs(v), tabNote(v), sheet(v))],
+    [v.findings.items.length > 0 ? raw(renderRailFindings(v.findings, { here })) : null, unattributed(vm)]
+  )}
+</div>`.value;
+}
+
+function windowDays(vm: ProjectDetailVM): number {
+  return vm.dailySeries.length;
+}
+
+function tabHref(v: ProjectPageView, tab: ProjectTab, extra: Record<string, string> = {}): string {
+  const q = new URLSearchParams({ days: String(windowDays(v.vm)), ...(tab === 'features' ? {} : { tab }), ...extra });
+  return `?${q.toString()}#detail`;
+}
+
+// --- Masthead and figures ------------------------------------------------------
+
+function where(projectKey: string): string {
+  if (projectKey.startsWith('repo:')) return projectKey.slice(5);
+  if (projectKey.startsWith('local:')) return 'a local repo';
+  return 'work outside a repo';
+}
+
+function mast(vm: ProjectDetailVM): SafeHtml {
+  const top = vm.features[0];
+  const share = top && vm.totalUsd > 0 ? Math.round((top.totalUsd / vm.totalUsd) * 100) : 0;
+  const deck = top && vm.features.length > 1
+    ? html`<p class="deck">The most went to <a href="${featureHref(top.featureKey, vm)}">${top.featureName || top.featureKey}</a>: ${money(top.totalUsd)}, ${share}% of it.</p>`
+    : null;
+  return masthead({
+    meta: html`Project · ${where(vm.projectKey)} · last ${windowDays(vm)} days <span class="est">estimated</span>`,
+    title: html`${vm.projectName}`,
+    deck,
+  });
+}
+
+function featureHref(featureKey: string, vm: ProjectDetailVM): string {
+  return `/feature/${encodeURIComponent(featureKey)}?days=${windowDays(vm)}`;
+}
+
+function figs(vm: ProjectDetailVM): SafeHtml {
+  const win = windowDays(vm);
+  const counts = { opened: 0, closed: 0, stale: 0 };
+  for (const f of vm.features) counts[f.status]++;
+  const featureNote = [
+    counts.closed > 0 ? `${counts.closed} shipped` : '',
+    counts.opened > 0 ? `${counts.opened} open` : '',
+    counts.stale > 0 ? `${counts.stale} gone quiet` : '',
+  ].filter(Boolean).join(', ');
+  const merged = vm.prs.filter((p) => p.state === 'merged').length;
+  const open = vm.prs.filter((p) => p.state === 'open').length;
+  const prNote = vm.prs.length === 0
+    ? 'no PRs linked'
+    : [merged > 0 ? `${merged} ${merged === 1 ? 'PR' : 'PRs'} merged` : '', open > 0 ? `${open} open` : ''].filter(Boolean).join(', ') || 'no PRs merged';
+  return figures('Project figures', [
+    {
+      k: 'Cost',
+      v: raw(receiptLink(`/receipt/project/${encodeURIComponent(vm.projectKey)}?days=${win}`, money(vm.totalUsd))),
+      note: delta(vm.totalUsd, vm.priorUsd, vm.priorActiveDays, `the ${win} days before`),
+    },
+    {
+      k: 'Per day',
+      v: money(vm.avgUsdPerDay),
+      note: vm.peakDay ? `the most was ${money(vm.peakDay.totalUsd)}, on ${monthDay(vm.peakDay.date)}` : null,
+    },
+    { k: 'Features', v: vm.featureCount.toLocaleString('en-US'), note: featureNote || null },
+    { k: 'Sessions', v: vm.sessionCount.toLocaleString('en-US'), note: prNote },
+  ]);
+}
+
+// --- Daily cost ----------------------------------------------------------------
+
+function velocity(vm: ProjectDetailVM): SafeHtml | null {
+  if (vm.dailySeries.length === 0 || vm.totalUsd <= 0) return null;
+  const ws = vm.weekStats;
+  const chart = renderVelocityChart({
+    days: vm.dailySeries.map((d) => ({ date: d.date, total: d.total })),
+    color: vm.color,
+    peakDate: vm.peakDay?.date ?? null,
+    label: `Daily cost, last ${windowDays(vm)} days`,
+  });
+  const week = (k: string, now: number, prior: number, priorDays: number, before: string) => {
+    const d = delta(now, prior, priorDays, before);
+    return html`<div class="vel-week"><dt>${k}</dt><dd><b>${money(now)}</b>${d ? html` <span class="vel-delta">${d}</span>` : null}</dd></div>`;
+  };
+  return html`<section class="card vel-card" aria-labelledby="vel-h">
+  <div class="rail-h"><h2 class="label" id="vel-h">Daily cost</h2><span class="rail-aside">last ${windowDays(vm)} days</span></div>
+  <div class="vel-chart">${raw(chart)}</div>
+  <dl class="vel-weeks">
+    ${week('This week', ws.thisWeekUsd, ws.lastWeekUsd, ws.lastWeekDays, 'last week')}
+    ${week('Last week', ws.lastWeekUsd, ws.priorWeekUsd, ws.priorWeekDays, 'the week before')}
+  </dl>
+</section>`;
+}
+
+// --- Folder ----------------------------------------------------------------------
+
+function tabs(v: ProjectPageView): FolderTab[] {
+  const vm = v.vm;
+  const items: Array<[ProjectTab, string, number | null]> = [
+    ['features', 'Features', vm.features.length],
+    ['branches', 'Branches', vm.branchGraph?.branches.length ?? 0],
+    ['sessions', 'Sessions', vm.sessions.length],
+    ['prs', 'PRs', vm.prs.length],
+  ];
+  return items.map(([t, text, n]) => ({ href: tabHref(v, t), text, n, current: t === v.tab }));
+}
+
+function tabNote(v: ProjectPageView): SafeHtml | null {
+  switch (v.tab) {
+    case 'features':
+      return html`Most spent first`;
+    case 'branches':
+      return html`Most spent first`;
+    case 'sessions':
+      return html`Most expensive first`;
+    case 'prs':
+      return html`Open first, then the latest merged`;
   }
+}
+
+function sheet(v: ProjectPageView): SafeHtml {
+  switch (v.tab) {
+    case 'features':
+      return featuresSheet(v.vm);
+    case 'branches':
+      return branchesSheet(v.vm);
+    case 'sessions':
+      return sessionsSheet(v);
+    case 'prs':
+      return prsSheet(v);
+  }
+}
+
+function fold(v: ProjectPageView, total: number, shown: number, noun: [string, string], restUsd: number | null): SafeHtml | null {
+  if (total > shown) {
+    const rest = total - shown;
+    return html`<div class="b-fold"><span>${rest} more ${rest === 1 ? noun[0] : noun[1]}${restUsd !== null ? `, ${money(restUsd)}` : ''}</span><a href="${tabHref(v, v.tab, { all: '1' })}">Show all ${total}</a></div>`;
+  }
+  if (v.all && total > SHEET_ROWS) {
+    return html`<div class="b-fold"><span>All ${total} ${noun[1]}</span><a href="${tabHref(v, v.tab)}">Show the first ${SHEET_ROWS}</a></div>`;
+  }
+  return null;
+}
+
+// Features: the folded list the project page has always had, each a magnitude
+// bar (width: share of the leader; label: share of the total).
+const FEATURE_FOLD_USD = 10;
+
+function featuresSheet(vm: ProjectDetailVM): SafeHtml {
+  if (vm.features.length === 0) return html`<p class="muted">No features in this window.</p>`;
   const denom = vm.totalUsd > 0 ? vm.totalUsd : 1;
   const leader = vm.features[0]!.totalUsd || 1;
-  const THRESHOLD = 10;
+  // Rows of $10 or more stay open; if that leaves fewer than 5, the top 8 do.
+  let visible = vm.features.filter((f) => f.totalUsd >= FEATURE_FOLD_USD).length;
+  if (visible < 5) visible = Math.min(8, vm.features.length);
+  const head = vm.features.slice(0, visible);
+  const tail = vm.features.slice(visible);
 
-  // Fold: rows >= $10 stay expanded; if that leaves < 5 visible, fall back to
-  // the top 8 so the block never collapses to almost nothing.
-  let visibleCount = vm.features.filter((f) => f.totalUsd >= THRESHOLD).length;
-  if (visibleCount < 5) visibleCount = Math.min(8, vm.features.length);
-  const head = vm.features.slice(0, visibleCount);
-  const tail = vm.features.slice(visibleCount);
-
-  const row = (f: ProjectDetailVM['features'][number], i: number): string => {
+  const row = (f: ProjectDetailVM['features'][number], i: number): SafeHtml => {
     const share = Math.round((f.totalUsd / denom) * 100);
     const barPct = Math.max((f.totalUsd / leader) * 100, 1.5);
-    const shade = shadeForFeature(color, f.featureKey);
+    const shade = shadeForFeature(vm.color, f.featureKey);
     const rawName = f.featureName || f.featureKey;
-    const displayName = rawName.length > 40 ? rawName.slice(0, 39) + '…' : rawName;
+    const name = rawName.length > 40 ? `${rawName.slice(0, 39)}…` : rawName;
     const st = FEATURE_STATUS[f.status] ?? FEATURE_STATUS.opened;
-    return `
-      <a class="pfeat-row" href="/feature/${encodeURIComponent(f.featureKey)}"${f.provenance?.inferred ? '' : ` title="${escapeHtml(rawName)}"`}>
-        <span class="pfeat-rank">${i + 1}</span>
-        <span class="pfeat-name"><span class="pfeat-status pfeat-status-${f.status}" title="${st.label}" aria-label="${st.label}">${st.glyph}</span>${f.provenance?.inferred ? inferred(escapeHtml(displayName), f.provenance.how, { inLink: true }) : escapeHtml(displayName)}</span>
-        <span class="pfeat-meta"><span class="pfeat-sess">${f.sessionCount} sess</span> · <span class="pfeat-last">last ${formatMonDay(f.lastActive)}</span></span>
-        <span class="pfeat-barline">
-          <span class="pfeat-track"><span class="pfeat-fill" style="width:${barPct.toFixed(1)}%;background:${escapeHtml(shade)}"></span></span>
-          <span class="pfeat-amt">${receiptLink(`/receipt/feature/${encodeURIComponent(f.featureKey)}?days=${vm.dailySeries.length}`, `<b>$${formatUsdCommas(f.totalUsd)}</b>`, { nested: true })} · ${share}%</span>
-        </span>
-      </a>`;
+    return html`<a class="pfeat-row" href="${featureHref(f.featureKey, vm)}"${f.provenance?.inferred ? null : html` title="${rawName}"`}>
+  <span class="pfeat-rank">${i + 1}</span>
+  <span class="pfeat-name"><span class="${`pfeat-status pfeat-status-${f.status}`}" title="${st.label}" aria-label="${st.label}">${st.glyph}</span>${f.provenance?.inferred ? raw(inferred(escapeText(name), f.provenance.how, { inLink: true })) : name}</span>
+  <span class="pfeat-meta">${f.sessionCount} sess · last ${monthDay(f.lastActive)}</span>
+  <span class="pfeat-barline">
+    <span class="pfeat-track"><span class="pfeat-fill" style="${`width:${barPct.toFixed(1)}%;background:${shade}`}"></span></span>
+    <span class="pfeat-amt">${raw(receiptLink(`/receipt/feature/${encodeURIComponent(f.featureKey)}?days=${windowDays(vm)}`, `<b>${escapeText(money(f.totalUsd))}</b>`, { nested: true }))} · ${share}%</span>
+  </span>
+</a>`;
   };
 
-  const headRows = head.map((f, i) => row(f, i)).join('');
-  let tailBlock = '';
+  let tailBlock: SafeHtml | null = null;
   if (tail.length > 0) {
-    const tailSum = tail.reduce((s, f) => s + f.totalUsd, 0);
-    const allBelow = tail.every((f) => f.totalUsd < THRESHOLD);
-    const label = allBelow
-      ? `+ ${tail.length} more under $${THRESHOLD} · $${formatUsdCommas(tailSum)} total`
-      : `+ ${tail.length} more · $${formatUsdCommas(tailSum)} total`;
-    const tailRows = tail.map((f, i) => row(f, visibleCount + i)).join('');
-    tailBlock = `
-      <button class="tail-toggle" type="button" data-tail-toggle aria-expanded="false">
-        <span class="tail-toggle-label">${label}</span><span class="tail-toggle-caret">›</span>
-      </button>
-      <div class="tail-body" hidden>${tailRows}</div>`;
+    const sum = tail.reduce((s, f) => s + f.totalUsd, 0);
+    const label = tail.every((f) => f.totalUsd < FEATURE_FOLD_USD)
+      ? `+ ${tail.length} more under $${FEATURE_FOLD_USD} · ${money(sum)} total`
+      : `+ ${tail.length} more · ${money(sum)} total`;
+    tailBlock = html`<button class="tail-toggle" type="button" data-tail-toggle aria-expanded="false"><span class="tail-toggle-label">${label}</span><span class="tail-toggle-caret">›</span></button>
+<div class="tail-body" hidden>${tail.map((f, i) => row(f, visible + i))}</div>`;
   }
+  return html`<div class="pfeat-list">${head.map((f, i) => row(f, i))}</div>${tailBlock}<p class="b-note">◇ open · ✓ a PR merged · ☾ quiet for a while. A cost opens its receipt.</p>`;
+}
 
-  return `
-    <section class="card" data-section="features">
-      <div class="label">Features · ${vm.features.length}</div>
-      <div class="pfeat-list">${headRows}</div>
-      ${tailBlock}
-    </section>`;
+// Branches: the branch table, then the latest work its sessions committed.
+function branchesSheet(vm: ProjectDetailVM): SafeHtml {
+  const branches = (vm.branchGraph?.branches ?? []).slice().sort((a, b) => b.totalUsd - a.totalUsd);
+  const table = branches.length > 0 ? branchTable(branches) : html`<p class="muted">No branches touched ${vm.projectName} in this window.</p>`;
+  const list = commitList(vm.commits, { heading: 'Latest commits' });
+  return html`${table}${list}${list ? html`<p class="b-note">${COMMIT_LIST_NOTE}</p>` : null}`;
+}
+
+const BRANCH_ROWS = 10;
+
+function branchTable(branches: BranchLifecycle[]): SafeHtml {
+  const leader = branches[0]?.totalUsd || 1;
+  const row = (b: BranchLifecycle): SafeHtml => {
+    const barPct = Math.max((b.totalUsd / leader) * 100, 1.2);
+    const last = monthDay((b.mergedAt || b.lastEventAt).slice(0, 10));
+    const inner = html`<span class="bwork-dot"></span>
+  <span class="bwork-name">${b.branch}${b.status === 'merged' ? html`<span class="bwork-tick" aria-label="merged">✓</span>` : null}</span>
+  <span class="bwork-last">last ${last}</span>
+  <span class="bwork-spend"><span class="bwork-bar"><span class="bwork-fill" style="${`width:${barPct.toFixed(1)}%`}"></span></span><span class="bwork-amt">${money(b.totalUsd)}</span></span>
+  <span class="bwork-sess">${b.sessionCount}</span>`;
+    // A branch that maps to a feature opens that feature's page.
+    const cls = `bwork-row bwork-${b.status}`;
+    return b.featureKey
+      ? html`<a class="${cls}" href="${`/feature/${encodeURIComponent(b.featureKey)}`}">${inner}</a>`
+      : html`<div class="${cls}">${inner}</div>`;
+  };
+  const tail = branches.slice(BRANCH_ROWS);
+  const tailBlock = tail.length > 0
+    ? html`<button class="tail-toggle" type="button" data-tail-toggle aria-expanded="false"><span class="tail-toggle-label">+ ${tail.length} more · ${money(tail.reduce((s, b) => s + b.totalUsd, 0))} total</span><span class="tail-toggle-caret">›</span></button>
+<div class="tail-body" hidden>${tail.map(row)}</div>`
+    : null;
+  return html`<div class="bwork">
+  <div class="bwork-head"><span></span><span class="bwork-hlabel-l">Branch</span><span class="bwork-hlabel-l">Last active</span><span class="bwork-hlabel">Spend</span><span class="bwork-hlabel">Sessions</span></div>
+  ${branches.slice(0, BRANCH_ROWS).map(row)}
+  ${tailBlock}
+</div>`;
+}
+
+function sessionsSheet(v: ProjectPageView): SafeHtml {
+  const vm = v.vm;
+  if (vm.sessions.length === 0) return html`<p class="muted">No sessions in this window.</p>`;
+  const all = [...vm.sessions].sort((a, b) => b.cost - a.cost);
+  const shown = v.all ? all : all.slice(0, SHEET_ROWS);
+  const rows = shown.map((s) => {
+    const title = s.title
+      ? html`<a href="${`/session/${encodeURIComponent(s.sessionId)}`}">${shortTitle(s.title, 90)}</a>`
+      : html`<a href="${`/session/${encodeURIComponent(s.sessionId)}`}">${raw(s.copilot ? notRecorded('Copilot sessions come in without a title.', 'Copilot session') : notRecorded('Claude Code wrote no title for this session.', 'Untitled session'))}</a>`;
+    return html`<tr><td><span class="b-name"><span>${title}<span class="b-sub">${monthDay(s.date)} · ${s.sessionId.slice(0, 8)}</span></span></span></td><td class="r">${raw(receiptLink(sessionReceiptHref(s.sessionId), escapeText(money(s.cost))))}</td></tr>`;
+  });
+  const restUsd = all.slice(shown.length).reduce((a, s) => a + s.cost, 0);
+  return html`<table class="b-ledger">
+  <caption class="sr-only">This project's sessions, most expensive first</caption>
+  <thead><tr><th scope="col">Session</th><th scope="col" class="r">Cost</th></tr></thead>
+  <tbody>${rows}</tbody>
+</table>${fold(v, all.length, shown.length, ['session', 'sessions'], restUsd)}<p class="b-note">A session's whole cost, work it did elsewhere included, so these can add up to more than the project's.</p>`;
+}
+
+function prsSheet(v: ProjectPageView): SafeHtml {
+  const vm = v.vm;
+  if (vm.prs.length === 0) return html`<p class="muted">No PRs linked to this project's sessions in this window.</p>`;
+  const shown = v.all ? vm.prs : vm.prs.slice(0, SHEET_ROWS);
+  const rows = shown.map((p) => {
+    const title = p.url
+      ? html`<a href="${p.url}" target="_blank" rel="noopener">#${p.prNumber}</a> ${p.title}`
+      : html`#${p.prNumber} ${p.title}`;
+    const cost = p.usd !== null
+      ? raw(receiptLink(prReceiptHref(p.repo, p.prNumber, { days: windowDays(vm) }), escapeText(money(p.usd))))
+      : html`<span class="muted">—</span>`;
+    return html`<tr><td><span class="b-name"><span>${title}<span class="b-sub">${p.repo}${p.mergedAt ? ` · merged ${monthDay(p.mergedAt)}` : ''}</span></span></span></td><td><span class="${`pill${p.state === 'merged' ? '' : ' idle'}`}">${p.state}</span></td><td class="r">${cost}</td></tr>`;
+  });
+  return html`<table class="b-ledger">
+  <caption class="sr-only">This project's PRs</caption>
+  <thead><tr><th scope="col">PR</th><th scope="col">State</th><th scope="col" class="r">Cost to make</th></tr></thead>
+  <tbody>${rows}</tbody>
+</table>${fold(v, vm.prs.length, shown.length, ['PR', 'PRs'], null)}<p class="b-note">What a merged PR cost to make: the spend of the sessions that made its commits, up to each commit and its merge. A dash means it hasn't merged, or no commit links it to a session.</p>`;
+}
+
+// --- Rail ----------------------------------------------------------------------
+
+function unattributed(vm: ProjectDetailVM): SafeHtml | null {
+  const u = vm.unattributed;
+  if (!u) return null;
+  // A muted grey line, not the project's hue: reconciling, not spend.
+  const svg = renderSparkline({
+    points: u.sparkline.map((p) => ({ date: p.date, totalUsd: p.usd })),
+    color: 'var(--color-stripe-fg)',
+    width: 220,
+    height: 40,
+    ariaLabel: 'Unattributed cost by day',
+  });
+  return html`<section class="card wr-unatt" aria-labelledby="unatt-h">
+  <div class="rail-h"><h2 class="label" id="unatt-h">Not on a feature yet</h2><span class="rail-aside">${money(u.totalUsd)}</span></div>
+  <p class="wr-unatt-text">Spend on the main branch that no feature claims yet. <code>infer-mainline</code> sorts it into features.</p>
+  <div class="wr-unatt-spark">${raw(svg)}</div>
+  <button class="unatt-cta" type="button" data-project-cta>Run <code>tokentrail infer-mainline</code></button>
+  <div class="unatt-cta-status" role="status" aria-live="polite" hidden></div>
+</section>`;
+}
+
+// --- Helpers ---------------------------------------------------------------------
+
+function escapeText(s: string): string {
+  return html`${s}`.value;
 }

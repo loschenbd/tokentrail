@@ -7,7 +7,13 @@ import { shownAnomalyPredicate } from '../lib/hidden-projects.js';
 import { attribute } from '../../lib/attribution.js';
 import { getConfig } from '../../lib/config.js';
 import { featureProvenance, type FeatureProvenance } from './feature-provenance.js';
+import { featureShipping } from './feature.js';
+import { commitList, prKey, type CommitLine } from './feature-shipped.js';
 import { listSessionRows } from './session-rows.js';
+import { prCosts } from './today-rail.js';
+
+/** Commits listed on a project page. */
+export const PROJECT_COMMITS = 12;
 
 // A "project" is a higher-level grouping than a feature. There are three
 // kinds of project key:
@@ -28,6 +34,8 @@ export type ProjectDetailVM = {
   color: string;
   totalUsd: number;
   priorUsd: number;
+  // Days with spend in the window before: a percentage off a few days means little.
+  priorActiveDays: number;
   deltaPct: number;
   avgUsdPerDay: number;
   weekStats: {
@@ -36,6 +44,9 @@ export type ProjectDetailVM = {
     priorWeekUsd: number;
     thisVsLastPct: number;
     lastVsPriorPct: number;
+    // Days with spend in each, for the same reason.
+    lastWeekDays: number;
+    priorWeekDays: number;
   };
   peakDay: {
     date: string;
@@ -60,13 +71,28 @@ export type ProjectDetailVM = {
     // How the feature got its name; inferred ones are marked on the page.
     provenance?: FeatureProvenance | null;
   }>;
+  // Most expensive first; each session's whole cost.
   sessions: Array<{
     sessionId: string;
     title: string | null;
     date: string | null;
     cost: number;
+    copilot: boolean;
   }>;
-  recentCommits: Array<{ sha: string; subject: string; repo: string | null; authoredAt: string | null }>;
+  // The latest work its sessions committed, each piece once (see commitList).
+  commits: CommitLine[];
+  // The PRs its sessions opened: open ones first, then merged, newest first.
+  // `usd` is what the PR cost to make, the way its receipt counts it; null
+  // when that's unknown (no linked commits), never $0.
+  prs: Array<{
+    repo: string;
+    prNumber: number;
+    title: string;
+    url: string;
+    state: 'open' | 'merged' | 'closed';
+    mergedAt: string | null;
+    usd: number | null;
+  }>;
   anomalies: Array<{
     id: number;
     kind: string;
@@ -183,9 +209,13 @@ export function buildProjectDetail(
     return null;
   }
 
-  const prior = (db
-    .prepare(`SELECT COALESCE(SUM(total_cost_usd), 0) AS total FROM feature_rollups WHERE ${priorSpend.sql} AND date >= ${priorStartExpr} AND date <= ${priorEndExpr}`)
-    .get(priorSpend.params) as { total: number }).total;
+  const priorRow = db
+    .prepare(`SELECT COALESCE(SUM(total_cost_usd), 0) AS total,
+                     (SELECT COUNT(*) FROM (SELECT date FROM feature_rollups WHERE ${priorSpend.sql} AND date >= ${priorStartExpr} AND date <= ${priorEndExpr}
+                                            GROUP BY date HAVING SUM(total_cost_usd) > 0)) AS days
+                FROM feature_rollups WHERE ${priorSpend.sql} AND date >= ${priorStartExpr} AND date <= ${priorEndExpr}`)
+    .get(priorSpend.params) as { total: number; days: number };
+  const prior = priorRow.total;
   const deltaPct = prior > 0 ? Math.round(((head.totalUsd - prior) / prior) * 100) : (head.totalUsd > 0 ? 100 : 0);
 
   // Project display name — prefer the human feature name for feature-kind
@@ -264,17 +294,25 @@ export function buildProjectDetail(
     };
   });
 
-  const recentCommits = sessionIds.length === 0
-    ? []
-    : db
-      .prepare(`
-        SELECT commit_sha AS sha, MAX(subject) AS subject, MAX(repo) AS repo, MIN(authored_at) AS authoredAt
-        FROM session_commits
-        WHERE session_id IN (SELECT value FROM json_each(?)) AND authored_at IS NOT NULL
-        GROUP BY commit_sha
-        ORDER BY authoredAt DESC LIMIT 10
-      `)
-      .all(JSON.stringify(sessionIds)) as ProjectDetailVM['recentCommits'];
+  // The work its sessions committed, a squash and the commits that made it
+  // as one line, and the PRs they opened with what each cost to make.
+  const shipping = featureShipping(db, sessionIds);
+  const commits = commitList(shipping.allCommits, shipping.allPrs).slice(0, PROJECT_COMMITS);
+  const prCost = prCosts(db, shipping.allPrs.filter((p) => p.mergedAt).map((p) => ({ repo: p.repo, number: p.prNumber })));
+  const stateOf = (p: (typeof shipping.allPrs)[number]): 'open' | 'merged' | 'closed' =>
+    p.mergedAt || p.state === 'merged' ? 'merged' : p.state === 'open' ? 'open' : 'closed';
+  const prRank = { open: 0, merged: 1, closed: 2 } as const;
+  const prs: ProjectDetailVM['prs'] = [...new Map(shipping.allPrs.map((p) => [prKey(p.repo, p.prNumber), p])).values()]
+    .map((p) => ({
+      repo: p.repo,
+      prNumber: p.prNumber,
+      title: p.title,
+      url: p.url,
+      state: stateOf(p),
+      mergedAt: p.mergedAt,
+      usd: prCost.get(prKey(p.repo, p.prNumber))?.usd ?? null,
+    }))
+    .sort((a, b) => prRank[a.state] - prRank[b.state] || (b.mergedAt ?? '').localeCompare(a.mergedAt ?? '') || b.prNumber - a.prNumber);
 
   const featureKeys = features.map((f) => f.featureKey);
   const anomaliesRaw = featureKeys.length === 0
@@ -428,6 +466,7 @@ export function buildProjectDetail(
     title: s.title,
     date: s.date ?? earliestDateBySession.get(s.sessionId) ?? null,
     cost: round2(s.cost),
+    copilot: s.copilot,
   }));
 
   const avgUsdPerDay = round2(head.totalUsd / days);
@@ -442,6 +481,11 @@ export function buildProjectDetail(
     for (let i = from; i <= to; i++) s += totalsByDate.get(dateAt(i)) ?? 0;
     return round2(s);
   };
+  const daysWithSpend = (from: number, to: number): number => {
+    let n = 0;
+    for (let i = from; i <= to; i++) if ((totalsByDate.get(dateAt(i)) ?? 0) > 0) n++;
+    return n;
+  };
   const thisWeekUsd = sumRange(0, 6);
   const lastWeekUsd = sumRange(7, 13);
   const priorWeekUsd = sumRange(14, 20);
@@ -455,6 +499,8 @@ export function buildProjectDetail(
     priorWeekUsd,
     thisVsLastPct: deltaPctBetween(thisWeekUsd, lastWeekUsd),
     lastVsPriorPct: deltaPctBetween(lastWeekUsd, priorWeekUsd),
+    lastWeekDays: daysWithSpend(7, 13),
+    priorWeekDays: daysWithSpend(14, 20),
   };
 
   // Peak day: highest-total day in-window with the top feature on that
@@ -503,6 +549,7 @@ export function buildProjectDetail(
     color: canonicalProjectColors(db)[opts.projectKey] ?? colorForProject(opts.projectKey),
     totalUsd: round2(head.totalUsd),
     priorUsd: round2(prior),
+    priorActiveDays: priorRow.days,
     deltaPct,
     avgUsdPerDay,
     weekStats,
@@ -512,7 +559,8 @@ export function buildProjectDetail(
     dailySeries,
     features: featuresWithStatus,
     sessions,
-    recentCommits,
+    commits,
+    prs,
     anomalies,
     unattributed,
     branchGraph,

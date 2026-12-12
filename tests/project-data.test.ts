@@ -314,3 +314,57 @@ describe('buildProjectDetail', () => {
     assert.equal(vm.sessions.find((s) => s.sessionId === 'c0ffee00-abcd')!.date, d);
   });
 });
+
+describe('buildProjectDetail: what the entity page needs', () => {
+  const dayOf = (db: Database.Database) => (n: number) => (db.prepare(`SELECT date('now','-${n} days','localtime') AS d`).get() as { d: string }).d;
+
+  test('the period before: its spend, and on how many days it spent', () => {
+    const db = makeDb();
+    const day = dayOf(db);
+    insertRollup(db, { date: day(1), featureKey: 'f', featureName: 'F', repo: 'fernwood/atlas', cost: 50, sessionIds: 's1', sessions: 1 });
+    // Days 7–13 are the 7 days before; two of them spent, one only on paper.
+    insertRollup(db, { date: day(8), featureKey: 'f', featureName: 'F', repo: 'fernwood/atlas', cost: 10, sessionIds: 's2', sessions: 1 });
+    insertRollup(db, { date: day(9), featureKey: 'f', featureName: 'F', repo: 'fernwood/atlas', cost: 5, sessionIds: 's3', sessions: 1 });
+    insertRollup(db, { date: day(10), featureKey: 'f', featureName: 'F', repo: 'fernwood/atlas', cost: 0, sessionIds: 's4', sessions: 1 });
+    insertRollup(db, { date: day(10), featureKey: 'g', featureName: 'G', repo: 'fernwood/atlas', cost: 0, sessionIds: 's5', sessions: 1 });
+    // Outside both windows, and another project's: neither counts.
+    insertRollup(db, { date: day(20), featureKey: 'f', featureName: 'F', repo: 'fernwood/atlas', cost: 99, sessionIds: 's6', sessions: 1 });
+    insertRollup(db, { date: day(8), featureKey: 'h', featureName: 'H', repo: 'fernwood/lanterns', cost: 99, sessionIds: 's7', sessions: 1 });
+    const vm = buildProjectDetail(db, { projectKey: 'repo:fernwood/atlas', days: 7 })!;
+    assert.equal(vm.priorUsd, 15);
+    assert.equal(vm.priorActiveDays, 2);
+  });
+
+  test('each week before this one: on how many days it spent', () => {
+    const db = makeDb();
+    const day = dayOf(db);
+    for (const [n, cost] of [[0, 10], [8, 30], [9, 30], [11, 0], [15, 12]] as const) {
+      insertRollup(db, { date: day(n), featureKey: 'f', featureName: 'F', repo: 'fernwood/atlas', cost, sessionIds: `s${n}`, sessions: 1 });
+    }
+    const vm = buildProjectDetail(db, { projectKey: 'repo:fernwood/atlas', days: 30 })!;
+    assert.equal(vm.weekStats.lastWeekDays, 2);
+    assert.equal(vm.weekStats.priorWeekDays, 1);
+  });
+
+  test("its sessions' commits, each piece of work once, and their PRs, open first", () => {
+    const db = makeDb();
+    const d = dayOf(db)(1);
+    insertRollup(db, { date: d, featureKey: 'f', featureName: 'F', repo: 'fernwood/atlas', cost: 30, sessionIds: 's1,s2', sessions: 2 });
+    const commit = db.prepare(`INSERT INTO session_commits (session_id, commit_sha, subject, authored_at, repo) VALUES (?, ?, ?, ?, 'fernwood/atlas')`);
+    commit.run('s1', 'a1', 'feat: saved searches', `${d}T09:00:00Z`);
+    commit.run('s2', 'a1', 'feat: saved searches', `${d}T09:00:00Z`);
+    commit.run('s1', 'a2', 'feat: saved searches (#412)', `${d}T10:00:00Z`);
+    commit.run('s2', 'b1', 'docs: offline notes', `${d}T11:00:00Z`);
+    const pr = db.prepare(`INSERT INTO session_prs (session_id, repo, pr_number, pr_title, pr_url, pr_state, head_branch, merged_at) VALUES (?, 'fernwood/atlas', ?, ?, ?, ?, ?, ?)`);
+    pr.run('s1', 412, 'Saved searches', 'u412', 'merged', 'feat/saved-searches', `${d}T10:00:00Z`);
+    pr.run('s2', 412, 'Saved searches', 'u412', 'merged', 'feat/saved-searches', `${d}T10:00:00Z`);
+    pr.run('s2', 420, 'Offline maps', 'u420', 'open', 'feat/offline-maps', null);
+    pr.run('s2', 399, 'Old idea', 'u399', 'closed', 'feat/old-idea', null);
+
+    const vm = buildProjectDetail(db, { projectKey: 'repo:fernwood/atlas', days: 7 })!;
+    assert.deepEqual(vm.commits.map((l) => (l.kind === 'pr' ? `#${l.pr.prNumber} ×${l.commits}` : l.kind === 'commit' ? l.subject : l.version)), ['docs: offline notes', '#412 ×2']);
+    assert.deepEqual(vm.prs.map((p) => [p.prNumber, p.state]), [[420, 'open'], [412, 'merged'], [399, 'closed']]);
+    // An open PR has no cost to make yet: unknown, never $0.
+    assert.equal(vm.prs[0]!.usd, null);
+  });
+});

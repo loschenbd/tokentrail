@@ -1,10 +1,12 @@
 import type DatabaseType from 'better-sqlite3';
 import {
   assignCommitsToPrs,
+  commitList,
   dedupeCommits,
   deriveShipped,
   parseRelease,
   type CommitInput,
+  type CommitLine,
   type KnownPrInput,
   type ShippedPr,
   type ShippedRelease,
@@ -16,6 +18,8 @@ import { listSessionRows } from './session-rows.js';
 import { STALE_DAYS } from './branches.js';
 import { sessionGitStates, shippedKnowledge, type SessionGitState, type ShippedKnowledge } from './shipped-state.js';
 import { featureProvenance, type FeatureProvenance } from './feature-provenance.js';
+import { UNCATEGORIZED_KEY } from '../lib/feature-colors.js';
+import { bucketProject } from '../lib/project-bucket.js';
 
 export type FeatureDetailVM = {
   featureKey: string;
@@ -24,11 +28,22 @@ export type FeatureDetailVM = {
   status: 'opened' | 'closed' | 'stale';
   // null when the prior window's spend was 0 (no honest baseline for a %).
   deltaPct: number | null;
+  // The window before, and the days it spent on: a percentage off a few
+  // days, or a few dollars, means little (see entity.ts delta).
+  priorUsd: number;
+  priorActiveDays: number;
+  // The project its page files it under (bucketProject over its repos, as
+  // Spend and the project page do); null for the main-line catch-all.
+  project: { projectKey: string; projectName: string } | null;
   sessionCount: number;
   branches: string[];
   // Computed accounting for the statement header.
   mergedPrCount: number;
+  // PRs its sessions opened that are still open.
+  openPrCount: number;
   commitCount: number; // deduped work items (squash twins collapsed, releases out)
+  // Its sessions' commits, newest first, each piece once (see commitList).
+  commits: CommitLine[];
   releaseCount: number;
   // The median survived PR's receipt, with its method, price basis and
   // coverage; null when nothing merged. See pr-receipts.ts costPerPr.
@@ -97,9 +112,18 @@ export function buildFeatureDetail(
     };
   if (head.totalUsd === 0 && !head.featureName) return null;
 
-  const prior = (db
-    .prepare(`SELECT COALESCE(SUM(total_cost_usd), 0) AS total FROM feature_rollups WHERE feature_key = @key AND date >= ${priorStartExpr} AND date <= ${priorEndExpr}`)
-    .get({ key: opts.featureKey }) as { total: number }).total;
+  const priorRow = db
+    .prepare(`SELECT COALESCE(SUM(total_cost_usd), 0) AS total,
+                     COUNT(DISTINCT CASE WHEN total_cost_usd > 0 THEN date END) AS days
+                FROM feature_rollups WHERE feature_key = @key AND date >= ${priorStartExpr} AND date <= ${priorEndExpr}`)
+    .get({ key: opts.featureKey }) as { total: number; days: number };
+  const prior = priorRow.total;
+  const repo = (db
+    .prepare(`SELECT MAX(repo) AS repo FROM feature_rollups WHERE feature_key = @key AND date >= ${startExpr}`)
+    .get({ key: opts.featureKey }) as { repo: string | null }).repo;
+  const project = opts.featureKey === UNCATEGORIZED_KEY
+    ? null
+    : bucketProject({ featureKey: opts.featureKey, featureName: head.featureName ?? opts.featureKey, repo });
   // Only a real prior-window baseline earns a delta; a first-window feature
   // showed a meaningless "▲100%" before.
   const deltaPct = prior > 0 ? Math.round(((head.totalUsd - prior) / prior) * 100) : null;
@@ -227,6 +251,9 @@ export function buildFeatureDetail(
     : null;
 
   const mergedPrCount = dedup.shippedPrCount;
+  const openPrCount = new Set(
+    allPrs.filter((p) => !p.mergedAt && p.state === 'open').map((p) => prKey(p.repo, p.prNumber))
+  ).size;
   const commitCount = dedup.workItemCount;
   const total = round2(head.totalUsd);
   const costPerPr = mergedPrCount > 0 ? costPerPrOf(receipts, standings, { scopeUsd: total }) : null;
@@ -282,10 +309,15 @@ export function buildFeatureDetail(
     totalUsd: total,
     status,
     deltaPct,
+    priorUsd: round2(prior),
+    priorActiveDays: priorRow.days,
+    project,
     sessionCount: distinctSessionCount,
     branches: uniqueBranches,
     mergedPrCount,
+    openPrCount,
     commitCount,
+    commits: commitList(allCommits, allPrs),
     releaseCount: dedup.releaseCount,
     costPerPr,
     costPerCommit,

@@ -276,16 +276,19 @@ describe('the feature page draws counts honestly', () => {
     const vm = buildFeatureDetail(db, { featureKey: 'x', days: 30 })!;
     assert.equal(vm.knowledge.prs?.kind, 'not-fetched');
     const html = renderFeature(vm);
-    assert.match(html, /<b><span class="hv hv-unfetched"[^>]*>not fetched.*PRs shipped/s);
-    assert.doesNotMatch(html, /\/ merged PR/);
+    assert.match(html, /<span class="k">PRs shipped<\/span><b><span class="hv hv-unfetched"[^>]*>not fetched/);
+    assert.doesNotMatch(html, /Per PR<\/span>/);
     assert.match(html, /\(PR <span class="hv hv-unfetched"[^>]*>not looked up/);
+    // A count that isn't the whole story shows none on its tab, not a 0.
+    assert.match(html, /What shipped<\/a>/);
 
     recordPrLookup(db, { at: isoAgo(0), token: true });
     const known = renderFeature(buildFeatureDetail(db, { featureKey: 'x', days: 30 })!);
-    assert.match(known, /<b>0<\/b><span class="fp-chip-k">PRs shipped/);
+    assert.match(known, /<span class="k">PRs shipped<\/span><b>0<\/b>/);
+    assert.match(known, /What shipped <span class="n">0<\/span><\/a>/);
     assert.match(known, /\(no PR\)/);
     // $5 over one commit is a whole-dollar rate; under a dollar keeps cents.
-    assert.match(known, /~\$5<\/b><span class="fp-chip-k">\/ commit/);
+    assert.match(known, /<span class="k">Per commit<\/span><b>~\$5<\/b>/);
   });
 
   test('a rate under a dollar is not drawn as ~$0', () => {
@@ -295,16 +298,16 @@ describe('the feature page draws counts honestly', () => {
     for (let i = 0; i < 20; i++) commit(db, 's1', `c${i}aaaaaa`, 'local/app', 2);
     rollup(db, 0, 'x', 'Feature x', 5, 's1', 'local/app');
     const html = renderFeature(buildFeatureDetail(db, { featureKey: 'x', days: 30 })!);
-    assert.match(html, /~\$0\.25<\/b><span class="fp-chip-k">\/ commit/);
+    assert.match(html, /<span class="k">Per commit<\/span><b>~\$0\.25<\/b>/);
   });
 
   test('an inferred name is underlined and explained; an untitled session says so', () => {
     const db = makeDb();
     session(db, 's1', { repo: 'me/app', branch: 'feat/x', title: null });
     rollup(db, 0, 'x', 'X', 5, 's1', 'me/app');
-    const html = renderFeature(buildFeatureDetail(db, { featureKey: 'x', days: 30 })!);
-    assert.match(html, /class="fp-name">.*hv-inferred/s);
-    assert.match(html, /<div class="fp-note">Inferred from the branch name &quot;feat\/x&quot;/);
+    const html = renderFeature(buildFeatureDetail(db, { featureKey: 'x', days: 30 })!, { tab: 'sessions' });
+    assert.match(html, /<h1>.*hv-inferred.*<\/h1>/s);
+    assert.match(html, /<p class="deck">Inferred from the branch name &quot;feat\/x&quot;/);
     assert.match(html, /data-why="Not recorded: Claude Code wrote no title for this session\."/);
   });
 });
@@ -320,6 +323,6 @@ describe('Recent commits', () => {
     rollup(db, 0, 'x', 'X', 5, 's1,s2', 'me/app');
     assert.deepEqual(buildOverview({ db, days: 30 }).recentCommits.map((c) => c.sha), ['abc1234', 'def5678']);
     const project = buildProjectDetail(db, { projectKey: 'repo:me/app', days: 30 })!;
-    assert.deepEqual(project.recentCommits.map((c) => c.sha), ['abc1234', 'def5678']);
+    assert.deepEqual(project.commits.map((c) => c.sha), ['abc1234', 'def5678']);
   });
 });

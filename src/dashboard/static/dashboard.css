@@ -4,6 +4,16 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 
+/* Breakpoints: three widths, the same on every page (tokens.ts BREAKPOINTS).
+   max-width: 700px  phone: the tab bar moves to the foot, blocks stack
+   max-width: 940px  squeeze: the header tightens, two columns become one
+   max-width: 1180px wide: Spend's paired cards stack
+   "Above" is one more pixel (min-width: 701px). A component that needs
+   another width uses one of these; tests/breakpoints.test.ts checks.
+   A container query (@container) measures a card, not the window, so it
+   keeps its own width: the PR strip's 800 px is the card that fits its
+   wide track (ui/pr-strip-layout.ts) beside the row labels. */
+
 /* Keyboard focus: one visible ring on everything focusable (WCAG 2.4.7). The
    accent clears 3:1 on paper and card in both themes. Components may tune the
    offset; none may remove the ring. */
@@ -296,7 +306,7 @@ body:has(> main > .ent-page, > main > .rc-page) > .site-footer { max-width: calc
 /* The squeeze band: too narrow for the full three-zone header, still too wide
    for the mobile bottom bar (which takes over at 700px). Shed ornament first,
    then chrome, so the header stays one row the whole way down. */
-@media (max-width: 1080px) {
+@media (max-width: 1180px) {
   .brand-tag { display: none; }              /* "· the trail so far" */
 }
 /* Bounded below at 701 so none of this leaks into the mobile header, which
@@ -322,7 +332,7 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 
 .layout { display: grid; grid-template-columns: 2fr 1fr; gap: var(--space-l); }
 .main-col, .side-col { display: flex; flex-direction: column; gap: var(--space-l); }
-@media (max-width: 900px) {
+@media (max-width: 940px) {
   /* Single column: flatten both columns into one flow (display:contents) so
      cards from the main and side columns can be interleaved into a sensible
      mobile reading order via `order`, instead of "all main cards, then all
@@ -778,7 +788,7 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 /* Mobile: the 5-col grid can't fit a readable branch name, so stack each row —
    name gets its own line beside the dot, last-active date and sessions ride the
    top line, and the spend bar spans full-width below. */
-@media (max-width: 640px) {
+@media (max-width: 700px) {
   .project-page .bwork-head { display: none; }
   .project-page .bwork-row {
     grid-template-columns: 14px minmax(0, 1fr) auto auto;
@@ -1177,7 +1187,7 @@ a.fp-sha:hover { text-decoration: underline; }
 .fp-topic-bar { height: 8px; background: var(--color-fill-track); border-radius: 4px; overflow: hidden; }
 .fp-topic-bar > i { display: block; height: 100%; background: var(--color-accent); border-radius: 4px; }
 .fp-topic-meta { font-size: var(--size-caption); color: var(--color-ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-@media (max-width: 560px) {
+@media (max-width: 700px) {
   .fp-topic-row { grid-template-columns: 90px 1fr; }
   .fp-topic-meta { grid-column: 2; text-align: right; }
 }
@@ -1356,7 +1366,7 @@ a .hv-inferred { cursor: inherit; }
 .rc-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 10px; padding: 8px 10px; font-size: 12px; background: var(--color-fill-track); border-radius: 6px; }
 .rc-dl dt { color: var(--color-ink-subtle); }
 .rc-dl dd { margin: 0; overflow-wrap: anywhere; }
-@media (max-width: 720px) {
+@media (max-width: 700px) {
   .rc-call-sum { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; row-gap: 2px; }
   .rc-call-sum .rc-c-time { grid-column: 1 / 3; }
   .rc-call-sum .rc-c-model { grid-column: 3 / -1; text-align: right; }
@@ -1572,7 +1582,7 @@ a.rail-aside { color: var(--color-sage-ink); }
 /* A slice too thin to say itself in place says itself on the line below. Its
    label keeps its width (flex-grow sets it) but none of its height: hidden
    text would still wrap a word to a line in a sliver and stretch the card. */
-@media (min-width: 601px) {
+@media (min-width: 701px) {
   .flow-label.is-small > * { display: none; }
 }
 .flow-more { margin: 8px 0 0; font-size: var(--size-caption); color: var(--color-ink-muted); }
@@ -1670,7 +1680,7 @@ a.b-pill:hover { text-decoration: underline; }
 .mp-ledger .b-mini + .b-sub { margin-top: 6px; }
 .mp-loose a { color: inherit; }
 
-@media (max-width: 600px) {
+@media (max-width: 700px) {
   /* Small multiples: the name and cost take the room the range gives up. */
   .mp-ledger .mp-name-h { width: 38%; }
   .mp-ledger .mp-cost-h { width: 76px; }
@@ -1690,7 +1700,7 @@ a.b-pill:hover { text-decoration: underline; }
   .b-desk { display: none; }
   .b-pill-phone { display: block; margin-top: 6px; }
 }
-@media (min-width: 601px) {
+@media (min-width: 701px) {
   .b-pill-phone { display: none; }
 }
 
@@ -1727,7 +1737,7 @@ a.b-pill:hover { text-decoration: underline; }
 .track .done::after { background: var(--color-accent); }
 .track .now::before { border: 2.5px solid var(--color-accent); background: var(--color-sage-wash); }
 
-@media (min-width: 901px) { .ent-figs { grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); } }
+@media (min-width: 941px) { .ent-figs { grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); } }
 
 /* Tabs and turn links land on #detail: clear the sticky header (static on phones). */
 .ent-folder { min-width: 0; scroll-margin-top: 92px; }
@@ -1883,7 +1893,7 @@ a.b-pill:hover { text-decoration: underline; }
 .tc-hint { display: block; margin-top: 4px; font-size: var(--size-caption); }
 .tc-open { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-sage-ink); }
 
-@media (max-width: 900px) {
+@media (max-width: 940px) {
   .ent-mast { flex-direction: column; }
   /* In a column the 520px basis would be a height: size to the text. */
   .ent-mast-text, .track { flex: none; width: 100%; }
@@ -1952,7 +1962,7 @@ a.b-pill:hover { text-decoration: underline; }
    button instead of over the row it came from (flipped left if the right
    edge is near). Phones keep it centred. */
 @supports (position-area: bottom) {
-  @media (min-width: 641px) {
+  @media (min-width: 701px) {
     .seg-custom { anchor-name: --spend-range; }
     .range-pop {
       position-anchor: --spend-range; position-area: bottom span-right; position-try-fallbacks: flip-inline;
@@ -2025,7 +2035,7 @@ td.cal-wk b { font-family: var(--font-serif); font-weight: 500; font-size: 16px;
 .cal-legend i[data-level="4"] { background: var(--cal-4); }
 .cal-legend i[data-level="5"] { background: var(--cal-5); }
 
-@media (max-width: 640px) {
+@media (max-width: 700px) {
   /* Each control is a full-width row of equal parts, a label above it; a
      long label wraps inside its own part rather than the row wrapping. */
   .spend-filters { flex-direction: column; align-items: stretch; gap: 12px; }
@@ -2118,7 +2128,7 @@ td.cal-wk b { font-family: var(--font-serif); font-weight: 500; font-size: 16px;
 .prs-legend .sw { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
 .prs-card .trail-table td .muted { margin-left: 6px; }
 
-@media (max-width: 640px) {
+@media (max-width: 700px) {
   /* The row's name and count sit above its track. */
   .prs-row { grid-template-columns: minmax(0, 1fr); }
   .prs-rl { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 0 0; }

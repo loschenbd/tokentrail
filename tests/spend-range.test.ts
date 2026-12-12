@@ -286,14 +286,14 @@ describe('the Custom… form', () => {
     assert.match(css, /^\.seg a, \.seg button \{\n  display: inline-flex;/m, 'the button takes the links’ shape');
     assert.match(css, /\.seg a\[aria-current="true"\], \.seg button\[aria-current="true"\] \{/, 'and their selected look');
     // The phone block that stacks the filter row.
-    const phone = css.slice(css.lastIndexOf('@media (max-width: 640px)', css.indexOf('.spend-filters { flex-direction: column')));
+    const phone = css.slice(css.lastIndexOf('@media (max-width: 700px)', css.indexOf('.spend-filters { flex-direction: column')));
     const block = phone.slice(0, phone.indexOf('\n}\n'));
     assert.match(block, /\.spend-filters \{ flex-direction: column/);
     assert.match(block, /\.seg-window \.seg \{ grid-auto-flow: row; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/);
     assert.match(block, /\.seg a, \.seg button \{[^}]*min-height: 44px/, 'phone targets stay 44px tall');
     const anchored = css.slice(css.indexOf('@supports (position-area: bottom)'));
     assert.ok(css.includes('@supports (position-area: bottom)'), 'anchoring is behind a support check');
-    assert.match(anchored.slice(0, anchored.indexOf('\n}\n')), /@media \(min-width: 641px\)[\s\S]*position-anchor: --spend-range/, 'and only on a wide screen');
+    assert.match(anchored.slice(0, anchored.indexOf('\n}\n')), /@media \(min-width: 701px\)[\s\S]*position-anchor: --spend-range/, 'and only on a wide screen');
     assert.match(css, /\.range-field input \{[^}]*min-height: 44px/);
   });
 

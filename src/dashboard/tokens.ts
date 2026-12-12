@@ -187,6 +187,15 @@ export const CALENDAR = {
   },
 } as const;
 
+// The three widths every layout reflows at, so pages change shape together.
+// phone: the tab bar moves to the foot and blocks stack. squeeze: the header
+// tightens and two columns become one. wide: Spend's paired cards stack.
+// CSS can't read these (a media query takes no custom property), so
+// dashboard.css and trail-map.css write them out: `max-width: 700px` for at
+// most, `min-width: 701px` for above. tests/breakpoints.test.ts holds every
+// width query, and the client's width checks, to this list.
+export const BREAKPOINTS = { phone: 700, squeeze: 940, wide: 1180 } as const;
+
 // Map a token camelCase key to its CSS custom-property name.
 // paper -> --color-paper, hoverBgStrong -> --color-hover-bg-strong.
 function cssVarName(key: string): string {

@@ -478,13 +478,14 @@ program
   .command('rollup')
   .description('Aggregate events into daily feature rollups.')
   .option('--no-cluster', 'Skip the LLM-backed topic clustering step.')
-  .action(async (opts: { cluster?: boolean }) => {
+  .option('--full', 'Rebuild every date, not only the dates changed since the last rollup.')
+  .action(async (opts: { cluster?: boolean; full?: boolean }) => {
     const { runRollup } = await import('./commands/rollup.js');
     // The dashboard daemon spawns `rollup --no-cluster` as a short-lived
-    // child (see freshen.ts) so the full-history rollup's native SQLite
-    // scratch is freed on process exit instead of ratcheting the daemon.
+    // child (see freshen.ts) so the rollup's native SQLite scratch is freed
+    // on process exit instead of ratcheting the daemon.
     try {
-      await runRollup({ cluster: opts.cluster !== false });
+      await runRollup({ cluster: opts.cluster !== false, full: opts.full === true });
     } finally {
       // Run by the daemon (an IPC channel is open): report this process's CPU
       // for its footprint, whether the rollup worked or not. The channel

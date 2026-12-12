@@ -61,10 +61,7 @@ export function agentRuns(db: DatabaseType.Database, sinceIso: string, visibleSq
       `SELECT 'workflow' AS kind, e.workflow_id AS id, MIN(e.session_id) AS sessionId,
               date(MIN(e.timestamp), 'localtime') AS date, SUM(e.estimated_cost_usd) AS cost,
               COUNT(DISTINCT e.agent_id) AS agents, NULL AS agentType,
-              (SELECT a.description FROM agents a
-                 JOIN usage_events f ON f.agent_id = a.agent_id
-                WHERE a.workflow_id = e.workflow_id AND a.description IS NOT NULL
-                ORDER BY f.timestamp LIMIT 1) AS description,
+              NULL AS description,
               MIN(e.project_dir) AS projectDir
        FROM usage_events e
        WHERE e.source = 'jsonl' AND e.workflow_id IS NOT NULL AND e.timestamp >= @since
@@ -72,7 +69,33 @@ export function agentRuns(db: DatabaseType.Database, sinceIso: string, visibleSq
        GROUP BY e.workflow_id`
     )
     .all({ since: sinceIso }) as AgentRun[];
+  const described = workflowDescriptions(db, workflows.map((w) => w.id));
+  for (const w of workflows) w.description = described.get(w.id) ?? null;
   return [...subagents, ...workflows];
+}
+
+/**
+ * Each workflow's description: its first agent's, among those with one. One
+ * pass over the events for all the workflows, where a subquery per workflow
+ * walked the timestamp index from the start for each (0.3 s a rollup on a
+ * 190k-event ledger).
+ */
+function workflowDescriptions(db: DatabaseType.Database, ids: string[]): Map<string, string> {
+  const out = new Map<string, { description: string; firstAt: string }>();
+  if (ids.length === 0) return new Map();
+  const firsts = db
+    .prepare(
+      `SELECT a.workflow_id AS workflowId, a.description AS description, MIN(f.timestamp) AS firstAt
+       FROM agents a JOIN usage_events f ON f.agent_id = a.agent_id
+       WHERE a.workflow_id IN (SELECT value FROM json_each(?)) AND a.description IS NOT NULL
+       GROUP BY a.agent_id`
+    )
+    .all(JSON.stringify(ids)) as Array<{ workflowId: string; description: string; firstAt: string }>;
+  for (const f of firsts) {
+    const best = out.get(f.workflowId);
+    if (!best || f.firstAt < best.firstAt) out.set(f.workflowId, f);
+  }
+  return new Map([...out].map(([id, f]) => [id, f.description]));
 }
 
 function runStats(runs: AgentRun[]): RunStats {

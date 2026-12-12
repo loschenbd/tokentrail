@@ -131,15 +131,26 @@ export function featureEventsBySession(
 // scope to a single harness; omit for all sources (the rollup writer's path).
 export function aggregateFeatureBuckets(
   db: DatabaseType.Database,
-  opts: { source?: UsageSource } = {}
+  opts: { source?: UsageSource; dates?: string[] } = {}
 ): Map<string, FeatureBucket> {
+  const where: string[] = [];
+  const params: unknown[] = [];
   // Optional source filter. Interpolated from a fixed whitelist (never user
   // input), so no injection surface.
-  let sourceClause = '';
   if (opts.source) {
     const vals = SOURCE_VALUES[opts.source].map((v) => `'${v}'`).join(', ');
-    sourceClause = `WHERE e.source IN (${vals})`;
+    where.push(`e.source IN (${vals})`);
   }
+  // Optional local dates (YYYY-MM-DD), for the rollup's changed dates, as
+  // timestamp bounds (local-day.ts): the same rows as their dates, through
+  // the index.
+  if (opts.dates) {
+    if (opts.dates.length === 0) return new Map();
+    const ranges = dayRanges(opts.dates);
+    where.push(`(${ranges.map(() => '(e.timestamp >= ? AND e.timestamp < ?)').join(' OR ')})`);
+    for (const r of ranges) params.push(r.start, r.end);
+  }
+  const sourceClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
   const rows = db
     .prepare(
@@ -168,7 +179,7 @@ export function aggregateFeatureBuckets(
                 COALESCE(e.inferred_feature_name, w.feature_name),
                 s.feature_override, s.feature_override_name`
     )
-    .all() as Array<{
+    .all(...params) as Array<{
     date: string;
     repo: string;
     branch: string;
@@ -215,6 +226,18 @@ export function aggregateFeatureBuckets(
     b.cost += r.cost ?? 0;
   }
   return buckets;
+}
+
+/** Local days as timestamp ranges, runs of consecutive days merged. */
+function dayRanges(dates: string[]): Array<{ start: string; end: string }> {
+  const ranges: Array<{ start: string; end: string }> = [];
+  for (const d of [...new Set(dates)].sort()) {
+    const day = localDay(d);
+    const last = ranges[ranges.length - 1];
+    if (last && last.end === day.start) last.end = day.end;
+    else ranges.push({ ...day });
+  }
+  return ranges;
 }
 
 // Usage aggregated finer than a rollup: per (local date, source, model,

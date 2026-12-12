@@ -544,8 +544,11 @@ tokentrail demo        # Serve a made-up ledger on its own port, to try it out o
 tokentrail run-all     # Walk the full trail end-to-end.
 ```
 
-See `tokentrail <command> --help` for flags. `--offline`, before or after any
-command, runs it without contacting anything outside your Mac.
+`tokentrail --help` lists every command in four groups: Look, Set up, Sync &
+export, and Maintain. See `tokentrail <command> --help` for flags. `--offline`,
+before or after any command, runs it without contacting anything outside your
+Mac. `report` and `budget` print costs with thousands separators, and every
+money table in `report` ends with "Estimated at list prices."
 
 ### Structured output (`--json`, `--csv`)
 
@@ -815,18 +818,21 @@ on your machine.
 A Claude Code statusline drawn from the daemon's ledger (figures made up):
 
 ```
-Trail maps · session ~$3.20 (agents ~$1.10) · today ~$42.10 · 5h 24% · wk 41% (16 pts under pace) · cache 22m (rebuild ~$0.85)
+Trail maps · session ~$3.20 (agents ~$1.10) · today ~$42.10 · 5h 24% · wk 41% · pace 57% · cache 22m (rebuild ~$0.85)
 ```
 
 From left: the feature this session's latest work counts toward; the
 session's cost, including its subagents and Workflow runs (Claude Code's own
 figure until the session is ingested); today's spend, as on the menu bar;
-the 5-hour and weekly limits, with how far the week is ahead of or under an
-even pace; the prompt cache's time left and what letting it go cold would
-cost (the cached tokens at the write price, less the read price). The top
+the 5-hour and weekly limits, with where an even pace through the week would
+be now (the steady-pace tick on Limits); the prompt cache's time left, as a
+clock in its last five minutes (`cache 3:12`, as Running now counts it), and
+what letting it lapse would cost (the cached tokens at the write price, less
+the read price). The top
 limit alert, when there is one, leads the line. `~$` marks every figure as
-an estimate. Narrow terminals get shorter forms first, then lose the
-feature, the cache, today and the session, in that order.
+an estimate. Narrow terminals get shorter forms first (the pace goes, then
+the 5-hour window, leaving the week), then lose the feature, the cache,
+today and the session, in that order.
 
 [Trail health](#trail-health) joins the line only where it bears on these
 figures: `capture stalled` leads it when the daemon has stopped reading
@@ -1016,16 +1022,19 @@ tokentrail budget
 ```
 Budget — cycle 2026-08-01 → 2026-09-01 (day 15/31)
 ────────────────────────────────────────────────────────────────
-  [██████████████▸░░░░░░░░░]
-  Spent      $126.40 of $200.00  (63.2%)
-  Projected  $231.80 by cycle end  (115.9%) ⚠ over
-             likely $198.40 to $265.20, from your usual weekdays and weekends
+  [███████████████░░░░░░░░▸]
+  Spent $126.40 of $200.00 (63.2%).
+  On track to finish at $231.80, 1.2× the budget.
+  Likely $198.40 to $265.20, from your usual weekdays and weekends.
   (estimated · Claude + Copilot + Cursor)
 ```
 
-The same status surfaces in the menu-bar app as a budget bar (a caret marks the
-projected month-end position; color shifts green → amber → red), in Today's
-month figure, and in Spend's sentence about the month. All figures are estimated.
+The bar fills with what's spent, and a caret marks where the cycle is
+heading. The forecast reads as a share of the budget while it's under ("92%
+of the budget") and as a multiple once it's over ("1.2× the budget").
+Per-source budgets get a line each below. The same status shows on Limits, in Today's month
+figure, in Spend's sentence about the month, and in the menu-bar panel as a
+gauge when no plan limits are read. All figures are estimated.
 
 ### Configuration
 
@@ -1483,28 +1492,30 @@ running across logins. Source and a standalone build script live in
 If the app didn't build during install, add the Swift toolchain with
 `xcode-select --install` and re-run `tokentrail init`.
 
-The menu-bar title shows today's spend (`~$X.XX`), with a flame on unusual
-burn days. Click it for:
+The menu-bar title shows today's spend and how much of your weekly limit
+is used (`~$184 · 41%`; the tilde means estimated). The panel's ⋯ menu
+switches either one off; with both off, the title is a small mark. Click
+it for a glance:
 
-- A native, interactive Swift Charts trend — hover the chart or a
-  breakdown row to focus a project (every other band dims; the focused one
-  is redrawn from the baseline with a day/value tooltip).
-- Today / Yesterday / Last 7d / Last 30d totals, a 30-day per-project
-  breakdown with an expandable tail, and a `⚠ Worth a look` row that opens
-  Findings when there are current findings (see [Anomalies](#anomalies)).
-- **Running now**: the live Claude Code sessions, with their cost so far,
-  the last hour, and each prompt cache's countdown and rebuild cost (see
-  [Running now](#running-now)).
-- Today's top projects (features nested underneath), each clickable
-  through to its dashboard page.
-- On a Claude subscription, your 5-hour and weekly limits, read from
-  Claude Code's own login. Ultra has no 5-hour window, so it shows the week
-  alone. A line under the weekly ring says where the week is heading. If
-  either pace would use up the limit before the reset, the line turns amber
-  and says when. The two paces are the average since the window opened and
-  the last day's. Below that: each product's share of the week (Claude Code,
-  Chats, Cowork), and this month's usage-credit spend against its cap when
-  credits are on or have been used.
+- Today's figure, a sentence on where the day is heading against a usual
+  same weekday, and a sparkline of today's running total over that usual
+  day's middle half, dashed out to where today ends if the rest of it goes
+  the usual way.
+- On a Claude subscription, your weekly and 5-hour limits as gauges, read
+  from Claude Code's own login. The tick is where a steady pace would be
+  now; the hatching runs to where this week's pace ends the week. If it
+  would run out before the reset, a line under the week says when. Ultra
+  has no 5-hour window, so it shows the week alone. With no limits read, a
+  monthly budget takes their place.
+- **Running now**: the live Claude Code sessions, with their cost so far
+  and each prompt cache's countdown and rebuild cost, the soonest to lapse
+  first (see [Running now](#running-now)).
+- The finding Today leads with, linked to where to look (see
+  [Anomalies](#anomalies)).
+
+The trend, breakdowns, projects and sources are on the dashboard: **Open
+Tokentrail** (⌘O). Limits has the per-model caps, each product's share of
+the week, and usage credits.
 
 **Limit alerts.** The menu-bar app notifies you when a window would run
 out before it resets at your current pace: the week (at the last day's

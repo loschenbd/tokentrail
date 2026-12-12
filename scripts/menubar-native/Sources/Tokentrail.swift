@@ -1,32 +1,27 @@
-// Tokentrail — native macOS menu-bar widget (prototype).
+// Tokentrail — native macOS menu-bar app.
 //
 // A thin SwiftUI client over the local dashboard daemon. Polls
-// `GET /api/today` on this user's 127.0.0.1 port every 60s and renders the same
-// numbers + stacked-area trend the SwiftBar plugin does — but natively,
-// with Swift Charts, in one persistent ~20 MB process instead of
-// spawning an 85 MB Node process every minute.
+// `GET /api/today` on this user's 127.0.0.1 port every 60s and draws a
+// glance: what today cost and where it's heading, how close a limit is,
+// whether a cache is about to lapse, and the one finding worth a look. The
+// daemon writes the words (src/dashboard/data/glance.ts), the same code that
+// writes Today and Limits; this app draws them.
 //
-// Two entry paths (see `Main.main`):
-//   (default)       run as a MenuBarExtra agent
-//   --render-png P  fetch once, render the panel to PNG at path P, exit
-//                   (headless verification via ImageRenderer)
+// Entry paths (see `Main.main`):
+//   (default)                  run as a MenuBarExtra agent
+//   --render-png P             fetch once, render the panel to PNG at path P,
+//                              exit (headless verification via ImageRenderer;
+//                              TT_APPEARANCE=dark renders it dark)
+//   --selftest-notifications   the pure logic's checks (the release gate runs them)
 
 import SwiftUI
-import Charts
 import AppKit
 import UserNotifications
 
-// MARK: - Wire model (matches /api/today exactly)
+// MARK: - Wire model (the parts of /api/today this app reads)
 
 struct TodayResponse: Decodable {
     let todayUsd: Double
-    let topProjects: [Project]
-    let anomalyCount: Int
-    let topAnomaly: Anomaly?
-    let lastEventAt: String?
-    let menubar: Menubar
-    let sourcesToday: SourcesResponse?
-    let sources30d: SourcesResponse?
     let budget: Budget?
     // Nil when this Mac has no Claude subscription login, or the daemon
     // predates limits.
@@ -37,6 +32,9 @@ struct TodayResponse: Decodable {
     // Findings to notify about, already filtered by settings. Nil from an
     // older daemon.
     let findingAlerts: [FindingAlert]?
+    // The glance. Nil from a daemon before it, or when it couldn't be built:
+    // the panel then shows today's figure alone.
+    let glance: Glance?
 }
 
 // "Running now" (src/dashboard/data/running.ts). The cache's expiry is
@@ -46,16 +44,9 @@ struct RunningSession: Decodable, Identifiable {
     let sessionId: String
     let title: String?
     let href: String
-    let feature: RunningFeature?
     let usd: Double
-    let lastHourUsd: Double
     let cache: RunningCache
     var id: String { sessionId }
-}
-
-struct RunningFeature: Decodable {
-    let name: String
-    let href: String
 }
 
 struct RunningCache: Decodable {
@@ -67,26 +58,18 @@ struct RunningCache: Decodable {
     let from: String
 }
 
-// Claude subscription usage windows (src/services/claude-limits.ts). When
-// `stale`, the latest refresh failed and the numbers are from fetchedAt.
+// Claude subscription usage windows (src/services/claude-limits.ts): the
+// weekly one for the menu-bar title, and the alerts to notify once each.
 struct ClaudeLimits: Decodable {
-    let plan: String?
-    let session: LimitWindow?   // nil on Ultra, which has no 5-hour window
     let weekly: LimitWindow?
-    let models: [LimitWindow]
-    // Both nil from daemons before they were read, or when the response
-    // doesn't carry them.
-    let credits: UsageCredits?
-    let breakdown: [ProductShare]?
     // Conditions that hold now (src/services/limit-alerts.ts), already
     // filtered by the user's alert settings. Notified once per id.
     let alerts: [LimitAlert]?
-    let fetchedAt: String?
     let stale: Bool
-    let note: String?
-    // Where the weekly window is heading (src/services/limit-forecast.ts).
-    // Nil before 0.22.0 and early in a window.
-    let forecast: WeeklyForecast?
+}
+
+struct LimitWindow: Decodable {
+    let pct: Double
 }
 
 struct LimitAlert: Decodable {
@@ -95,141 +78,19 @@ struct LimitAlert: Decodable {
     let body: String
 }
 
-// Usage credits: dollars spent past the limits this month, against a cap.
-struct UsageCredits: Decodable {
-    let enabled: Bool
-    let usedUsd: Double
-    let limitUsd: Double?
-}
-
-// A product's share of this week's usage (Claude Code, Chats, Cowork).
-struct ProductShare: Decodable {
-    let key: String
-    let label: String
-    let pct: Double
-}
-
-struct WeeklyForecast: Decodable {
-    let resetsAt: String
-    let pct: Double
-    let week: PaceProjection?    // the pace since the window opened
-    let recent: PaceProjection?  // the pace over about the last day
-}
-
-struct PaceProjection: Decodable {
-    let pctPerDay: Double
-    let projectedPct: Double
-    let runsOutAt: String?
-}
-
-enum LimitsExtraLine {
-    // "This week: Claude Code 90% · Chats 8% · Cowork 2%". Products with no
-    // share are left out; a lone product says nothing worth a line.
-    static func shares(_ b: [ProductShare]?) -> String? {
-        guard let b else { return nil }
-        let shown = b.filter { $0.pct >= 0.5 }.sorted { $0.pct > $1.pct }
-        guard shown.count > 1 else { return nil }
-        return "This week: " + shown.map { "\($0.label) \(Fmt.pct($0.pct))" }.joined(separator: " · ")
-    }
-
-    // Shown when credits are on or have been spent this month.
-    static func credits(_ c: UsageCredits?) -> String? {
-        guard let c, c.enabled || c.usedUsd > 0 else { return nil }
-        let spent = c.limitUsd.map { "\(Fmt.usd(c.usedUsd)) of \(Fmt.usd($0))" } ?? Fmt.usd(c.usedUsd)
-        return "Usage credits: \(spent) this month" + (c.enabled ? "" : " (off)")
-    }
-}
-
-enum ForecastLine {
-    // One line under the rings. A run-out at either pace is the warning; the
-    // last day's pace first, since it notices a busy stretch sooner.
-    static func text(_ f: WeeklyForecast?) -> (text: String, warn: Bool)? {
-        guard let f, f.pct < 100 else { return nil }
-        if let at = f.recent?.runsOutAt, let t = Fmt.weekdayTime(at) {
-            return ("Weekly: runs out \(t) at the last day's pace", true)
-        }
-        if let at = f.week?.runsOutAt, let t = Fmt.weekdayTime(at) {
-            return ("Weekly: runs out \(t) at this week's pace", true)
-        }
-        if let w = f.week {
-            return ("Weekly: on pace for about \(Int(w.projectedPct.rounded()))% at reset", false)
-        }
-        return nil
-    }
-}
-
-struct LimitWindow: Decodable {
-    let label: String
-    let pct: Double
-    let resetsAt: String?
-    let severity: String?
-}
-
+// The budget, for its 80% and 100% notifications.
 struct Budget: Decodable {
     let budgetUsd: Double
     let cycleStart: String
-    let cycleEnd: String
-    let spentUsd: Double
-    let projectedUsd: Double
     let pctUsed: Double
-    let projectedPct: Double
-    let daysElapsed: Int
-    let daysInCycle: Int
-    let projectionReliable: Bool
-    let state: String   // "ok" | "warn" | "over"
     let sources: [SourceBudget]?
 }
 
 struct SourceBudget: Decodable, Identifiable {
     let key: String
     let label: String
-    let budgetUsd: Double
-    let spentUsd: Double
-    let projectedUsd: Double
     let pctUsed: Double
-    let projectedPct: Double
-    let projectionReliable: Bool
-    let state: String
     var id: String { key }
-}
-
-struct SourceCost: Decodable, Identifiable {
-    let key: String
-    let label: String
-    let usd: Double
-    let extra: Extra?
-    struct Extra: Decodable { let aiLines: Int? }
-    var id: String { key }
-}
-struct SourcesResponse: Decodable {
-    let days: Int
-    let totalUsd: Double
-    let sources: [SourceCost]
-}
-
-struct Project: Decodable, Identifiable {
-    let key: String
-    let name: String
-    let usd: Double
-    let href: String
-    let features: [Feature]
-    var id: String { key }
-}
-
-struct Feature: Decodable, Identifiable {
-    let key: String
-    let name: String
-    let usd: Double
-    let href: String
-    var id: String { key }
-}
-
-struct Anomaly: Decodable {
-    let amount: Double
-    let date: String
-    let reason: String
-    // "medium" or "high". Nil from an older daemon.
-    let severity: String?
 }
 
 // One change in a finding's life (src/services/finding-alerts.ts): new,
@@ -242,40 +103,60 @@ struct FindingAlert: Decodable {
     let body: String
 }
 
-struct Menubar: Decodable {
-    let sparkline: [Double]
-    let last7Usd: Double
-    let last30Usd: Double
-    // Infinity is serialized as null on the wire (JSON has no Infinity),
-    // so this is optional: nil == "first day" (yesterday was $0).
-    let deltaVsYesterday: Double?
-    let yesterdayUsd: Double
-    let trend: Trend
+// The glance (src/dashboard/data/glance.ts). Every sentence is the daemon's.
+struct Glance: Decodable {
+    // Today so far: the trail's own total, so the figure and the sparkline agree.
+    let todayUsd: Double
+    // "On pace for about $310. A usual Thursday ends near $220."
+    let sentence: String
+    let trail: GlanceTrail
+    // The weekly limit and the 5-hour window; the budget when no limits are read.
+    let gauges: [GlanceGauge]
+    // "Limits as of 09:05; the last read failed", when they're stale.
+    let limitsNote: String?
+    let finding: GlanceFinding?
 }
 
-struct Trend: Decodable {
-    let days: [TrendDay]
-    let projects: [TrendProject]
-    let others: [TrendOther]?
+struct GlanceTrail: Decodable {
+    let nowH: Double
+    // [hour, running total] each quarter hour from midnight, then now.
+    let line: [[Double]]
+    // Running totals at hours 0...24 across a usual same weekday's middle half.
+    let band: GlanceBand?
+    // Where today ends if the rest goes the usual way; nil when that adds nothing.
+    let projection: Double?
 }
 
-struct TrendDay: Decodable {
-    let date: String
-    let bands: [String: Double]
+struct GlanceBand: Decodable {
+    let p25: [Double]
+    let p75: [Double]
 }
 
-struct TrendProject: Decodable {
+struct GlanceGauge: Decodable, Identifiable {
     let key: String
-    let name: String
-    let color: String
-    let stackPosition: Int
+    let label: String
+    let pct: Double
+    // Where a steady pace would be now, and the forecast at the end (hatched).
+    let pace: Double?
+    let forecast: Double?
+    let figure: String
+    let vsPace: VsPace?
+    let resets: String
+    let warn: String?
+    var id: String { key }
+
+    struct VsPace: Decodable {
+        let text: String
+        let over: Bool
+    }
 }
 
-struct TrendOther: Decodable {
-    let key: String
-    let name: String
-    let totalUsd: Double
-    let color: String
+struct GlanceFinding: Decodable {
+    let title: String
+    let figure: String?
+    // A dashboard path; Api.link puts this app's own base URL on it.
+    let path: String
+    let aside: String
 }
 
 // MARK: - Trail health
@@ -405,17 +286,9 @@ enum Api {
         return c.url ?? url
     }
 
+    // A dashboard path ("/findings", "/session/…") on this app's own base URL.
     static func link(_ path: String) -> URL {
-        link(URL(string: base + path)!)
-    }
-
-    // The dashboard's per-project page. The key holds ":" and "/"
-    // (e.g. "repo:loschenbd/tokentrail"), which must be percent-encoded —
-    // the route 404s on the raw key.
-    static func projectURL(_ key: String) -> URL {
-        let allowed = CharacterSet(charactersIn: "-._~").union(.alphanumerics)
-        let enc = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
-        return link(URL(string: "\(base)/project/\(enc)") ?? URL(string: base)!)
+        link(URL(string: base + path) ?? URL(string: base)!)
     }
 
     static func fetch() async throws -> TodayResponse {
@@ -795,97 +668,92 @@ final class Store: ObservableObject {
         (b.sources ?? []).first { $0.key == key }?.label ?? key
     }
 
-    // Menu-bar title: "~$89.22". Tilde carries "estimated".
-    var menuTitle: String {
-        guard let t = today else { return "$—" }
-        return "~" + Fmt.usd(t.todayUsd)
-    }
-
-    // A session wrote events in the last 5 minutes → live dot.
-    var isLive: Bool {
-        guard let iso = today?.lastEventAt,
-              let d = Fmt.isoDate(iso) else { return false }
-        return Date().timeIntervalSince(d) < 5 * 60
-    }
-
-    // Hot day: today is an unusual burn — ≥2× the median non-zero prior day
-    // in the sparkline window, past a $25 floor so a quiet morning doesn't
-    // flag against a tiny median. Mirrors the SwiftBar plugin's isHotDay.
-    var isHot: Bool {
-        guard let t = today, t.todayUsd >= 25 else { return false }
-        let prior = t.menubar.sparkline.dropLast().filter { $0 > 0 }.sorted()
-        guard prior.count >= 3 else { return false }
-        let median = prior[prior.count / 2]
-        return t.todayUsd >= 2 * median
-    }
-
-    // Twin bars ahead of the dollar figure: the 5-hour window on top, the
-    // week below. Nil hides them (no Claude subscription login).
-    var limitsGlyph: NSImage? {
-        guard let l = today?.limits, l.session != nil || l.weekly != nil else { return nil }
-        return LimitGlyph.image(session: l.session?.pct, weekly: l.weekly?.pct, hasSession: l.session != nil, stale: l.stale)
-    }
-
-    var limitsSummary: String? {
-        guard let l = today?.limits else { return nil }
-        let windows: [LimitWindow] = [l.session, l.weekly].compactMap { $0 }
-        let parts = windows.map { "\($0.label) \(Fmt.pct($0.pct)) used" }
-        return parts.isEmpty ? nil : "Claude limits: " + parts.joined(separator: ", ")
+    /// Today so far: the glance's figure, which its sparkline draws, else the
+    /// older total. Nil before the first answer.
+    var todayFigure: Double? {
+        today.map { $0.glance?.todayUsd ?? $0.todayUsd }
     }
 }
 
-// MARK: - Limits glyph
+// MARK: - Menu-bar title
 
-// Bar color by how much of a window is used: sage, then amber at 75%, clay
-// at 90%. Shared by the menu-bar glyph and the panel's rings.
-enum LimitTone {
-    static func level(_ pct: Double) -> Int { pct >= 90 ? 2 : pct >= 75 ? 1 : 0 }
-    static func color(_ pct: Double) -> Color {
-        [Color(hex: "#5f6f5e"), Color(hex: "#b88a3a"), Color(hex: "#b5533f")][level(pct)]
+// The title carries today and the weekly limit ("~$184 · 41%"), and the
+// panel's menu switches either off. The tilde is "estimated": every cost
+// Tokentrail shows is one. With both off, the label is the mark alone.
+enum MenuTitle {
+    static let todayKey = "tt.title.today"
+    static let weeklyKey = "tt.title.weekly"
+
+    static func text(todayUsd: Double?, weeklyPct: Double?, showToday: Bool, showWeekly: Bool) -> String? {
+        var parts: [String] = []
+        if showToday { parts.append(todayUsd.map { "~" + Fmt.money($0) } ?? "$—") }
+        if showWeekly, let w = weeklyPct { parts.append(Fmt.pct(w)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// What VoiceOver reads, whichever parts are shown.
+    static func spoken(todayUsd: Double?, weeklyPct: Double?) -> String {
+        let today = todayUsd.map { "About \(Fmt.money($0)) today, estimated" } ?? "Tokentrail: no figures yet"
+        let weekly = weeklyPct.map { ". Weekly limit \(Fmt.pct($0)) used" } ?? ""
+        return today + weekly
     }
 }
 
-enum LimitGlyph {
-    // Colored, so it can't be a template image; each color resolves against
-    // the menu bar's own light or dark appearance when it's drawn.
-    private static func dynamic(_ light: NSColor, _ dark: NSColor) -> NSColor {
-        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
-    }
-    private static func hex(_ s: String) -> NSColor { NSColor(Color(hex: s)) }
-    private static let fills = [
-        dynamic(hex("#5f6f5e"), hex("#9aab97")),
-        dynamic(hex("#9c7126"), hex("#d6a24e")),
-        dynamic(hex("#a8462f"), hex("#e0765b")),
-    ]
-    private static let track = dynamic(NSColor(white: 0, alpha: 0.22), NSColor(white: 1, alpha: 0.25))
+// MARK: - Glance pieces (pure, so the self-test can check them)
 
-    static let width: CGFloat = 18
+// A live session's cache, in a line and a bar: the bar is the time left as a
+// share of the cache's life, and turns to warning in its last minute.
+enum CacheLine {
+    static let soon: TimeInterval = 60
 
-    // `hasSession` false (Ultra) draws the week as one bar instead of
-    // leaving an empty track where the 5-hour window would be.
-    static func image(session: Double?, weekly: Double?, hasSession: Bool = true, stale: Bool) -> NSImage {
-        let img = NSImage(size: NSSize(width: width, height: 10), flipped: true) { _ in
-            NSGraphicsContext.current?.cgContext.setAlpha(stale ? 0.45 : 1)
-            if hasSession {
-                bar(session, y: 0, height: 4)
-                bar(weekly, y: 6, height: 3)
-            } else {
-                bar(weekly, y: 3, height: 4)
-            }
-            return true
+    // The words the dashboard's Running now uses (render/running.ts).
+    static func text(warm: Bool, left: TimeInterval, rebuildUsd: Double?) -> (text: String, soon: Bool, lapsed: Bool) {
+        let rebuild = rebuildUsd.map(Fmt.usd)
+        if !warm || left <= 0 {
+            return ("cache lapsed" + (rebuild.map { " · the next call rewrites it: ≈ \($0)" } ?? ""), false, true)
         }
-        img.isTemplate = false
-        return img
+        let line = "cache \(Fmt.clock(left)) left" + (rebuild.map { " · rebuild ≈ \($0) if it lapses" } ?? "")
+        return (line, left < soon, false)
     }
 
-    private static func bar(_ pct: Double?, y: CGFloat, height: CGFloat) {
-        let r = height / 2
-        track.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: y, width: width, height: height), xRadius: r, yRadius: r).fill()
-        guard let pct else { return }
-        let w = max(height, width * min(1, max(0, pct / 100)))
-        fills[LimitTone.level(pct)].setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: y, width: w, height: height), xRadius: r, yRadius: r).fill()
+    /// The order the panel lists live sessions in: warm caches first, the
+    /// one with least time left on top, then the lapsed ones as they came.
+    static func order(_ list: [RunningSession], now: Date) -> [RunningSession] {
+        func left(_ s: RunningSession) -> TimeInterval? {
+            guard s.cache.warm, let at = Fmt.isoDate(s.cache.expiresAt) else { return nil }
+            let l = at.timeIntervalSince(now)
+            return l > 0 ? l : nil
+        }
+        let warm = list.compactMap { s in left(s).map { (s, $0) } }.sorted { $0.1 < $1.1 }.map(\.0)
+        let lapsed = list.filter { left($0) == nil }
+        return warm + lapsed
+    }
+
+    /// Time left over the cache's life (five minutes, or an hour), 0...1.
+    static func fraction(left: TimeInterval, ttl: String) -> Double {
+        let life: TimeInterval = ttl == "1h" ? 3600 : 300
+        return min(1, max(0, left / life))
+    }
+}
+
+// The sparkline's frame: hours across, dollars up from zero to the highest
+// of today, the usual band and the projection. Inset so the line's ends and
+// the now dot aren't clipped.
+enum Spark {
+    static let inset: CGFloat = 4
+
+    static func top(_ t: GlanceTrail) -> Double {
+        let line = t.line.compactMap { $0.count == 2 ? $0[1] : nil }.max() ?? 0
+        let band = t.band?.p75.max() ?? 0
+        return max(1, line, band, t.projection ?? 0)
+    }
+
+    static func point(h: Double, usd: Double, top: Double, size: CGSize) -> CGPoint {
+        let w = size.width - 2 * inset
+        let ht = size.height - 2 * inset
+        let x = inset + w * CGFloat(min(24, max(0, h)) / 24)
+        let y = inset + ht * CGFloat(1 - min(1, max(0, usd / top)))
+        return CGPoint(x: x, y: y)
     }
 }
 
@@ -900,42 +768,17 @@ enum Fmt {
         f.minimumFractionDigits = 2
         return f.string(from: NSNumber(value: n)) ?? "$\(n)"
     }
-    static func usd0(_ n: Double) -> String {
-        "$" + Int(n.rounded()).formatted()
+    // Whole dollars, as the dashboard writes them; cents under $10 when
+    // there are any ("$3.40", "$184", "$1,204").
+    static func money(_ n: Double) -> String {
+        if n > 0 && n < 10 && n.truncatingRemainder(dividingBy: 1) != 0 { return usd(n) }
+        return "$" + Int(n.rounded()).formatted()
     }
     static func pct(_ n: Double) -> String { "\(Int(n.rounded()))%" }
     // Seconds left as "4:05".
     static func clock(_ seconds: TimeInterval) -> String {
         let s = max(0, Int(seconds.rounded(.up)))
         return "\(s / 60):" + String(format: "%02d", s % 60)
-    }
-    // Time left until `iso`: "in 3h 39m", "in 12m".
-    static func countdown(to iso: String?, now: Date = Date()) -> String? {
-        guard let iso, let d = isoDate(iso) else { return nil }
-        let m = max(0, Int(d.timeIntervalSince(now) / 60))
-        if m < 1 { return "resetting" }
-        return m < 60 ? "in \(m)m" : "in \(m / 60)h \(m % 60)m"
-    }
-    private static let weekdayTimeFmt: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "EEE h:mm a"
-        f.timeZone = TimeZone.current
-        return f
-    }()
-    // "Mon 2:00 AM" in local time. Rounded to the minute: Anthropic reports
-    // the same reset as 08:59:59.7 one minute and 09:00:00.1 the next.
-    static func weekdayTime(_ iso: String?) -> String? {
-        guard let iso, let d = isoDate(iso) else { return nil }
-        let rounded = Date(timeIntervalSinceReferenceDate: (d.timeIntervalSinceReferenceDate / 60).rounded() * 60)
-        return weekdayTimeFmt.string(from: rounded)
-    }
-    static func delta(_ d: Double?) -> (text: String, up: Bool)? {
-        guard let d else { return ("first day", true) }
-        if d == 0 { return ("—", true) }
-        let up = d > 0
-        let abs = Swift.abs(d)
-        if up && abs >= 300 { return ("▲ \(String(format: "%.1f", 1 + abs/100))x", true) }
-        return ((up ? "▲ " : "▼ ") + "\(Int(abs))%", up)
     }
     private static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -944,34 +787,6 @@ enum Fmt {
     }()
     static func isoDate(_ s: String) -> Date? {
         iso.date(from: s) ?? ISO8601DateFormatter().date(from: s)
-    }
-    private static let day: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.timeZone = TimeZone.current
-        return f
-    }()
-    static func dayDate(_ s: String) -> Date? { day.date(from: s) }
-    private static let monthDayFmt: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MMM d"
-        f.timeZone = TimeZone.current
-        return f
-    }()
-    // "2026-07-11" → "Jul 11" (falls back to the raw string if unparseable).
-    static func monthDay(_ s: String) -> String {
-        guard let d = dayDate(s) else { return s }
-        return monthDayFmt.string(from: d)
-    }
-    // Strip the leading "`hash…` · " fragment and backticks from an anomaly
-    // reason, leaving the human sentence ("$839 in one session.").
-    static func anomalyReason(_ raw: String) -> String {
-        let noTicks = raw.replacingOccurrences(of: "`", with: "")
-        let parts = noTicks.components(separatedBy: " · ")
-        if parts.count > 1, parts[0].contains("…") {
-            return parts.dropFirst().joined(separator: " · ")
-        }
-        return noTicks
     }
 }
 
@@ -986,6 +801,22 @@ extension Color {
             blue: Double(v & 0xff) / 255
         )
     }
+}
+
+// The dashboard's colours (src/dashboard/tokens.ts), paper and night. Chosen
+// by the view's colour scheme, so a headless render can be either.
+struct Palette {
+    let dark: Bool
+    init(_ scheme: ColorScheme) { dark = scheme == .dark }
+    private func pick(_ light: String, _ night: String) -> Color { Color(hex: dark ? night : light) }
+    var ink: Color { pick("#2a2825", "#ebe8e2") }
+    var accent: Color { pick("#5f6f5e", "#9aab97") }
+    var warm: Color { pick("#c9916b", "#d4a07a") }
+    var warmDeep: Color { pick("#8f4f38", "#b87d5c") }
+    var warnInk: Color { pick("#87601c", "#d8b06a") }
+    var track: Color { dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08) }
+    var band: Color { accent.opacity(dark ? 0.24 : 0.17) }
+    var sageWash: Color { accent.opacity(dark ? 0.2 : 0.13) }
 }
 
 // A subtle rounded highlight on hover, marking a row as clickable. The
@@ -1011,231 +842,117 @@ extension View {
     func hoverHighlight() -> some View { modifier(HoverHighlight()) }
 }
 
-// MARK: - Chart
+// MARK: - Sparkline and gauge
 
-private struct StackPoint: Identifiable {
-    let id = UUID()
-    let date: Date
-    let project: String
-    let usd: Double
-}
-
-struct TrendChart: View {
-    let trend: Trend
-    // The focused project — shared with the breakdown list, so hovering a
-    // row there dims the chart too. nil = nothing focused (all bands lit).
-    @Binding var focused: String?
-    // Cursor-local detail for the tooltip (which day + value). Only set while
-    // the pointer is over the chart itself.
-    @State private var hover: Hover?
-
-    struct Hover: Equatable {
-        let date: Date
-        let project: String
-        let usd: Double
-    }
-
-    // Chart-hover wins (it has a specific day); otherwise the list's focus.
-    private var activeProject: String? { hover?.project ?? focused }
-
-    // Projects ordered bottom→top by stackPosition; __other__ folded to gray.
-    private var ordered: [TrendProject] {
-        trend.projects.sorted { $0.stackPosition < $1.stackPosition }
-    }
-    private var domain: [String] { ordered.map(\.name) }
-    private var range: [Color] {
-        ordered.map { $0.key == "__other__" ? Color.gray.opacity(0.5) : Color(hex: $0.color) }
-    }
-    private var keyToName: [String: String] {
-        Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, $0.name) })
-    }
-    private var nameToColor: [String: Color] {
-        Dictionary(uniqueKeysWithValues: ordered.map { p in
-            (p.name, p.key == "__other__" ? Color.gray.opacity(0.5) : Color(hex: p.color))
-        })
-    }
-    // Parsed (date, bands) per day — reused for the marks and hit-testing.
-    private var byDay: [(date: Date, bands: [String: Double])] {
-        trend.days.compactMap { d in
-            guard let date = Fmt.dayDate(d.date) else { return nil }
-            return (date, d.bands)
-        }
-    }
-    private var points: [StackPoint] {
-        var out: [StackPoint] = []
-        for day in byDay {
-            for p in ordered {
-                out.append(StackPoint(date: day.date,
-                                      project: keyToName[p.key] ?? p.key,
-                                      usd: day.bands[p.key] ?? 0))
-            }
-        }
-        return out
-    }
-    // The focused project's own daily values (independent of the stack), so
-    // it can be redrawn from the zero baseline while hovered.
-    private var focusedPoints: [StackPoint] {
-        guard let active = activeProject,
-              let proj = ordered.first(where: { $0.name == active }) else { return [] }
-        return byDay.map {
-            StackPoint(date: $0.date, project: active, usd: $0.bands[proj.key] ?? 0)
-        }
-    }
+// Today's running total against a usual same weekday's middle half, with a
+// dashed run to where today ends if the rest goes the usual way. The
+// sentence above it says the same in words, so it's hidden from VoiceOver.
+struct Sparkline: View {
+    let trail: GlanceTrail
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Chart {
-            // The stacked backdrop. Full color normally; dimmed to a faint
-            // ghost when a project is focused so the overlay below reads clearly.
-            ForEach(points) { pt in
-                AreaMark(
-                    x: .value("Date", pt.date),
-                    y: .value("USD", pt.usd),
-                    stacking: .standard
-                )
-                .foregroundStyle(by: .value("Project", pt.project))
-                .interpolationMethod(.monotone)
-                .opacity(activeProject == nil ? 1 : 0.12)
+        let p = Palette(scheme)
+        Canvas { ctx, size in
+            let top = Spark.top(trail)
+            func pt(_ h: Double, _ v: Double) -> CGPoint { Spark.point(h: h, usd: v, top: top, size: size) }
+            if let b = trail.band, b.p25.count == 25, b.p75.count == 25 {
+                var band = Path()
+                band.move(to: pt(0, b.p75[0]))
+                for i in 1...24 { band.addLine(to: pt(Double(i), b.p75[i])) }
+                for i in stride(from: 24, through: 0, by: -1) { band.addLine(to: pt(Double(i), b.p25[i])) }
+                band.closeSubpath()
+                ctx.fill(band, with: .color(p.band))
             }
-            // The focused project, redrawn un-stacked from the zero baseline in
-            // full color (+ a crisp top line) — so even small days stay visible
-            // instead of becoming a sliver floating on the stack.
-            if let active = activeProject {
-                ForEach(focusedPoints) { pt in
-                    AreaMark(
-                        x: .value("Date", pt.date),
-                        y: .value("USD", pt.usd),
-                        stacking: .unstacked
-                    )
-                    .foregroundStyle((nameToColor[active] ?? .gray).opacity(0.85))
-                    .interpolationMethod(.monotone)
-                }
-                ForEach(focusedPoints) { pt in
-                    LineMark(x: .value("Date", pt.date), y: .value("USD", pt.usd))
-                        .foregroundStyle(nameToColor[active] ?? .gray)
-                        .interpolationMethod(.monotone)
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
-                }
+            let pts = trail.line.compactMap { $0.count == 2 ? pt($0[0], $0[1]) : nil }
+            guard let last = pts.last else { return }
+            if let proj = trail.projection {
+                var run = Path()
+                run.move(to: last)
+                run.addLine(to: pt(24, proj))
+                ctx.stroke(run, with: .color(p.ink.opacity(0.6)), style: StrokeStyle(lineWidth: 1.3, dash: [3, 4]))
             }
-            if let h = hover {
-                RuleMark(x: .value("Date", h.date))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .foregroundStyle(Color.secondary.opacity(0.5))
-                    .annotation(position: .top, spacing: 2,
-                                overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        tooltip(h)
-                    }
-            }
+            var line = Path()
+            line.addLines(pts)
+            ctx.stroke(line, with: .color(p.ink), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            ctx.fill(Path(ellipseIn: CGRect(x: last.x - 3.5, y: last.y - 3.5, width: 7, height: 7)), with: .color(p.ink))
         }
-        .chartForegroundStyleScale(domain: domain, range: range)
-        .chartLegend(.hidden)
-        .chartXAxis {
-            AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                AxisGridLine().foregroundStyle(.quaternary)
-                AxisValueLabel(format: .dateTime.month(.abbreviated).day(),
-                               collisionResolution: .greedy)
-                    .font(.system(size: 9))
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing) { value in
-                AxisGridLine().foregroundStyle(.quaternary)
-                AxisValueLabel {
-                    if let d = value.as(Double.self) {
-                        Text(Fmt.usd0(d)).font(.system(size: 9))
-                    }
-                }
-            }
-        }
-        .frame(height: 96)
-        .chartOverlay { proxy in
-            GeometryReader { geo in
-                Rectangle().fill(Color.clear).contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case .active(let loc): updateHover(loc, proxy: proxy, geo: geo)
-                        case .ended: hover = nil; focused = nil
-                        }
-                    }
-            }
-        }
+        .frame(height: 54)
+        .accessibilityHidden(true)
     }
+}
 
-    private func tooltip(_ h: Hover) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(nameToColor[h.project] ?? .gray).frame(width: 7, height: 7)
-            Text(h.project).font(.system(size: 11, weight: .medium))
-            Text(Fmt.usd(h.usd)).font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
-            Text(Fmt.monthDay(dayString(h.date))).font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(RoundedRectangle(cornerRadius: 5).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.2)))
-        .fixedSize()
-    }
+// A gauge as on Limits: the fill is what's used, the tick where a steady
+// pace would be now, the hatching where the forecast ends it. Warm when the
+// forecast passes the limit.
+struct GaugeBar: View {
+    let gauge: GlanceGauge
+    @Environment(\.colorScheme) private var scheme
 
-    // Map the cursor to the stacked band beneath it: convert x→nearest day,
-    // y→a dollar level, then walk the day's bands bottom→top to find which
-    // one's cumulative range contains that level.
-    private func updateHover(_ loc: CGPoint, proxy: ChartProxy, geo: GeometryProxy) {
-        guard let plotFrame = proxy.plotFrame else { return }
-        let frame = geo[plotFrame]
-        let x = loc.x - frame.origin.x
-        let y = loc.y - frame.origin.y
-        guard x >= 0, x <= frame.width, y >= 0, y <= frame.height,
-              let rawDate: Date = proxy.value(atX: x),
-              let usdAtY: Double = proxy.value(atY: y) else { hover = nil; focused = nil; return }
-        guard let day = byDay.min(by: {
-            abs($0.date.timeIntervalSince(rawDate)) < abs($1.date.timeIntervalSince(rawDate))
-        }) else { hover = nil; focused = nil; return }
-        var cum = 0.0
-        for p in ordered {
-            let v = day.bands[p.key] ?? 0
-            if v > 0, usdAtY >= cum, usdAtY < cum + v {
-                let name = keyToName[p.key] ?? p.key
-                let next = Hover(date: day.date, project: name, usd: v)
-                if hover != next { hover = next }
-                if focused != name { focused = name }
-                return
+    var body: some View {
+        let p = Palette(scheme)
+        let hot = (gauge.forecast ?? 0) > 100
+        let tint = hot ? p.warm : p.accent
+        GeometryReader { geo in
+            let w = geo.size.width
+            let x = { (v: Double) in w * CGFloat(min(100, max(0, v)) / 100) }
+            ZStack(alignment: .leading) {
+                Capsule().fill(p.track).frame(height: 6)
+                if let f = gauge.forecast, f > gauge.pct {
+                    Hatch(color: tint)
+                        .frame(width: max(0, x(f) - x(gauge.pct)), height: 6)
+                        .offset(x: x(gauge.pct))
+                        .opacity(0.55)
+                }
+                if gauge.pct > 0 {
+                    Capsule().fill(tint).frame(width: max(6, x(gauge.pct)), height: 6)
+                }
+                if let pace = gauge.pace {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(p.ink.opacity(0.55))
+                        .frame(width: 2, height: 14)
+                        .offset(x: x(pace) - 1)
+                }
             }
-            cum += v
+            .frame(width: w, height: geo.size.height)
         }
-        hover = nil; focused = nil  // above the stacked total → nothing to focus
+        .frame(height: 14)
     }
+}
 
-    private static let dayFmt: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = .current; return f
-    }()
-    private func dayString(_ d: Date) -> String { Self.dayFmt.string(from: d) }
+// Stripes at 135°, as the dashboard's hatching.
+struct Hatch: View {
+    let color: Color
+    var body: some View {
+        Canvas { ctx, size in
+            var stripes = Path()
+            var x = -size.height
+            while x < size.width {
+                stripes.move(to: CGPoint(x: x, y: size.height))
+                stripes.addLine(to: CGPoint(x: x + size.height, y: 0))
+                x += 5
+            }
+            ctx.stroke(stripes, with: .color(color), lineWidth: 2)
+        }
+        .clipped()
+    }
 }
 
 // MARK: - Panel
 
 struct PanelView: View {
     @ObservedObject var store: Store
-    // Live app caps the panel height and scrolls the overflow (the breakdown +
-    // top-projects lists can run taller than the screen). The headless
-    // --render-png path passes false so the whole panel renders to one image.
+    // The live app caps the panel's height and scrolls the overflow. The
+    // headless --render-png path passes false, so the whole panel renders
+    // to one image and the menu is drawn as its button alone.
     var bounded: Bool = true
-    // Which project is focused (dimming every other chart band). Driven by
-    // hovering either the chart or a row in the breakdown list. TT_FOCUS seeds
-    // it for the headless preview, which can't hover.
-    @State private var focused: String? = ProcessInfo.processInfo.environment["TT_FOCUS"]
-    // Which source is selected in the picker. TT_SOURCE seeds it for the
-    // headless preview (mirrors TT_FOCUS above), since the picker can't be
-    // clicked in a headless --render-png run.
-    @State private var sourceTab: SourceTab =
-        SourceTab(rawValue: ProcessInfo.processInfo.environment["TT_SOURCE"] ?? "") ?? .all
+    @AppStorage(MenuTitle.todayKey) private var titleToday = true
+    @AppStorage(MenuTitle.weeklyKey) private var titleWeekly = true
+    @Environment(\.colorScheme) private var scheme
 
-    // Budget detail (forecast, cycle line, per-source rows) folds away so the
-    // panel stays short; the header + main bar stay for an at-a-glance read.
-    // Persisted so the choice sticks across relaunches.
-    @AppStorage("tt.budgetCollapsed") private var budgetCollapsed = false
-
-    // Measured intrinsic height of scrollBody. A ScrollView reports no intrinsic
+    // Measured intrinsic height of the body. A ScrollView reports no intrinsic
     // height, so inside the self-sizing MenuBarExtra .window panel it would
-    // collapse to nothing — we measure the content and give the ScrollView a
+    // collapse to nothing: the content is measured and the ScrollView given a
     // concrete height (capped at maxScrollHeight) instead.
     @State private var scrollBodyHeight: CGFloat = 0
 
@@ -1244,11 +961,10 @@ struct PanelView: View {
         static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
     }
 
-    enum SourceTab: String, CaseIterable { case all = "All", claude = "Claude", copilot = "Copilot", cursor = "Cursor" }
+    private var palette: Palette { Palette(scheme) }
 
     var body: some View {
-        // Content scrolls; the actions row stays pinned so Quit/Settings are
-        // always reachable no matter how long the lists get.
+        // The glance scrolls if it must; the footer stays pinned.
         VStack(alignment: .leading, spacing: 0) {
             if bounded {
                 ScrollView {
@@ -1265,50 +981,26 @@ struct PanelView: View {
                 scrollBody
             }
             Divider()
-            actions()
+            footer
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.vertical, 9)
         }
-        .frame(width: 320)
+        .frame(width: 340)
     }
 
-    // Everything above the pinned actions row. Its own padding so the ScrollView
-    // clips at the panel edges, not inside an outer pad.
     private var scrollBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if let s = store.trail, !StatusFile.panelIssues(s, app: StatusFile.appVersion).isEmpty {
                 trailHealthView(s)
                 Divider()
             }
             if let t = store.today {
-                if hasCursor(t) || hasCopilot(t) {
-                    Picker("", selection: $sourceTab) {
-                        ForEach(visibleTabs(t), id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                head(t)
+                if let g = t.glance {
+                    if !g.gauges.isEmpty { gauges(g) }
                 }
-                if sourceTab == .cursor {
-                    cursorView(t)
-                } else if sourceTab == .copilot {
-                    copilotView(t)
-                } else {
-                    if let l = t.limits { limitsView(l); Divider() }
-                    header(t)
-                    Divider()
-                    statBlock(t)
-                    if let r = t.running, !r.isEmpty { Divider(); runningNow(r) }
-                    if sourceTab == .all {
-                        if let b = t.budget { budgetView(b) } else { budgetEmptyView() }
-                    }
-                    if sourceTab == .all { sourceSplit(t) }
-                    if t.menubar.trend.days.count >= 2 {
-                        TrendChart(trend: t.menubar.trend, focused: $focused)
-                        BreakdownView(trend: t.menubar.trend, focused: $focused)
-                    }
-                    Divider(); worthALook(t)
-                    if !t.topProjects.isEmpty { Divider(); projects(t) }
-                }
+                if let r = t.running, !r.isEmpty { Divider(); runningNow(r) }
+                if let f = t.glance?.finding { Divider(); finding(f) }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Tokentrail").font(.headline)
@@ -1317,7 +1009,9 @@ struct PanelView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -1328,284 +1022,77 @@ struct PanelView: View {
         return min(max(screenH - 200, 400), 780)
     }
 
-    private func hasCursor(_ t: TodayResponse) -> Bool {
-        (t.sourcesToday?.sources.contains { $0.key == "cursor" } ?? false)
-        || (t.sources30d?.sources.contains { $0.key == "cursor" } ?? false)
-    }
-
-    private func hasCopilot(_ t: TodayResponse) -> Bool {
-        (t.sourcesToday?.sources.contains { $0.key == "copilot" } ?? false)
-        || (t.sources30d?.sources.contains { $0.key == "copilot" } ?? false)
-    }
-
-    // Only offer tabs that have data: All + Claude always; Copilot / Cursor
-    // only when present. Keeps the segmented control from listing empty sources.
-    private func visibleTabs(_ t: TodayResponse) -> [SourceTab] {
-        var tabs: [SourceTab] = [.all, .claude]
-        if hasCopilot(t) { tabs.append(.copilot) }
-        if hasCursor(t) { tabs.append(.cursor) }
-        return tabs
-    }
-
-    @ViewBuilder private func sourceSplit(_ t: TodayResponse) -> some View {
-        if let s = t.sources30d, s.sources.count > 1 {
-            HStack(spacing: 8) {
-                Text("30d by source").font(.caption).foregroundStyle(.secondary)
+    // Today's figure, where it's heading in a sentence, and the sparkline.
+    private func head(_ t: TodayResponse) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Fmt.money(t.glance?.todayUsd ?? t.todayUsd))
+                    .font(.system(size: 34, weight: .regular, design: .serif))
+                    .monospacedDigit()
                 Spacer()
-                Text(s.sources.map { "\($0.label) \(Fmt.usd($0.usd))" }.joined(separator: " · "))
-                    .font(.caption)
+                Text("today, estimated").font(.system(size: 12.5)).foregroundStyle(.secondary)
+            }
+            if let g = t.glance {
+                Text(g.sentence)
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Sparkline(trail: g.trail).padding(.top, 4)
             }
         }
     }
 
-    @ViewBuilder private func cursorView(_ t: TodayResponse) -> some View {
-        let today = t.sourcesToday?.sources.first { $0.key == "cursor" }
-        let d30 = t.sources30d?.sources.first { $0.key == "cursor" }
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Cursor").font(.headline)
-            Text("\(Fmt.usd(today?.usd ?? 0)) today · \(Fmt.usd(d30?.usd ?? 0)) this cycle (est.)")
-                .font(.callout)
-            if let lines = d30?.extra?.aiLines, lines > 0 {
-                Text("\(lines) AI-authored lines (all-time)")
-                    .font(.caption).foregroundStyle(.secondary)
+    private func gauges(_ g: Glance) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(g.gauges) { gauge in gaugeRow(gauge) }
+            if let note = g.limitsNote {
+                Text(note).font(.system(size: 11)).foregroundStyle(.tertiary)
             }
         }
     }
 
-    @ViewBuilder private func copilotView(_ t: TodayResponse) -> some View {
-        let today = t.sourcesToday?.sources.first { $0.key == "copilot" }
-        let d30 = t.sources30d?.sources.first { $0.key == "copilot" }
-        VStack(alignment: .leading, spacing: 6) {
-            Text("GitHub Copilot").font(.headline)
-            Text("\(Fmt.usd(today?.usd ?? 0)) today · \(Fmt.usd(d30?.usd ?? 0)) last 30d (est.)")
-                .font(.callout)
-            Text("Token cost from the Copilot CLI, attributed to repo/branch like Claude Code.")
-                .font(.caption).foregroundStyle(.secondary)
+    // "Weekly ▬▬▬▬|▬░░ 41%", then "6 points under pace · resets Mon 09:00".
+    private func gaugeRow(_ g: GlanceGauge) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 10) {
+                Text(g.label).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    .frame(width: 62, alignment: .leading)
+                GaugeBar(gauge: g)
+                Text(g.figure).font(.system(size: 12.5, weight: .medium)).monospacedDigit()
+                    .frame(minWidth: 38, alignment: .trailing)
+            }
+            if g.vsPace != nil || !g.resets.isEmpty {
+                let vs = Text(g.vsPace?.text ?? "")
+                    .foregroundColor(g.vsPace?.over == true ? palette.warmDeep : .secondary)
+                let rest = Text((g.vsPace != nil && !g.resets.isEmpty ? " · " : "") + g.resets)
+                    .foregroundColor(.secondary)
+                Text("\(vs)\(rest)")
+                    .font(.system(size: 12))
+                    .padding(.leading, 72)
+            }
+            if let warn = g.warn {
+                Text(warn)
+                    .font(.system(size: 12)).foregroundStyle(palette.warmDeep)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 72)
+            }
         }
     }
 
-    private func header(_ t: TodayResponse) -> some View {
-        // Projects that logged spend today — the last trend day is today.
-        let activeToday = t.menubar.trend.days.last?.bands.values.filter { $0 > 0 }.count ?? 0
-        return HStack(spacing: 6) {
-            if store.isLive {
-                Circle().fill(Color(hex: "#5f6f5e")).frame(width: 7, height: 7)
-            }
-            Text("~" + Fmt.usd(t.todayUsd))
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
+    private func sectionHead(_ name: String, aside: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(name).font(.system(size: 14, weight: .medium, design: .serif)).foregroundStyle(.secondary)
             Spacer()
-            VStack(alignment: .trailing, spacing: 1) {
-                if let iso = t.lastEventAt, let d = Fmt.isoDate(iso) {
-                    Text(agoText(d)).font(.caption).foregroundStyle(.secondary)
-                }
-                if activeToday > 0 {
-                    Text("\(activeToday) active today")
-                        .font(.caption2).foregroundStyle(.tertiary)
-                }
-            }
+            Text(aside).font(.system(size: 12)).foregroundStyle(.secondary)
         }
     }
 
-    private func statRow(_ label: String, _ value: String, bold: Bool = false, trailing: AnyView? = nil) -> some View {
-        HStack {
-            Text(label).font(bold ? .system(size: 13, weight: .semibold) : .system(size: 12))
-                .foregroundStyle(bold ? .primary : .secondary)
-            Spacer()
-            if let trailing { trailing }
-            Text(value).font(.system(size: bold ? 13 : 12, weight: bold ? .semibold : .regular, design: .monospaced))
-        }
-    }
-
-    private func statBlock(_ t: TodayResponse) -> some View {
-        VStack(spacing: 5) {
-            let delta = Fmt.delta(t.menubar.deltaVsYesterday)
-            statRow("Today", Fmt.usd(t.todayUsd), bold: true, trailing: delta.map { d in
-                AnyView(Text(d.text).font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(d.up ? Color(hex: "#b88a3a") : Color(hex: "#5f6f5e")))
-            })
-            statRow("Yesterday", Fmt.usd(t.menubar.yesterdayUsd))
-            statRow("Last 7d", Fmt.usd(t.menubar.last7Usd))
-            statRow("Last 30d", Fmt.usd(t.menubar.last30Usd))
-        }
-    }
-
-    // Cycle-to-date spend vs the configured monthly budget, with a run-rate
-    // forecast. The bar fills to spent%; a caret marks the projected month-end
-    // position. Color tracks `state` (ok/warn/over). Only rendered when a
-    // budget is configured server-side (t.budget non-nil).
-    private func budgetView(_ b: Budget) -> some View {
-        let tint: Color = b.state == "over" ? Color(hex: "#b5533f")
-            : b.state == "warn" ? Color(hex: "#b88a3a")
-            : Color(hex: "#5f6f5e")
-        let spentFrac = min(1.0, max(0.0, b.pctUsed / 100.0))
-        // A day-1 projection extrapolates one spendy day into a wild month, so
-        // hide the marker + figure until the server marks it reliable.
-        let projFrac = b.projectionReliable ? min(1.0, max(0.0, b.projectedPct / 100.0)) : spentFrac
-        // No global monthly budget configured (per-source caps only) — a
-        // supported config where the server sends budgetUsd: 0. Skip the
-        // global figure/bar/projection/cycle-day line, but keep a plain
-        // header so the per-source rows below aren't headerless.
-        return VStack(alignment: .leading, spacing: 4) {
-            // Tappable header — chevron folds the detail below. Header + main bar
-            // always show; the forecast, cycle line, and per-source rows fold.
-            HStack(spacing: 5) {
-                Image(systemName: budgetCollapsed ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                Text("Budget").font(.system(size: 12, weight: .semibold))
-                Spacer()
-                if b.budgetUsd > 0 {
-                    Text("\(Fmt.usd(b.spentUsd)) / \(Fmt.usd(b.budgetUsd))")
-                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.easeInOut(duration: 0.15)) { budgetCollapsed.toggle() } }
-
-            if b.budgetUsd > 0 {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.secondary.opacity(0.18))
-                        Capsule().fill(tint).frame(width: max(2, geo.size.width * spentFrac))
-                        // Projected month-end marker (only when it exceeds spend so far).
-                        if projFrac > spentFrac {
-                            Rectangle().fill(tint.opacity(0.9))
-                                .frame(width: 2)
-                                .offset(x: min(geo.size.width - 2, geo.size.width * projFrac))
-                        }
-                    }
-                }
-                .frame(height: 6)
-            }
-
-            if !budgetCollapsed {
-                if b.budgetUsd > 0 {
-                    HStack {
-                        Text(b.projectionReliable
-                             ? "Projected \(Fmt.usd(b.projectedUsd)) · \(Int(b.projectedPct.rounded()))%"
-                             : "Too early to forecast")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                        Spacer()
-                        if b.state != "ok" {
-                            Text(b.state == "over" ? "over" : "trending over")
-                                .font(.system(size: 11, weight: .medium)).foregroundStyle(tint)
-                        }
-                    }
-                    Text("\(Fmt.monthDay(b.cycleStart)) – \(Fmt.monthDay(b.cycleEnd)) · day \(b.daysElapsed)/\(b.daysInCycle)")
-                        .font(.system(size: 10)).foregroundStyle(.tertiary)
-                }
-                ForEach((b.sources ?? [])) { s in sourceBudgetRow(s) }
-            }
-        }
-    }
-
-    // Claude subscription windows: a ring per window (5-hour, weekly) with
-    // the time to reset, plan and per-model weekly caps in the header. When
-    // the latest refresh failed, a footnote says how old the numbers are.
-    private func limitsView(_ l: ClaudeLimits) -> some View {
-        let header = ([l.plan] + l.models.map { "\($0.label) wk \(Fmt.pct($0.pct))" })
-            .compactMap { $0 }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                // Opens the meter audit: what a point of the week bought.
-                Link(destination: Api.link("/meter")) {
-                    Text("Limits").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)
-                }.buttonStyle(.plain).help("Meter audit")
-                Spacer()
-                Text(header).font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            if l.session != nil || l.weekly != nil {
-                HStack(spacing: 18) {
-                    if let s = l.session {
-                        limitRing(s, detail: Fmt.countdown(to: s.resetsAt) ?? "new window")
-                    }
-                    if let w = l.weekly {
-                        limitRing(w, detail: Fmt.weekdayTime(w.resetsAt) ?? "new window")
-                    }
-                }
-            }
-            if !l.stale, let line = ForecastLine.text(l.forecast) {
-                Text(line.text)
-                    .font(.system(size: 11))
-                    .foregroundStyle(line.warn ? Color(hex: "#b88a3a") : Color.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let shares = LimitsExtraLine.shares(l.breakdown) {
-                Text(shares)
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let credits = LimitsExtraLine.credits(l.credits) {
-                Text(credits)
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            if l.stale, let note = l.note {
-                let asOf = l.fetchedAt.flatMap(Fmt.isoDate).map { "As of \(agoText($0)). " } ?? ""
-                Text(asOf + note)
-                    .font(.system(size: 10)).foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .opacity(l.stale ? 0.75 : 1)
-    }
-
-    private func limitRing(_ w: LimitWindow, detail: String) -> some View {
-        let frac = min(1.0, max(0.0, w.pct / 100))
-        return HStack(spacing: 8) {
-            ZStack {
-                Circle().stroke(Color.secondary.opacity(0.18), lineWidth: 4)
-                Circle().trim(from: 0, to: max(0.02, frac))
-                    .stroke(LimitTone.color(w.pct), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text(Fmt.pct(w.pct)).font(.system(size: 10, weight: .semibold, design: .rounded))
-            }
-            .frame(width: 38, height: 38)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(w.label).font(.system(size: 12, weight: .medium))
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func sourceBudgetRow(_ s: SourceBudget) -> some View {
-        let tint: Color = s.state == "over" ? Color(hex: "#b5533f")
-            : s.state == "warn" ? Color(hex: "#b88a3a") : Color(hex: "#5f6f5e")
-        let frac = min(1.0, max(0.0, s.pctUsed / 100.0))
-        return HStack(spacing: 6) {
-            Text(s.label).font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 78, alignment: .leading)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.secondary.opacity(0.18))
-                    Capsule().fill(tint).frame(width: max(2, geo.size.width * frac))
-                }
-            }.frame(height: 4)
-            Text("\(Fmt.usd(s.spentUsd))/\(Fmt.usd(s.budgetUsd))")
-                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-        }
-    }
-
-    private func budgetEmptyView() -> some View {
-        Link(destination: Api.link("/settings#budget")) {
-            HStack(spacing: 6) {
-                Image(systemName: "target").font(.system(size: 11)).foregroundStyle(.secondary)
-                Text("Set a budget in Settings").font(.system(size: 12)).foregroundStyle(.secondary)
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(.tertiary)
-            }
-        }.buttonStyle(.plain)
-    }
-
-    // Live Claude Code sessions: cost so far, the last hour, and how long the
-    // prompt cache has left. One TimelineView ticks every row each second
-    // while the panel is open, and only then (store.panelOpen); the list
-    // itself refreshes with each fetch.
+    // Live Claude Code sessions: cost so far and how long the prompt cache
+    // has left. One TimelineView ticks every row each second while the panel
+    // is open, and only then (store.panelOpen); the list itself refreshes
+    // with each fetch.
     private func runningNow(_ list: [RunningSession]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("RUNNING NOW")
-                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                Spacer()
-                Text("estimated").font(.system(size: 10)).foregroundStyle(.tertiary)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            sectionHead("Running now", aside: "\(list.count) live")
             if store.panelOpen {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in runningRows(list, now: ctx.date) }
             } else {
@@ -1614,83 +1101,60 @@ struct PanelView: View {
         }
     }
 
+    // Three at most; the rest are a line away, on Today.
     private func runningRows(_ list: [RunningSession], now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(list.prefix(4)) { s in runningRow(s, now: now) }
+        let shown = CacheLine.order(list, now: now).prefix(3)
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(shown) { s in runningRow(s, now: now) }
+            if list.count > shown.count {
+                Link(destination: Api.link("/#running-card")) {
+                    Text("\(list.count - shown.count) more on Today")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .hoverHighlight()
+            }
         }
     }
 
     private func runningRow(_ s: RunningSession, now: Date) -> some View {
-        let expires = Fmt.isoDate(s.cache.expiresAt)
-        let left = expires.map { $0.timeIntervalSince(now) } ?? 0
-        let warm = s.cache.warm && left > 0
+        let left = Fmt.isoDate(s.cache.expiresAt).map { $0.timeIntervalSince(now) } ?? 0
+        let line = CacheLine.text(warm: s.cache.warm, left: left, rebuildUsd: s.cache.rebuildUsd)
+        let frac = line.lapsed ? 0 : CacheLine.fraction(left: left, ttl: s.cache.ttl)
         let inferred = s.cache.basis != "reported"
         let ttl = s.cache.ttl == "1h" ? "1-hour" : "5-minute"
         let fromClock = Fmt.isoDate(s.cache.from).map { $0.formatted(date: .omitted, time: .shortened) } ?? "its last call"
         let how = inferred
             ? "Inferred: a \(ttl) cache, judged from this session's cache writes and counted from its last main-thread call at \(fromClock). Transcripts don't record when a cache expires."
             : "As Claude Code's statusline reported it: a \(ttl) cache."
-        let rebuild = s.cache.rebuildUsd.map { Fmt.usd($0) }
+        let p = palette
         return Link(destination: Api.link(URL(string: s.href) ?? Api.link("/"))) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(s.title ?? "Untitled session")
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1).truncationMode(.tail)
-                    Spacer()
-                    Text(Fmt.usd(s.usd)).font(.system(size: 12, design: .monospaced))
-                }
-                HStack(spacing: 4) {
-                    Text([s.feature?.name, "\(Fmt.usd(s.lastHourUsd)) last hour"].compactMap { $0 }.joined(separator: " · "))
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 6)
-                    // Inferred figures carry a dotted underline, as on the dashboard.
-                    Text(warm ? "cache \(Fmt.clock(left))" : "cache lapsed")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(warm ? Color.secondary : Color(hex: "#b88a3a"))
-                        .underline(inferred, pattern: .dot)
-                        .help(how)
-                }
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                if let rebuild {
-                    Text(warm ? "rebuild ≈ \(rebuild) if it lapses" : "the next call rewrites it: ≈ \(rebuild)")
-                        .font(.system(size: 10)).foregroundStyle(.tertiary)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverHighlight()
-    }
-
-    private func worthALook(_ t: TodayResponse) -> some View {
-        // The whole callout links to the dashboard's anomaly page, so a
-        // click goes straight to "what needs a look".
-        Link(destination: Api.link("/worth-a-look")) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    // Urgency colour: terracotta when the top finding is
-                    // high, amber when medium.
-                    Image(systemName: t.anomalyCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle")
-                        .foregroundStyle(t.anomalyCount == 0 ? .secondary
-                            : Color(hex: t.topAnomaly?.severity == "high" ? "#b5533f" : "#b88a3a"))
-                        .font(.system(size: 12))
-                    Text("Worth a look").font(.system(size: 13, weight: t.anomalyCount > 0 ? .semibold : .regular))
-                    Spacer()
-                    if let a = t.topAnomaly {
-                        Text(Fmt.usd0(a.amount) + (t.anomalyCount > 1 ? " +\(t.anomalyCount - 1)" : ""))
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    } else {
-                        Text("—").font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(s.title ?? "Untitled session")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    Text(Fmt.usd(s.usd)).font(.system(size: 15, design: .serif)).monospacedDigit()
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(p.track)
+                        if frac > 0 {
+                            Capsule().fill(line.soon ? p.warnInk : p.warm)
+                                .frame(width: max(4, geo.size.width * CGFloat(frac)))
+                        }
                     }
                 }
-                // The largest anomaly's date + reason, so the dollar figure has
-                // context instead of being a bare number.
-                if let a = t.topAnomaly {
-                    Text("\(Fmt.monthDay(a.date)) · \(Fmt.anomalyReason(a.reason))")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                .frame(height: 4)
+                // Inferred figures carry a dotted underline, as on the dashboard.
+                Text(line.text)
+                    .font(.system(size: 12)).monospacedDigit()
+                    .foregroundStyle(line.soon ? p.warnInk : line.lapsed ? p.warmDeep : Color.secondary)
+                    .underline(inferred, pattern: .dot)
+                    .help(how)
             }
             .contentShape(Rectangle())
         }
@@ -1698,38 +1162,26 @@ struct PanelView: View {
         .hoverHighlight()
     }
 
-    private func projects(_ t: TodayResponse) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("TOP PROJECTS · TODAY")
-                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-            ForEach(t.topProjects.prefix(3)) { p in
-                Link(destination: Api.link(URL(string: p.href)!)) {
-                    HStack {
-                        Text(p.name).font(.system(size: 13, weight: .medium))
-                        Spacer()
-                        Text(Fmt.usd(p.usd)).font(.system(size: 13, design: .monospaced))
-                    }
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain).hoverHighlight()
-                // Break a multi-branch/PR project into its features, so a
-                // project's spend isn't an opaque lump. Single-feature
-                // projects would just duplicate the parent row, so skip them.
-                if p.features.count > 1 {
-                    ForEach(Array(p.features.enumerated()), id: \.element.id) { idx, f in
-                        Link(destination: Api.link(URL(string: f.href)!)) {
-                            HStack {
-                                Text((idx == p.features.count - 1 ? "└ " : "├ ") + f.name)
-                                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                                Spacer()
-                                Text(Fmt.usd(f.usd))
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .contentShape(Rectangle())
-                        }.buttonStyle(.plain).hoverHighlight()
+    // The finding Today leads with: what happened, what it's worth, and a
+    // way to it.
+    private func finding(_ f: GlanceFinding) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            sectionHead("Findings", aside: f.aside)
+            Link(destination: Api.link(f.path)) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(f.title)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if let fig = f.figure {
+                        Text(fig).font(.system(size: 15, design: .serif)).monospacedDigit()
                     }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .hoverHighlight()
         }
     }
 
@@ -1760,134 +1212,43 @@ struct PanelView: View {
         }
     }
 
-    private func actions() -> some View {
-        HStack(spacing: 4) {
-            Link("Open dashboard", destination: Api.link("/"))
-                .hoverHighlight()
-            Text("·").foregroundStyle(.secondary)
-            Link("Settings", destination: Api.link("/settings"))
-                .hoverHighlight()
-            Spacer()
-            Button("Quit") { NSApplication.shared.terminate(nil) }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
-                .hoverHighlight()
-        }
-        .font(.system(size: 12))
-    }
-
-    private func agoText(_ d: Date) -> String {
-        let s = max(0, Int(Date().timeIntervalSince(d)))
-        if s < 60 { return "\(s)s ago" }
-        if s < 3600 { return "\(s/60)m ago" }
-        return "\(s/3600)h ago"
-    }
-}
-
-// MARK: - Breakdown (30-day project totals, hover to expand the tail)
-
-struct BreakdownView: View {
-    let trend: Trend
-    // Shared with the chart: hovering a row here dims every other band.
-    @Binding var focused: String?
-    @State private var expanded = false
-
-    // Set/clear the shared focus without clobbering another row's focus when
-    // the leave-event of one row races the enter-event of the next.
-    private func focus(_ name: String, _ inside: Bool) {
-        focused = inside ? name : (focused == name ? nil : focused)
-    }
-
-    // Window totals per band key.
-    private var totals: [String: Double] {
-        trend.days.reduce(into: [:]) { acc, day in
-            for (k, v) in day.bands { acc[k, default: 0] += v }
-        }
-    }
-    // The distinct-colored bands (everything except the folded "__other__").
-    private var named: [(proj: TrendProject, total: Double)] {
-        trend.projects
-            .filter { $0.key != "__other__" }
-            .map { (proj: $0, total: totals[$0.key] ?? 0) }
-            .filter { $0.total > 0 }
-            .sorted { $0.total > $1.total }
-    }
-
-    var body: some View {
-        // The "__other__" band folds many small projects; trend.others is its
-        // itemized breakdown, revealed on hover.
-        let otherBand = totals["__other__"] ?? 0
-        let others = (trend.others ?? []).sorted { $0.totalUsd > $1.totalUsd }
-        let othersShown = Array(others.prefix(8))
-        let othersRest = others.count - othersShown.count
-
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("LAST 30 DAYS")
-                .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-            ForEach(named, id: \.proj.key) { row in
-                Link(destination: Api.projectURL(row.proj.key)) {
-                    breakdownRow(color: row.proj.color, name: row.proj.name, value: row.total)
-                        .contentShape(Rectangle())
+    // Open Tokentrail (⌘O), and a menu for the title, Settings and Quit.
+    private var footer: some View {
+        HStack(spacing: 8) {
+            Button { NSWorkspace.shared.open(Api.link("/")) } label: {
+                HStack {
+                    Text("Open Tokentrail")
+                    Spacer()
+                    Text("⌘O").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain).hoverHighlight()
-                .onHover { focus(row.proj.name, $0) }
+                .font(.system(size: 13))
+                .padding(.horizontal, 10)
+                .frame(minHeight: 30)
+                .background(RoundedRectangle(cornerRadius: 7).fill(palette.sageWash))
+                .contentShape(Rectangle())
             }
-            if otherBand > 0 {
-                // Click the "Other" row to unfold its itemized tail.
-                Button {
-                    expanded.toggle()
+            .buttonStyle(.plain)
+            .keyboardShortcut("o", modifiers: .command)
+            if bounded {
+                Menu {
+                    Toggle("Today in the menu bar", isOn: $titleToday)
+                    Toggle("Weekly limit in the menu bar", isOn: $titleWeekly)
+                    Divider()
+                    Button("Settings…") { NSWorkspace.shared.open(Api.link("/settings")) }
+                    Divider()
+                    Button("Quit Tokentrail") { NSApplication.shared.terminate(nil) }
                 } label: {
-                    HStack(spacing: 6) {
-                        Circle().fill(Color(hex: "#a8a29a")).frame(width: 7, height: 7)
-                        Text("Other").font(.system(size: 11)).foregroundStyle(.tertiary)
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
-                        if !expanded {
-                            Text("\(others.count)").font(.system(size: 10)).foregroundStyle(.tertiary)
-                        }
-                        Spacer()
-                        Text(Fmt.usd0(otherBand))
-                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
+                    Image(systemName: "ellipsis.circle")
                 }
-                .buttonStyle(.plain)
-                .hoverHighlight()
-                .onHover { focus("Other", $0) }
-                if expanded {
-                    // Tail projects are all folded into the one gray "__other__"
-                    // band, so hovering any of them focuses "Other" as a group;
-                    // clicking opens that specific project.
-                    ForEach(othersShown, id: \.key) { o in
-                        Link(destination: Api.projectURL(o.key)) {
-                            breakdownRow(color: o.color, name: o.name, value: o.totalUsd,
-                                         muted: true, indent: true)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).hoverHighlight()
-                        .onHover { focus("Other", $0) }
-                    }
-                    if othersRest > 0 {
-                        Text("+\(othersRest) smaller")
-                            .font(.system(size: 10)).foregroundStyle(.tertiary)
-                            .padding(.leading, 13)
-                    }
-                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("The menu-bar title, Settings and Quit")
+            } else {
+                // ImageRenderer can't draw an AppKit menu button: its glyph stands in.
+                Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
             }
         }
-    }
-
-    private func breakdownRow(color: String, name: String, value: Double,
-                              muted: Bool = false, indent: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(Color(hex: color)).frame(width: 7, height: 7)
-            Text(name).font(.system(size: 11)).foregroundStyle(muted ? .tertiary : .secondary)
-                .lineLimit(1).truncationMode(.middle)
-            Spacer()
-            Text(Fmt.usd0(value))
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(muted ? .tertiary : .secondary)
-        }
-        .padding(.leading, indent ? 13 : 0)
     }
 }
 
@@ -1902,28 +1263,37 @@ struct TokentrailApp: App {
                 .onAppear { store.panelOpened() }
                 .onDisappear { store.panelClosed() }
         } label: {
-            // Today's number in the menu bar, with a flame when it's an
-            // unusual burn day (hot wins over the panel's live dot). An
-            // offline/loading state shows a bare "$—". The Claude limits
-            // glyph leads when there's a subscription login.
-            HStack(spacing: 5) {
-                if let glyph = store.limitsGlyph { Image(nsImage: glyph) }
-                if store.isHot {
-                    Text("\(Image(systemName: "flame.fill")) \(store.menuTitle)")
-                } else {
-                    Text(store.menuTitle)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel([store.menuTitle, store.limitsSummary].compactMap { $0 }.joined(separator: ". "))
-            // The label is drawn at launch, so the title and the alerts
-            // don't wait for the panel's first opening.
-            .onAppear {
-                store.start()
-                FootprintDrill.startIfAsked(store)
-            }
+            MenuLabel(store: store)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+// The menu-bar item: today and the weekly limit as plain figures, whichever
+// the panel's menu leaves on, or the mark alone with both off.
+struct MenuLabel: View {
+    @ObservedObject var store: Store
+    @AppStorage(MenuTitle.todayKey) private var showToday = true
+    @AppStorage(MenuTitle.weeklyKey) private var showWeekly = true
+
+    var body: some View {
+        let weekly = store.today?.limits?.weekly?.pct
+        Group {
+            if let title = MenuTitle.text(todayUsd: store.todayFigure, weeklyPct: weekly,
+                                          showToday: showToday, showWeekly: showWeekly) {
+                Text(title)
+            } else {
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(MenuTitle.spoken(todayUsd: store.todayFigure, weeklyPct: weekly))
+        // The label is drawn at launch, so the title and the alerts don't
+        // wait for the panel's first opening.
+        .onAppear {
+            store.start()
+            FootprintDrill.startIfAsked(store)
+        }
     }
 }
 
@@ -2097,9 +1467,79 @@ enum Main {
               "the panel lists the daemon's issues, then the handshake's")
         check(shaken.map { StatusFile.panelIssues($0, app: "0.25.0").map(\.id) } == ["capture-stalled"],
               "and nothing extra when they agree")
+        runGlanceSelftest(check)
         runPollSelftest(check)
         FileHandle.standardError.write("selftest-notifications OK\n".data(using: .utf8)!)
         exit(0)
+    }
+
+    // The glance: the title, the cache line, the sparkline's frame, and that
+    // the daemon's payload decodes, from an older daemon's too.
+    @MainActor
+    static func runGlanceSelftest(_ check: (Bool, String) -> Void) {
+        // The title: today and the weekly limit, each of which can be off.
+        check(MenuTitle.text(todayUsd: 184.4, weeklyPct: 41.4, showToday: true, showWeekly: true) == "~$184 · 41%", "both")
+        check(MenuTitle.text(todayUsd: 184.4, weeklyPct: 41.4, showToday: true, showWeekly: false) == "~$184", "today alone")
+        check(MenuTitle.text(todayUsd: 184.4, weeklyPct: 41.4, showToday: false, showWeekly: true) == "41%", "the weekly limit alone")
+        check(MenuTitle.text(todayUsd: 184.4, weeklyPct: nil, showToday: true, showWeekly: true) == "~$184", "no limits read: today alone")
+        check(MenuTitle.text(todayUsd: nil, weeklyPct: nil, showToday: true, showWeekly: true) == "$—", "no figures yet")
+        check(MenuTitle.text(todayUsd: 184.4, weeklyPct: 41.4, showToday: false, showWeekly: false) == nil, "both off: the mark")
+        check(MenuTitle.text(todayUsd: 3.4, weeklyPct: nil, showToday: true, showWeekly: false) == "~$3.40", "cents under $10")
+        check(MenuTitle.spoken(todayUsd: 184.4, weeklyPct: 41.4) == "About $184 today, estimated. Weekly limit 41% used", "spoken")
+        check(Fmt.money(1204) == "$1,204" || Fmt.money(1204) == "$1.204" || Fmt.money(1204) == "$1 204", "thousands group")
+        check(Fmt.money(7) == "$7" && Fmt.money(0) == "$0", "whole dollars stay whole")
+
+        // A live session's cache: warm, its last minute, lapsed.
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        check(CacheLine.text(warm: true, left: 192, rebuildUsd: 1.4) == ("cache 3:12 left · rebuild ≈ $1.40 if it lapses", false, false), "warm")
+        check(CacheLine.text(warm: true, left: 52, rebuildUsd: 0.9) == ("cache 0:52 left · rebuild ≈ $0.90 if it lapses", true, false), "last minute")
+        check(CacheLine.text(warm: true, left: 52, rebuildUsd: nil) == ("cache 0:52 left", true, false), "last minute, unpriced")
+        check(CacheLine.text(warm: false, left: 40, rebuildUsd: 0.9) == ("cache lapsed · the next call rewrites it: ≈ $0.90", false, true),
+              "cold is lapsed, whatever the clock says")
+        check(CacheLine.text(warm: true, left: 0, rebuildUsd: nil) == ("cache lapsed", false, true), "out of time: lapsed")
+        func live(_ id: String, warm: Bool, in s: TimeInterval) -> RunningSession {
+            let at = ISO8601DateFormatter().string(from: t0 + s)
+            return RunningSession(sessionId: id, title: nil, href: "/session/\(id)", usd: 1,
+                                  cache: RunningCache(ttl: "5m", expiresAt: at, warm: warm, rebuildUsd: nil, basis: "inferred", from: at))
+        }
+        let order = CacheLine.order([live("cold", warm: false, in: 100), live("late", warm: true, in: 250),
+                                     live("past", warm: true, in: -5), live("soon", warm: true, in: 40)], now: t0)
+        check(order.map(\.id) == ["soon", "late", "cold", "past"], "warm caches first, least time left on top (got \(order.map(\.id)))")
+        check(CacheLine.fraction(left: 192, ttl: "5m") == 0.64, "the bar: time left over five minutes")
+        check(CacheLine.fraction(left: 1800, ttl: "1h") == 0.5, "over an hour for an hour's cache")
+        check(CacheLine.fraction(left: 900, ttl: "5m") == 1 && CacheLine.fraction(left: -5, ttl: "5m") == 0, "clamped")
+
+        // The sparkline's frame: midnight at the bottom left, the day's top at the right.
+        let trail = GlanceTrail(nowH: 12, line: [[0, 0], [12, 50]], band: GlanceBand(p25: Array(repeating: 10, count: 25), p75: Array(repeating: 80, count: 25)), projection: 120)
+        check(Spark.top(trail) == 120, "the top is the highest of line, band and projection")
+        let size = CGSize(width: 308, height: 54)
+        check(Spark.point(h: 0, usd: 0, top: 120, size: size) == CGPoint(x: 4, y: 50), "midnight, nothing spent: bottom left, inset")
+        check(Spark.point(h: 24, usd: 120, top: 120, size: size) == CGPoint(x: 304, y: 4), "the end of the day at the top: top right")
+        check(Spark.point(h: 30, usd: -5, top: 120, size: size) == CGPoint(x: 304, y: 50), "clamped to the frame")
+        check(Spark.top(GlanceTrail(nowH: 1, line: [[0, 0]], band: nil, projection: nil)) == 1, "an empty day still has a frame")
+
+        // The payload decodes; an older daemon's (no glance) still does.
+        let json = """
+        {"todayUsd":30.5,"budget":null,"limits":{"weekly":{"pct":84},"stale":false,"alerts":[]},"running":[],"findingAlerts":[],
+         "glance":{"todayUsd":30.51,"sentence":"Already past a usual Saturday.","limitsNote":null,
+          "trail":{"nowH":11.9,"line":[[0,0],[11.9,30.51]],"band":null,"projection":null},
+          "gauges":[{"key":"weekly","label":"Weekly","pct":84,"pace":77.3,"forecast":108.6,"figure":"84%",
+            "vsPace":{"text":"7 points over pace","over":true},"resets":"resets Mon 02:00","warn":"It runs out Sun 12:40."},
+           {"key":"session","label":"5-hour","pct":38,"pace":null,"forecast":null,"figure":"38%","vsPace":null,"resets":"","warn":null}],
+          "finding":{"title":"One run cost 38.3× a typical big run","figure":null,"path":"/session/x","aside":"8 new"}}}
+        """
+        let decoded = try? JSONDecoder().decode(TodayResponse.self, from: Data(json.utf8))
+        check(decoded?.glance?.gauges.map(\.key) == ["weekly", "session"], "the glance decodes")
+        check(decoded?.glance?.gauges.first?.vsPace?.over == true && decoded?.glance?.gauges.last?.pace == nil, "its gauges, pace or none")
+        check(decoded?.glance?.finding?.figure == nil && decoded?.glance?.finding?.path == "/session/x", "the finding, unpriced")
+        check(decoded?.limits?.weekly?.pct == 84, "the weekly limit for the title")
+        let older = try? JSONDecoder().decode(TodayResponse.self, from: Data(#"{"todayUsd":12.5,"limits":null,"budget":null}"#.utf8))
+        check(older != nil && older?.glance == nil && older?.running == nil, "an older daemon's answer still decodes")
+        let store = Store(preloaded: older, fetch: { throw URLError(.cannotConnectToHost) }, readTrail: { nil }, watch: false)
+        check(store.todayFigure == 12.5, "without a glance, today's figure is the older total")
+        check(Store(preloaded: decoded, fetch: { throw URLError(.cannotConnectToHost) }, readTrail: { nil }, watch: false).todayFigure == 30.51,
+              "with one, the glance's: the figure and the sparkline agree")
+        check(Api.link("/findings").absoluteString.hasPrefix(Api.base + "/findings"), "a path goes on this app's own base URL")
     }
 
     // The poll: one timer however often it's started, slower when no one can
@@ -2202,12 +1642,15 @@ enum Main {
     }
 
     // Headless verification: fetch once, render the panel to a PNG, exit.
+    // TT_APPEARANCE=dark renders it dark, on a night panel's colour.
     @MainActor
     static func renderPNG(to path: String) {
         let data = Api.fetchSync()
         let store = Store(preloaded: data, trail: StatusFile.read())
+        let dark = ProcessInfo.processInfo.environment["TT_APPEARANCE"] == "dark"
         let view = PanelView(store: store, bounded: false)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(dark ? Color(hex: "#2b2a28") : Color(hex: "#f6f4ef"))
+            .environment(\.colorScheme, dark ? .dark : .light)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         if let img = renderer.nsImage,

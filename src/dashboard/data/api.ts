@@ -12,6 +12,7 @@ import type { LimitAlert } from '../../services/limit-alerts.js';
 import type { FindingAlert } from '../../services/finding-alerts.js';
 import type { WeeklyForecast } from '../../services/limit-forecast.js';
 import type { RunningSession } from './running.js';
+import type { Glance } from './glance.js';
 
 const MAX_PROJECTS = 3;
 const MAX_FEATURES_PER_PROJECT = 5;
@@ -89,6 +90,10 @@ export type TodayPayload = TodayResponse & {
   // (services/finding-alerts.ts). Empty when settings.json turns
   // `alerts.findings` off. Also per request: freshness moves with time.
   findingAlerts: FindingAlert[];
+  // The menu bar's glance (data/glance.ts): today's pace in a sentence and a
+  // sparkline, the limit gauges, the one finding. Per request, since the
+  // projection moves with the clock. Null when it couldn't be built.
+  glance: Glance | null;
 };
 
 // Cache the full payload between menubar polls (every 60 s). Between

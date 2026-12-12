@@ -31,7 +31,8 @@ import { renderLimits } from './render/limits.js';
 import { buildLimitsPage } from './data/limits-page.js';
 import { meterAudit } from '../services/meter-audit.js';
 import { planFit } from '../services/plan-fit.js';
-import { buildToday, type TodayPayload } from './data/api.js';
+import { buildToday, type TodayPayload, type TodayResponse } from './data/api.js';
+import { buildGlance, type Glance } from './data/glance.js';
 import type { ClaudeLimits, ObservedWindows } from '../services/claude-limits.js';
 import { parseStatuslineInput } from '../lib/statusline.js';
 import { buildStatusline } from './data/statusline.js';
@@ -131,6 +132,23 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   const running = () => buildRunning(getDb(), { now: now(), hidden: hiddenProjectPatterns(), baseUrl, reports: cacheReports });
   // The panel itself, on Today and Spend and as the fragment both refetch.
   const runningHtml = () => renderRunning(running(), now());
+  // The menu bar's glance, per poll: the trail's projection moves with the
+  // clock. Null if it can't be built, so the rest of the poll still answers.
+  const glance = (today: TodayResponse, limits: TodayPayload['limits'], hidden: string[], muted: string[]): Glance | null => {
+    try {
+      const db = getDb();
+      const at = new Date(now());
+      return buildGlance({
+        trail: buildDayTrail(db, { now: at, hidden, marks: false }),
+        limits: buildLimitsPage({ now: at, limits, budget: today.budget }),
+        findings: buildRailFindings(db, { hidden, now: at, muted }),
+        now: at,
+      });
+    } catch (e) {
+      console.error(`[dashboard] the menu bar's glance failed: ${(e as Error).message}`);
+      return null;
+    }
+  };
 
   // Every response names the uid that owns this daemon, so the menu-bar app
   // can tell when it has reached another macOS user's server on loopback.
@@ -551,7 +569,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const alerts = readSettings().alerts.findings
       ? findingAlerts(getDb(), { hiddenKeys: hiddenFeatureKeys(getDb(), hidden), muted, now: new Date(now()) })
       : [];
-    const payload: TodayPayload = { ...today, limits, running: running(), findingAlerts: alerts };
+    const payload: TodayPayload = { ...today, limits, running: running(), findingAlerts: alerts, glance: glance(today, limits, hidden, muted) };
     reply.type('application/json; charset=utf-8');
     return payload;
   });

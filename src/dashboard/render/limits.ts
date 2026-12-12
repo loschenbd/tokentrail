@@ -18,7 +18,7 @@ const usd = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits
 const clock = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 /** "7 points over pace", "12 points under pace", "on pace"; null without a pace. */
-function paceVs(r: LimitRow): { text: string; cls: string } | null {
+export function paceVs(r: Pick<LimitRow, 'gauge'>): { text: string; cls: string } | null {
   const g = r.gauge;
   if (g.pace === null) return null;
   const vs = Math.round(g.pace - g.pct);

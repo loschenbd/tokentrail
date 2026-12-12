@@ -1,6 +1,7 @@
 import { getConfig } from '../lib/config.js';
-import { buildBudget, type BudgetStatus, type SourceBudgetStatus } from '../dashboard/data/budget.js';
+import { buildBudget, type BudgetReport, type BudgetStatus, type SourceBudgetStatus } from '../dashboard/data/budget.js';
 import { envelope, openDbFor, printCsv, printJson, toCsv, type OutputFormat } from '../lib/output-format.js';
+import { cliUsd } from '../lib/cli-money.js';
 
 // `tokentrail budget` — cycle-to-date spend vs the configured monthly budget,
 // with where the cycle is heading: the dashboard's forecast, from the last 8
@@ -64,38 +65,60 @@ export async function runBudget(opts: { format?: OutputFormat } = {}): Promise<v
     return;
   }
 
-  const usd = (n: number) => '$' + n.toFixed(2);
-  const bar = renderBar(b.pctUsed, b.projectedPct);
-  const tag = b.state === 'over' ? ' ⚠ over' : b.state === 'warn' ? ' ⚠ trending over' : '';
+  console.log(budgetLines(b).join('\n'));
+}
 
+/**
+ * The budget in words: what's spent, then where the cycle is heading as a
+ * sentence ("On track to finish at $1,150.00, 2.3× the budget.") in place of
+ * a percentage and a warning sign. The bars stay.
+ */
+export function budgetLines(b: BudgetReport): string[] {
+  const out: string[] = [];
   if (b.budgetUsd > 0) {
-    console.log(`Budget — cycle ${b.cycleStart} → ${b.cycleEnd} (day ${b.daysElapsed}/${b.daysInCycle})`);
-    console.log('─'.repeat(64));
-    console.log(`  ${bar}`);
-    console.log(`  Spent      ${usd(b.spentUsd)} of ${usd(b.budgetUsd)}  (${b.pctUsed}%)`);
+    out.push(`Budget — cycle ${b.cycleStart} → ${b.cycleEnd} (day ${b.daysElapsed}/${b.daysInCycle})`, '─'.repeat(64));
+    out.push(`  ${renderBar(b.pctUsed, b.projectedPct)}`);
+    out.push(`  Spent ${cliUsd(b.spentUsd)} of ${cliUsd(b.budgetUsd)} (${b.pctUsed}%).`);
     if (b.projectionReliable) {
-      console.log(`  Projected  ${usd(b.projectedUsd)} by cycle end  (${b.projectedPct}%)${tag}`);
+      out.push(`  On track to finish at ${cliUsd(b.projectedUsd)}, ${shareOfBudget(b.projectedUsd, b.budgetUsd)}.`);
       if (b.projectedLowUsd !== null && b.projectedHighUsd !== null) {
-        console.log(`             likely ${usd(b.projectedLowUsd)} to ${usd(b.projectedHighUsd)}, from your usual weekdays and weekends`);
+        out.push(`  Likely ${cliUsd(b.projectedLowUsd)} to ${cliUsd(b.projectedHighUsd)}, from your usual weekdays and weekends.`);
       }
     } else {
-      console.log(`  Projected  — not enough history yet to forecast${tag}`);
+      out.push(`  ${b.pctUsed >= 100 ? 'Already past the budget. ' : ''}Not enough history yet to say where the cycle ends.`);
     }
   } else {
-    console.log(`Budget — per-source caps only · cycle ${b.cycleStart} → ${b.cycleEnd} (day ${b.daysElapsed}/${b.daysInCycle})`);
-    console.log('─'.repeat(64));
+    out.push(`Budget — per-source caps only · cycle ${b.cycleStart} → ${b.cycleEnd} (day ${b.daysElapsed}/${b.daysInCycle})`, '─'.repeat(64));
   }
   if (b.sources.length) {
-    console.log('');
-    console.log('  By source:');
+    out.push('', '  By source:');
     for (const s of b.sources) {
-      const sbar = renderBar(s.pctUsed, s.projectedPct);
-      const stag = s.state === 'over' ? ' ⚠ over' : s.state === 'warn' ? ' ⚠ trending over' : '';
-      const proj = s.projectionReliable ? `  →${usd(s.projectedUsd)} (${s.projectedPct}%)` : '';
-      console.log(`    ${s.label.padEnd(12)} ${sbar} ${usd(s.spentUsd)}/${usd(s.budgetUsd)}${proj}${stag}`);
+      const heading = s.projectionReliable
+        ? ` · on track for ${cliUsd(s.projectedUsd)}, ${shareOfBudget(s.projectedUsd, s.budgetUsd, 'its')}`
+        : s.pctUsed >= 100 ? ' · already past its budget' : '';
+      out.push(`    ${s.label.padEnd(12)} ${renderBar(s.pctUsed, s.projectedPct)} ${cliUsd(s.spentUsd)} of ${cliUsd(s.budgetUsd)}${heading}`);
     }
   }
-  console.log('  (estimated · Claude + Copilot + Cursor)');
+  out.push('  (estimated · Claude + Copilot + Cursor)');
+  return out;
+}
+
+/**
+ * A forecast against its budget in words: "92% of the budget" under it,
+ * "2.3× the budget" over it. Within half a percent under, "just under"
+ * (not "100% of"); up to 1.05× over, "just over" (not "1.0×", which would
+ * read as on budget). Decided by the ratio, not a rounded percentage, so
+ * over is never put as on.
+ */
+export function shareOfBudget(projectedUsd: number, budgetUsd: number, whose: 'the' | 'its' = 'the'): string {
+  const ratio = projectedUsd / budgetUsd;
+  if (ratio === 1) return `${whose} whole budget`;
+  if (ratio < 1) {
+    const pct = Math.round(ratio * 100);
+    return pct < 100 ? `${pct}% of ${whose} budget` : `just under ${whose} budget`;
+  }
+  const times = ratio.toFixed(1);
+  return times === '1.0' ? `just over ${whose} budget` : `${times}× ${whose} budget`;
 }
 
 // A 24-cell bar: filled = spent%, a caret marks the projected% position.

@@ -10,6 +10,7 @@
 
 import { canonicalModelId } from './rate-book.js';
 import { isStale, type TrailStatus } from './status-file.js';
+import { clockLeft } from './countdown.js';
 
 export type StatuslineWindow = { pct: number; resetsAt: string | null };
 
@@ -139,22 +140,31 @@ export function usd(n: number): string {
   return `~$${n.toFixed(2)}`;
 }
 
-/** Points ahead of (positive) or under (negative) an even pace through the week. */
-export function paceDelta(week: StatuslineWindow, now: number): number | null {
+/** Where an even pace through the week would be now, 0–100: the share of the
+ *  window gone, as the steady-pace tick on Limits. Null without a reset time. */
+export function paceAt(week: StatuslineWindow, now: number): number | null {
   const reset = week.resetsAt ? Date.parse(week.resetsAt) : NaN;
   if (!Number.isFinite(reset)) return null;
-  const elapsed = Math.min(1, Math.max(0, (now - (reset - WEEK_MS)) / WEEK_MS));
-  return week.pct - elapsed * 100;
+  return Math.min(1, Math.max(0, (now - (reset - WEEK_MS)) / WEEK_MS)) * 100;
+}
+
+/** Points ahead of (positive) or under (negative) an even pace through the week. */
+export function paceDelta(week: StatuslineWindow, now: number): number | null {
+  const at = paceAt(week, now);
+  return at === null ? null : week.pct - at;
 }
 
 function pct(n: number): string {
   return `${Math.round(n)}%`;
 }
 
-function countdown(ms: number): string {
-  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`;
-  return `${Math.ceil(ms / 60_000)}m`;
+/** A cache's time left: a clock in its last five minutes ("3:12", as Running
+ *  now counts it), whole minutes before that ("22m"). */
+export function cacheLeft(ms: number): string {
+  return ms < CLOCK_UNDER_MS ? clockLeft(ms) : `${Math.ceil(ms / 60_000)}m`;
 }
+
+const CLOCK_UNDER_MS = 5 * 60_000;
 
 /** Cut to at most `max` terminal columns, ending in an ellipsis when cut. */
 function clip(s: string, max: number): string {
@@ -220,11 +230,12 @@ function segments(input: StatuslineInput, data: StatuslineData | null, now: numb
     let short: string | null = null;
     let tone: Tone = 'plain';
     if (week) {
+      // Two numbers read faster than their difference: used, and where an
+      // even pace would be now. Narrow lines keep the used figure alone.
+      const at = paceAt(week, now);
       const d = paceDelta(week, now);
-      const ahead = d !== null && Math.round(d) >= 1;
-      const under = d !== null && Math.round(d) <= -1;
-      full = `wk ${pct(week.pct)}` + (ahead ? ` (${Math.round(d!)} pts ahead of pace)` : under ? ` (${Math.round(-d!)} pts under pace)` : '');
-      short = `wk ${pct(week.pct)}` + (ahead ? ` +${Math.round(d!)}` : under ? ` −${Math.round(-d!)}` : '');
+      short = `wk ${pct(week.pct)}`;
+      full = short + (at === null ? '' : ` · pace ${pct(at)}`);
       const projected = data?.week?.projectedPct ?? null;
       if (week.pct >= 95) tone = 'bad';
       else if ((projected !== null && projected >= 100) || (d !== null && d >= 10)) tone = 'warn';
@@ -239,7 +250,7 @@ function segments(input: StatuslineInput, data: StatuslineData | null, now: numb
   if (c && c.observed) {
     const left = c.expiresAt ? Date.parse(c.expiresAt) - now : NaN;
     const warm = c.warm && Number.isFinite(left) && left > 0;
-    const base = warm ? `cache ${countdown(left)}` : 'cache cold';
+    const base = warm ? `cache ${cacheLeft(left)}` : 'cache lapsed';
     const lapse = data?.cacheLapseUsd;
     const v = lapse !== null && lapse !== undefined && lapse >= 0.01 ? [`${base} (rebuild ${usd(lapse)})`, base] : [base];
     out.push({ variants: v, drop: 4, tone: 'plain' });

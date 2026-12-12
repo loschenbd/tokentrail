@@ -48,7 +48,9 @@ type EventRow = {
 
 export function buildDayTrail(
   db: DatabaseType.Database,
-  opts: { now?: Date; hidden?: string[] } = {},
+  // marks false: no merges or rebuilds, for the menu bar's poll, which draws
+  // neither. The rebuild check reads each of today's sessions' history.
+  opts: { now?: Date; hidden?: string[]; marks?: boolean } = {},
 ): DayTrail {
   const now = opts.now ?? new Date();
   const hidden = opts.hidden ?? [];
@@ -91,11 +93,12 @@ export function buildDayTrail(
   }
   if (line[line.length - 1]![0] < nowH) line.push([nowH, total]);
   const at = (h: number) => runningAt(line, h);
+  const marks = opts.marks !== false;
 
   // Caches rebuilt today, judged per thread the way the session page and
   // `tokentrail context` judge them. A thread's first call of a session
   // isn't one: there was no cache to lose.
-  const prior = db
+  const prior = !marks ? [] : db
     .prepare(
       `WITH today AS (SELECT DISTINCT session_id FROM usage_events WHERE timestamp >= ? AND timestamp < ? AND ${visible})
        SELECT ue.session_id AS sessionId, COALESCE(ue.agent_id, '') AS thread, MAX(ue.timestamp) AS ts,
@@ -108,7 +111,7 @@ export function buildDayTrail(
   const prev = new Map<string, { timestamp: string; promptTokens: number }>();
   for (const p of prior) prev.set(`${p.sessionId}\u0000${p.thread}`, { timestamp: p.ts, promptTokens: p.promptTokens });
   const rebuilds: TrailRebuildMark[] = [];
-  for (const r of rows) {
+  for (const r of marks ? rows : []) {
     const key = `${r.sessionId}\u0000${r.thread}`;
     const before = prev.get(key) ?? null;
     prev.set(key, { timestamp: r.ts, promptTokens: r.promptTokens });
@@ -125,7 +128,7 @@ export function buildDayTrail(
   }
 
   // PRs merged today, whichever session they came from.
-  const merges = (db
+  const merges = (!marks ? [] : db
     .prepare(
       `SELECT repo, pr_number AS number, MAX(pr_title) AS title, MIN(merged_at) AS mergedAt
          FROM session_prs

@@ -4,6 +4,7 @@ import { tipAttr } from '../ui/chart-tip.js';
 import { inferred } from './honest.js';
 import { usd } from './receipt.js';
 import { escapeHtml } from './shell.js';
+import { clockLeft } from '../../lib/countdown.js';
 
 // The "Running now" panel, on Today. It's the one live thing on
 // a page, so it's glass, not paper. The countdowns, their bars and the bars'
@@ -14,8 +15,7 @@ import { escapeHtml } from './shell.js';
 /** "4:05" for time left on a cache; "lapsed" at zero. */
 export function countdownText(ms: number): string {
   if (ms <= 0) return 'lapsed';
-  const s = Math.ceil(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  return clockLeft(ms);
 }
 
 function clock(iso: string): string {

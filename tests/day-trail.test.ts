@@ -163,6 +163,21 @@ describe('buildDayTrail: waypoints', () => {
     assert.deepEqual(t.merges, [{ h: 13, usd: 2, repo: 'acme/atlas', number: 12, title: 'Cache map tiles' }]);
     assert.deepEqual(buildDayTrail(db, { now: NOW }).merges.map((m) => m.number), [5, 12]);
   });
+
+  test('without marks (the menu bar’s poll): the same trail, no merges or rebuilds looked up', () => {
+    const db = makeDb();
+    seed(db, { ts: at(1, 23, 0), usd: 1, session: 'A', input: 1000, read: 149_000 });
+    seed(db, { ts: at(0, 9, 0), usd: 3, session: 'A', input: 2000, read: 18_000, write: 180_000 });
+    seed(db, { ts: at(0, 13, 30), usd: 4 });
+    merge(db, 'A', 'acme/atlas', 12, 'Cache map tiles', at(0, 13, 0));
+
+    const full = buildDayTrail(db, { now: NOW });
+    const bare = buildDayTrail(db, { now: NOW, marks: false });
+    assert.ok(full.merges.length === 1 && full.rebuilds.length === 1, 'the fixture has one of each');
+    assert.deepEqual(bare.merges, []);
+    assert.deepEqual(bare.rebuilds, []);
+    assert.deepEqual({ ...bare, merges: full.merges, rebuilds: full.rebuilds }, full);
+  });
 });
 
 describe('quantile and atHour', () => {

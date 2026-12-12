@@ -3,8 +3,9 @@ import { buildBudget, type BudgetStatus, type SourceBudgetStatus } from '../dash
 import { envelope, openDbFor, printCsv, printJson, toCsv, type OutputFormat } from '../lib/output-format.js';
 
 // `tokentrail budget` — cycle-to-date spend vs the configured monthly budget,
-// with a run-rate forecast to cycle end. Opt-in: prints setup help when no
-// budget is set. All figures estimated (constitution rule 3).
+// with where the cycle is heading: the dashboard's forecast, from the last 8
+// weeks with weekdays and weekends counted apart. Opt-in: prints setup help
+// when no budget is set. All figures estimated (constitution rule 3).
 //
 // Budgets track total spend, so hiddenProjects never applies here (the
 // dashboard's budget card works the same way).
@@ -40,6 +41,8 @@ export async function runBudget(opts: { format?: OutputFormat } = {}): Promise<v
           { header: 'spent_usd', value: (r) => r.spentUsd },
           { header: 'pct_used', value: (r) => r.pctUsed },
           { header: 'projected_usd', value: (r) => r.projectedUsd },
+          { header: 'projected_low_usd', value: (r) => r.projectedLowUsd },
+          { header: 'projected_high_usd', value: (r) => r.projectedHighUsd },
           { header: 'projected_pct', value: (r) => r.projectedPct },
           { header: 'projection_reliable', value: (r) => r.projectionReliable },
           { header: 'state', value: (r) => r.state },
@@ -72,8 +75,11 @@ export async function runBudget(opts: { format?: OutputFormat } = {}): Promise<v
     console.log(`  Spent      ${usd(b.spentUsd)} of ${usd(b.budgetUsd)}  (${b.pctUsed}%)`);
     if (b.projectionReliable) {
       console.log(`  Projected  ${usd(b.projectedUsd)} by cycle end  (${b.projectedPct}%)${tag}`);
+      if (b.projectedLowUsd !== null && b.projectedHighUsd !== null) {
+        console.log(`             likely ${usd(b.projectedLowUsd)} to ${usd(b.projectedHighUsd)}, from your usual weekdays and weekends`);
+      }
     } else {
-      console.log(`  Projected  — too early in the cycle to forecast${tag}`);
+      console.log(`  Projected  — not enough history yet to forecast${tag}`);
     }
   } else {
     console.log(`Budget — per-source caps only · cycle ${b.cycleStart} → ${b.cycleEnd} (day ${b.daysElapsed}/${b.daysInCycle})`);

@@ -94,11 +94,13 @@ body::after {
 .trail-health[data-state="behind"],
 .trail-health[data-state="enrich-failing"],
 .trail-health[data-state="sync-failing"],
-.trail-health[data-state="unpriced"] { color: var(--color-warn-ink); }
+.trail-health[data-state="unpriced"],
+.trail-health[data-state="upgrade-failing"] { color: var(--color-warn-ink); }
 .trail-health[data-state="behind"] .health-dot,
 .trail-health[data-state="enrich-failing"] .health-dot,
 .trail-health[data-state="sync-failing"] .health-dot,
-.trail-health[data-state="unpriced"] .health-dot { background: var(--color-warn-ink); }
+.trail-health[data-state="unpriced"] .health-dot,
+.trail-health[data-state="upgrade-failing"] .health-dot { background: var(--color-warn-ink); }
 .trail-health[data-state="stalled"] { color: var(--color-warm-deep); }
 .trail-health[data-state="stalled"] .health-dot { background: var(--color-warm-deep); }
 .trail-health[data-state="demo"] .health-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--color-ink-muted); }

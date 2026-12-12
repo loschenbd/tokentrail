@@ -5,6 +5,8 @@ import { dirname, join, parse } from 'node:path';
 
 import { currentUid } from '../lib/daemon-identity.js';
 import { pkgRoot } from '../lib/pkg-root.js';
+import { compareVersions, packageVersion, readPackageVersion } from '../lib/version.js';
+import { UPGRADE_SMOKE_DELAY_MS, runUpgradeSmoke, type SmokeRecord } from '../lib/upgrade-check.js';
 import { runInstallSkills, stableInstallRoot } from './install-skills.js';
 import {
   APP_NAME,
@@ -32,19 +34,14 @@ export function isLaunchdDaemon(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.XPC_SERVICE_NAME === DAEMON_LABEL;
 }
 
-function readVersion(pkgJson: string): string | null {
-  try {
-    const v = (JSON.parse(readFileSync(pkgJson, 'utf8')) as { version?: unknown }).version;
-    return typeof v === 'string' && v ? v : null;
-  } catch {
-    return null;
-  }
-}
+const readVersion = readPackageVersion;
 
 /** The version of the code this process loaded. */
 export function runningVersion(root: string = pkgRoot()): string | null {
-  return readVersion(join(root, 'package.json'));
+  return packageVersion(root);
 }
+
+export { compareVersions };
 
 /**
  * The version `entry` points at now. For the daemon that's argv[1], the
@@ -91,16 +88,6 @@ export function watchForUpgrade(
   return { check, stop: () => clearInterval(timer) };
 }
 
-/** Numeric x.y.z comparison; anything after a non-digit in a part is ignored. */
-export function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const pb = b.split('.').map((n) => Number.parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return Math.sign(d);
-  }
-  return 0;
-}
 
 export function bundleVersion(app: string): string | null {
   try {
@@ -199,6 +186,33 @@ export function relinkSkills(
   }
 }
 
+/**
+ * Daemon-only: a minute after start, run `tokentrail smoke` in a child when
+ * the ledger holds no answer for this version yet, and keep the answer for
+ * trail health. Unref'd, so it never holds the daemon open.
+ */
+export function scheduleUpgradeSmoke(o: {
+  delayMs?: number;
+  run?: () => Promise<SmokeRecord | null>;
+  log?: (line: string) => void;
+} = {}): void {
+  const log = o.log ?? ((l: string) => console.log(l));
+  const run = o.run ?? (async () => {
+    const { getDb } = await import('../db/db.js');
+    return runUpgradeSmoke({ db: getDb, version: runningVersion() });
+  });
+  setTimeout(() => {
+    run()
+      .then((r) => {
+        if (!r) return;
+        log(r.ok
+          ? `[daemon] smoke test passed for ${r.version}.`
+          : `[daemon] smoke test failed for ${r.version}: ${r.failed.map((f) => `${f.label}: ${f.detail}`).join('; ')}`);
+      })
+      .catch((err) => log(`[daemon] could not run the smoke test: ${err instanceof Error ? err.message : String(err)}`));
+  }, o.delayMs ?? UPGRADE_SMOKE_DELAY_MS).unref();
+}
+
 /** Daemon-only: bring this account's app up to the install, then restart when the install changes. */
 export async function followInstalledVersion(
   close: () => Promise<unknown>,
@@ -206,11 +220,14 @@ export async function followInstalledVersion(
     refreshApp?: () => Promise<AppRefresh>;
     relink?: () => number;
     watch?: typeof watchForUpgrade;
+    /** Check this version once, end to end; see scheduleUpgradeSmoke. */
+    smoke?: () => void;
   } = {}
 ): Promise<void> {
   const app = await (steps.refreshApp ?? refreshMenubarApp)();
   if (app === 'updated') console.log('[daemon] menu-bar app updated to the installed version.');
   (steps.relink ?? relinkSkills)();
+  (steps.smoke ?? (() => scheduleUpgradeSmoke()))();
 
   (steps.watch ?? watchForUpgrade)(runningVersion(), (installed) => {
     console.log(`[daemon] tokentrail ${installed} is installed; restarting onto it.`);

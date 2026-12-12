@@ -2,6 +2,8 @@ import type DatabaseType from 'better-sqlite3';
 import { loadRateBook } from '../db/model-rates.js';
 import { canonicalModelId, type RateBook } from './rate-book.js';
 import { readGithubHealth, readNotionSync, readPrLookup } from './enrichment-state.js';
+import { upgradeReadings } from './upgrade-check.js';
+import { packageVersion } from './version.js';
 import type { LedgerReadings, UnpricedModel } from '../dashboard/lib/trail-health.js';
 
 // The part of trail health the ledger holds: what the last PR lookup and
@@ -42,5 +44,6 @@ export function ledgerReadings(db: DatabaseType.Database, now: number): LedgerRe
     github: readGithubHealth(db),
     notion: readNotionSync(db),
     unpriced: unpricedModels(db, now),
+    upgrade: upgradeReadings(db, packageVersion()),
   };
 }

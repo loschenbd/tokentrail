@@ -8,6 +8,7 @@ import { pkgRoot } from '../lib/pkg-root.js';
 import { envelope } from '../lib/output-format.js';
 import { MENUBAR_APP_BINARY, MENUBAR_APP_SRC_REL } from './init.js';
 import { bundleVersion, runningVersion } from './self-update.js';
+import { SMOKE_LABELS, recordSmoke, smokeRecord } from '../lib/upgrade-check.js';
 
 // `tokentrail smoke`: does this install work, end to end, on made-up data?
 // It builds a ledger in a temporary folder from the demo's transcripts, runs
@@ -326,13 +327,7 @@ function errText(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).split('\n')[0]!;
 }
 
-const LABEL: Record<SmokeStepId, string> = {
-  ledger: 'Ledger',
-  rollup: 'Rollup',
-  dashboard: 'Dashboard',
-  statusline: 'Statusline',
-  app: 'Menu-bar app',
-};
+const LABEL = SMOKE_LABELS as Record<SmokeStepId, string>;
 const MARK: Record<SmokeStatus, string> = { ok: '✓', fail: '✗', skip: '-' };
 
 export function smokeLines(r: SmokeResult & { dir: string }, kept: boolean): string[] {
@@ -343,7 +338,13 @@ export function smokeLines(r: SmokeResult & { dir: string }, kept: boolean): str
   return lines;
 }
 
-export async function runSmokeCommand(opts: { json?: boolean; app?: string; statuslineBudget?: string; keep?: boolean }): Promise<void> {
+export async function runSmokeCommand(opts: {
+  json?: boolean;
+  app?: string;
+  statuslineBudget?: string;
+  keep?: boolean;
+  record?: boolean;
+}): Promise<void> {
   const budget = opts.statuslineBudget === undefined ? undefined : Number.parseInt(opts.statuslineBudget, 10);
   if (budget !== undefined && !(budget > 0)) {
     console.error('--statusline-budget takes a number of milliseconds.');
@@ -356,6 +357,13 @@ export async function runSmokeCommand(opts: { json?: boolean; app?: string; stat
     console.log(JSON.stringify(envelope('smoke', { ...body, ...(opts.keep ? { dir } : {}) }), null, 2));
   } else {
     for (const l of smokeLines(r, !!opts.keep)) console.log(l);
+  }
+  // --record: this answer replaces the post-upgrade one in the real ledger,
+  // which runSmoke has handed back by now.
+  if (opts.record && r.version) {
+    const { getDb } = await import('../db/db.js');
+    recordSmoke(getDb(), smokeRecord(r, r.version, new Date()));
+    if (!opts.json) console.log('Recorded for trail health.');
   }
   process.exitCode = r.ok ? 0 : 1;
 }

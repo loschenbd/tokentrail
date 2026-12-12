@@ -1,7 +1,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import type DatabaseType from 'better-sqlite3';
+import { runMigrations } from '../src/db/migrations.js';
+import { recordSmoke } from '../src/lib/upgrade-check.js';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +20,7 @@ import {
 } from '../src/commands/doctor.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const Database = createRequire(import.meta.url)('better-sqlite3') as typeof DatabaseType;
 const CELLAR_ENTRY = '/opt/homebrew/Cellar/tokentrail/0.23.0/libexec/dist/src/index.js';
 const trustJson = (o: Partial<Record<'taps' | 'formulae' | 'casks' | 'commands', string[]>>) =>
   JSON.stringify({ taps: [], formulae: [], casks: [], commands: [], ...o });
@@ -148,6 +153,27 @@ describe('tokentrail doctor (CLI)', () => {
     const check = j.checks.find((c: { id: string }) => c.id === 'brew-trust');
     assert.equal(check.status, 'skip');
     assert.equal(check.result.kind, 'not-brew');
+  });
+
+  test('the last upgrade: its check in --json, its section in text, a warning that exits 0', () => {
+    const env = isolated();
+    const version = (JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { version: string }).version;
+    const db = new Database(env.TRACKER_DB_PATH!);
+    runMigrations(db);
+    recordSmoke(db, { version, ok: false, at: '2026-12-11T10:01:00.000Z', failed: [{ id: 'app', label: 'Menu-bar app', detail: 'Built at 0.0.1.' }] });
+    db.close();
+    const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(repoRoot, 'src', 'index.ts'), 'doctor', ...args], {
+      cwd: repoRoot, encoding: 'utf8', timeout: 60_000, env,
+    });
+    const j = run(['--json']);
+    assert.equal(j.status, 0, j.stderr);
+    const checks = JSON.parse(j.stdout).checks as Array<{ id: string; status: string; result: { smoke?: { ok: boolean }; issues?: Array<{ id: string }> } }>;
+    const upgrade = checks.find((c) => c.id === 'upgrade')!;
+    assert.equal(upgrade.status, 'warn');
+    assert.equal(upgrade.result.smoke?.ok, false);
+    assert.deepEqual(checks.find((c) => c.id === 'trail-health')!.result.issues!.map((i) => i.id), ['upgrade-check-failed'], 'from the ledger, with no status file');
+    const text = run([]);
+    assert.match(text.stdout, /\nLast upgrade\n  - No backup yet[^\n]*\n  ! Smoke test failed for [\d.]+: Menu-bar app: Built at 0\.0\.1\.\n/);
   });
 
   test('--json reports trail health from the status file, and a stall exits 1', () => {

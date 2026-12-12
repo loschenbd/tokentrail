@@ -4,6 +4,8 @@ data/*.db
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
+# Copies of the ledger made before an upgrade (src/lib/ledger-backup.ts).
+data/backups/
 .env
 .env.local
 .DS_Store

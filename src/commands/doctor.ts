@@ -7,6 +7,8 @@ import { getDb } from '../db/db.js';
 import { isStale, readStatus, statusPath, type TrailStatus } from '../lib/status-file.js';
 import { ledgerReadings } from '../lib/trail-readings.js';
 import { ledgerIssues, type TrailIssue } from '../dashboard/lib/trail-health.js';
+import { ledgerVersion } from '../lib/ledger-backup.js';
+import { upgradeReadings, type UpgradeReadings } from '../lib/upgrade-check.js';
 
 // `tokentrail doctor`: checks that something is set up the way Tokentrail
 // needs, and says how to fix it when it isn't.
@@ -194,6 +196,47 @@ export function trailCheck(
   };
 }
 
+// The third: what the last upgrade did. Its failures are trail-health issues
+// too; this says where the backup is, which only doctor tells.
+
+export type UpgradeCheck = UpgradeReadings & { ledger: string | null };
+
+const mb = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1_000_000)).toLocaleString('en-US')} MB`;
+
+export function upgradeLines(u: UpgradeCheck): string[] {
+  const b = u.backup;
+  const backup = !b
+    ? '  - No backup yet: one is made when a newer version first opens the ledger.'
+    : b.error
+      ? `  ! No backup before ${b.version}: ${b.error}`
+      : `  ✓ The ledger from before ${b.version} is at ${b.file}${b.bytes ? ` (${mb(b.bytes)})` : ''}.`;
+  const s = u.smoke;
+  const smoke = !u.running
+    ? '  - No version to check.'
+    : s && s.version === u.running
+      ? s.ok
+        ? `  ✓ Smoke test passed for ${s.version}.`
+        : `  ! Smoke test failed for ${s.version}: ${s.failed.map((f) => `${f.label}: ${f.detail}`).join(' ')}`
+      : `  - No smoke test for ${u.running} yet: the daemon runs one a minute after it starts on a new version. \`tokentrail smoke --record\` runs it now.`;
+  return [backup, smoke];
+}
+
+/** Warn when this version's smoke failed or its backup did; never a failure on its own. */
+export function upgradeCheckStatus(u: UpgradeCheck): CheckStatus {
+  const smokeFailed = !!u.smoke && u.smoke.version === u.running && !u.smoke.ok;
+  const backupFailed = !!u.backup?.error && u.backup.version === u.running;
+  return smokeFailed || backupFailed ? 'warn' : 'ok';
+}
+
+export function checkUpgrade(): UpgradeCheck | null {
+  try {
+    const db = getDb();
+    return { ...upgradeReadings(db, runningVersion()), ledger: ledgerVersion(db) };
+  } catch {
+    return null;
+  }
+}
+
 const TRUST_FIX = `brew trust --formula ${FORMULA}`;
 
 function brewLines(version: string, b: BrewTrust): string[] {
@@ -220,11 +263,12 @@ function brewLines(version: string, b: BrewTrust): string[] {
   }
 }
 
-export function renderDoctor(r: { version: string; brew: BrewTrust; trail?: TrailCheck }): string {
+export function renderDoctor(r: { version: string; brew: BrewTrust; trail?: TrailCheck; upgrade?: UpgradeCheck | null }): string {
   const trail = r.trail
     ? ['', `Trail health${r.trail.asOf !== null ? ` (as of ${clockOf(r.trail.asOf)})` : ''}`, ...r.trail.lines]
     : [];
-  return ['Tokentrail doctor', '', `Install (Tokentrail ${r.version})`, ...brewLines(r.version, r.brew), ...trail, ''].join('\n');
+  const upgrade = r.upgrade ? ['', 'Last upgrade', ...upgradeLines(r.upgrade)] : [];
+  return ['Tokentrail doctor', '', `Install (Tokentrail ${r.version})`, ...brewLines(r.version, r.brew), ...trail, ...upgrade, ''].join('\n');
 }
 
 /** The trail check against this machine: the status file, and the ledger when it's missing or stale. */
@@ -246,13 +290,16 @@ export function runDoctor(opts: { json?: boolean } = {}): void {
   const version = runningVersion() ?? 'unknown';
   const brew = checkBrewTrust();
   const trail = checkTrail(Date.now());
+  const upgrade = checkUpgrade();
   if (opts.json) {
     const check: Record<string, unknown> = { id: 'brew-trust', status: brewCheckStatus(brew), result: brew };
     if (brew.kind === 'untrusted') check.fix = TRUST_FIX;
     const health = { id: 'trail-health', status: trail.status, result: trail.result };
-    console.log(JSON.stringify(envelope('doctor', { version, checks: [check, health] }), null, 2));
+    const checks: Array<Record<string, unknown>> = [check, health];
+    if (upgrade) checks.push({ id: 'upgrade', status: upgradeCheckStatus(upgrade), result: upgrade });
+    console.log(JSON.stringify(envelope('doctor', { version, checks }), null, 2));
   } else {
-    process.stdout.write(renderDoctor({ version, brew, trail }));
+    process.stdout.write(renderDoctor({ version, brew, trail, upgrade }));
   }
   process.exitCode = doctorExitCode(brew, trail);
 }

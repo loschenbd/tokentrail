@@ -297,6 +297,11 @@ describe('renderRunning', () => {
 
 describe('the API and the Overview', () => {
   test('/api/today carries the running list outside its cache, and the statusline feeds it', async () => {
+    // The running list takes the server's clock; the rest of Today takes the
+    // real one, and must find a call today to show the card. So: noon today.
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const NOW = noon.getTime();
     const db = makeDb();
     seed(db, [{ session: 's1', at: NOW - 2 * MIN }]);
     _setDbForTest(db);

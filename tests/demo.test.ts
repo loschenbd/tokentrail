@@ -12,6 +12,7 @@ import {
   DEMO_HIDDEN_PATTERN,
   demoCacheReports,
   demoLimits,
+  demoTranscriptTotals,
   seedDemoFindingStates,
   seedDemoLedger,
   writeDemoTranscripts,
@@ -253,6 +254,41 @@ describe('demo transcripts', () => {
       assert.equal(loc.file({ sessionId: old.id, agentId: null, workflowId: null, projectDir: old.dir }), null);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // The smoke test reads the transcripts back and expects these totals. The
+  // demo's sessions sit at fixed local hours, so at 08:30 the window's edge,
+  // 30 days back, falls inside one; at 00:30 it falls between sessions.
+  test('they hold the calls and sessions demoTranscriptTotals counts, whatever the hour', () => {
+    for (const at of [new Date(2026, 11, 12, 8, 30), new Date(2026, 11, 12, 0, 30)]) {
+      const seed = new Database(':memory:');
+      const root = mkdtempSync(join(tmpdir(), 'tt-demo-totals-'));
+      try {
+        runMigrations(seed);
+        seedDemoLedger(seed, { now: at });
+        writeDemoTranscripts(seed, root, { now: at });
+        let calls = 0;
+        const sessions = new Set<string>();
+        for (const f of readdirSync(join(root, 'projects'), { recursive: true }) as string[]) {
+          if (!f.endsWith('.jsonl')) continue;
+          for (const line of readFileSync(join(root, 'projects', f), 'utf8').split('\n').filter(Boolean)) {
+            const rec = JSON.parse(line) as { type: string; sessionId: string; message?: { usage?: unknown } };
+            sessions.add(rec.sessionId);
+            if (rec.type === 'assistant' && rec.message?.usage) calls++;
+          }
+        }
+        const want = demoTranscriptTotals(seed, at);
+        assert.deepEqual({ calls, sessions: sessions.size }, { calls: want.calls, sessions: want.sessions }, at.toString());
+        if (at.getHours() === 8) {
+          const since = new Date(at.getTime() - 30 * 86_400_000).toISOString();
+          const inWindow = (seed.prepare(`SELECT COUNT(*) AS n FROM usage_events WHERE source = 'jsonl' AND timestamp >= ?`).get(since) as { n: number }).n;
+          assert.ok(inWindow < want.calls, 'at 08:30 a session should start before the window and come whole');
+        }
+      } finally {
+        seed.close();
+        rmSync(root, { recursive: true, force: true });
+      }
     }
   });
 });

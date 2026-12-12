@@ -9,8 +9,13 @@ import { isGithubSlug } from '../data/shipped-state.js';
 import { receiptLink } from './receipt.js';
 import type { BurnPathsPayload, TrendPayload } from '../client/payload-types.js';
 
-export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number; running?: string } = {}): string {
-  if (isEmpty(vm)) return renderEmptyState();
+/**
+ * The rest of Spend, below its masthead and calendar. `ledger` says the
+ * ledger holds spend in some window: then a quiet window is just quiet (the
+ * masthead already says $0), and only an empty ledger gets the onboarding.
+ */
+export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number; running?: string; ledger?: boolean } = {}): string {
+  if (isEmpty(vm)) return opts.ledger ? '' : renderEmptyState();
   return `
 <div class="layout">
   <section class="main-col">
@@ -33,12 +38,6 @@ export function renderOverview(vm: OverviewVM, opts: { receiptDays?: number; run
   </section>
 
   <aside class="side-col">
-    <div class="card hero-card">
-      <div class="label">Trail so far</div>
-      <div class="hero">$${vm.totalUsd.toFixed(0)}</div>
-      <div class="delta ${vm.deltaPct >= 0 ? 'up' : 'down'}">${vm.deltaPct >= 0 ? '▲' : '▼'} ${Math.abs(vm.deltaPct)}% vs prior</div>
-    </div>
-
     ${opts.running === undefined ? '' : `<div id="running-slot" class="running-slot">${opts.running}</div>`}
 
     ${renderBudgetCard(vm.budget)}

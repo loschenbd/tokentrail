@@ -1,4 +1,3 @@
-import { SCOPE_LABELS, type SourceScope } from '../data/scoped-rollup.js';
 import type { TrailHealth } from '../lib/trail-health.js';
 import { html, join, raw, type SafeHtml } from '../ui/html.js';
 
@@ -19,11 +18,6 @@ export type ShellOptions = {
   // Deeper pages: the trail from a main section down to this page.
   crumbs?: Crumb[];
   showDismissed?: boolean;
-  // Harness scope for the Overview's source picker. `scope` is the current
-  // selection; `scopes` is which sources have data (>= ['all']). Only rendered
-  // on the Overview, and only when more than one source exists.
-  scope?: SourceScope;
-  scopes?: SourceScope[];
   // Page-only scripts from /static, loaded after dashboard.js.
   scripts?: string[];
   // Whether the ledger is keeping up, shown in the header. Absent: no dot.
@@ -51,9 +45,10 @@ const ICONS: Record<NavKey | 'settings', SafeHtml> = {
   settings: icon('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>'),
 };
 
-// The Window selector shows only where it scopes what's on the page: Spend
-// and the project and feature pages it leads to.
-const WINDOWED: ReadonlySet<ShellPage> = new Set<ShellPage>(['spend', 'feature', 'project']);
+// The Window selector shows only where it scopes what's on the page: the
+// project and feature pages. Spend has its own row of window and source
+// links above what they change (render/spend.ts).
+const WINDOWED: ReadonlySet<ShellPage> = new Set<ShellPage>(['feature', 'project']);
 
 /** The header's trail-health readout: a dot, and its words beside it on wider screens. */
 function healthBadge(health: TrailHealth | null | undefined): SafeHtml | null {
@@ -68,31 +63,14 @@ function pageName(title: string): string {
 
 function filters(opts: ShellOptions): SafeHtml | null {
   const page = opts.activeTab;
-  const showWindow = page !== undefined && WINDOWED.has(page);
-  // Source picker: Spend only, and only when there's more than one harness
-  // to pick between. 'all' is always first. Each selector carries the other's
-  // current value as a hidden field so switching one keeps the other.
-  const scope = opts.scope ?? 'all';
-  const scopes = opts.scopes ?? ['all'];
-  const showSource = page === 'spend' && scopes.length > 1;
-  if (!showWindow && !showSource) return null;
-
+  if (page === undefined || !WINDOWED.has(page)) return null;
   const selected = (on: boolean) => raw(on ? ' selected' : '');
-  const source = showSource && html`<form method="get" class="range-form source-form">
-      <label class="label" for="source">Source</label>
-      <input type="hidden" name="days" value="${opts.days}">
-      <select id="source" name="source" onchange="this.form.submit()">${scopes.map(
-        (s) => html`<option value="${s}"${selected(s === scope)}>${SCOPE_LABELS[s]}</option>`,
-      )}</select>
-    </form>`;
-  const window = showWindow && html`<form method="get" class="range-form">
+  return html`<div class="page-filters"><form method="get" class="range-form">
       <label class="label" for="days">Window</label>
-      ${showSource && html`<input type="hidden" name="source" value="${scope}">`}
       <select id="days" name="days" onchange="this.form.submit()">${[7, 30, 90, 365].map(
         (d) => html`<option value="${d}"${selected(d === opts.days)}>${d === 365 ? 'all' : `${d}d`}</option>`,
       )}</select>
-    </form>`;
-  return html`<div class="page-filters">${source}${window}</div>`;
+    </form></div>`;
 }
 
 function breadcrumbs(crumbs: Crumb[] | undefined): SafeHtml | null {

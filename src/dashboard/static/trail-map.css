@@ -171,10 +171,14 @@
   font-family: var(--tm-font-mono);
   font-size: 0.85rem;
 }
+/* A row wraps rather than squeezing: when the label and its button don't fit
+   on one line (a phone), the button moves to the next line, still at the
+   right, and the command "Show command" reveals takes a line of its own. */
 .trail-map .tt-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   padding: 4px 0;
   color: var(--tm-ink);
 }
@@ -187,9 +191,15 @@
   background: var(--tm-ink-subtle);
 }
 .trail-map .tt-row[data-state="ok"] .tt-dot { background: #6c7d52; }
-.trail-map .tt-label { flex: 1; }
+/* Its own width first (auto, not 0), so the line breaks before the label
+   would; then it grows to push the button right. Never wider than the line
+   less the dot and its gap, so the break falls after the label, not between
+   it and its dot; a label longer than that wraps beside the dot. */
+.trail-map .tt-label { flex: 1 1 auto; max-width: calc(100% - 20px); }
 .trail-map .tt-action,
 .trail-map .tt-show {
+  margin-left: auto;
+  white-space: nowrap;
   font: inherit;
   border: 1px solid var(--tm-ink-muted);
   background: transparent;
@@ -206,9 +216,15 @@
   color: #8f4f38;
   margin-left: 8px;
 }
+/* Empty, it would still take a gap and could start a blank line. */
+.trail-map .tt-error:empty { display: none; }
+/* A line of its own, under the label (past the dot and its gap). */
 .trail-map .tt-cmd {
   display: block;
-  margin-top: 4px;
+  flex: 0 0 calc(100% - 20px);
+  margin-left: 20px;
+  box-sizing: border-box;
+  min-width: 0;
   padding: 4px 8px;
   background: var(--tm-parch-mid);
   font-family: var(--tm-font-code);

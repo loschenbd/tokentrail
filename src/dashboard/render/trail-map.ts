@@ -107,7 +107,8 @@ function renderSetupChecklist(status?: SetupStatus): string {
     { key: 'menubarApp', label: 'Menu-bar app', action: 'run' },
     { key: 'daemon', label: 'Dashboard daemon', action: 'run' },
     { key: 'skills', label: 'Claude Code skills', action: 'run' },
-    { key: 'hook', label: 'Session-end hook (per repo)', action: 'show' },
+    // A no-break space keeps "(per repo)" together when a phone wraps the label.
+    { key: 'hook', label: 'Session-end hook (per repo)', action: 'show' },
   ];
 
   const ok = (k: keyof SetupStatus | 'cli'): boolean =>

@@ -104,6 +104,11 @@ npm run build
 node dist/src/index.js             # the first run, as above
 ```
 
+Work on Tokentrail with Node 24, which the formula and the release gate use
+(`.nvmrc` names it). Run `npm test` and `tokentrail footprint` on it too. The
+better-sqlite3 that `npm install` builds loads only in the Node it was built
+for, and the published footprint figures come from Node 24.
+
 ### The first run
 
 `tokentrail` on its own, with nothing in the ledger yet, reads the last 7 days

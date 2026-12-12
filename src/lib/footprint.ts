@@ -18,7 +18,7 @@ export const FOOTPRINT_BUDGET = {
   /**
    * The same on the large history. A line of its own because the release
    * gate's runners vary in speed by up to about 2.8× a Mac's, and this run
-   * reads 1.1–1.2% on a Mac: the active line left it no room.
+   * reads about 1% on a Mac: the active line left it no room.
    */
   largeCpuPct: 4,
   /** The daemon's resident memory at its largest. */

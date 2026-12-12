@@ -125,22 +125,23 @@ export function rebuildCalls(
   const until = (opts.now ?? new Date()).toISOString();
   const hidden = opts.hidden ?? [];
   const visible = hidden.length > 0 ? eventsVisiblePredicate(hidden, hiddenFeatureKeys(db, hidden)) : '1=1';
+  // Only the columns the walk needs: turning a week of 16-column rows into JS
+  // objects cost more than everything else here. The rebuilds it finds are
+  // read in full afterwards, to price them.
   const rows = db
     .prepare(
-      `SELECT session_id, agent_id, timestamp, model, input_tokens, output_tokens, cache_write_tokens,
-              cache_write_1h_tokens, cache_read_tokens, speed, inference_geo, web_search_requests,
-              refusal_category, iterations_json, estimated_cost_usd
+      `SELECT id, session_id, agent_id, timestamp, input_tokens, cache_read_tokens, cache_write_tokens
        FROM usage_events
        WHERE source = 'jsonl' AND timestamp >= ? AND timestamp <= ? AND ${visible}
        ORDER BY session_id, COALESCE(agent_id, ''), timestamp`
     )
-    .all(new Date(sinceMs - LOOKBACK_MS).toISOString(), until) as Row[];
+    .all(new Date(sinceMs - LOOKBACK_MS).toISOString(), until) as WalkRow[];
   const earlier = db.prepare(
     `SELECT 1 FROM usage_events
      WHERE source = 'jsonl' AND session_id = ? AND COALESCE(agent_id, '') = ? AND timestamp < ? LIMIT 1`
   );
 
-  const out: RebuildCall[] = [];
+  const found: Array<{ row: WalkRow; cause: RebuildCause; repaid: number }> = [];
   let prev: { thread: string; timestamp: string; promptTokens: number } | null = null;
   for (const row of rows) {
     const thread = `${row.session_id}\u0000${row.agent_id ?? ''}`;
@@ -153,17 +154,41 @@ export function rebuildCalls(
     const servable = before ? Math.min(before.promptTokens, row.cache_read_tokens + row.cache_write_tokens) : promptTokens;
     const repaid = Math.min(row.cache_write_tokens, Math.max(0, servable - row.cache_read_tokens));
     if (repaid <= 0) continue;
-    out.push({
+    found.push({ row, cause: rebuildCause(before, { timestamp: row.timestamp, promptTokens }), repaid });
+  }
+  if (found.length === 0) return [];
+
+  const priced = new Map(
+    (db
+      .prepare(
+        `SELECT id, timestamp, model, input_tokens, output_tokens, cache_write_tokens, cache_write_1h_tokens,
+                cache_read_tokens, speed, inference_geo, web_search_requests, refusal_category, iterations_json
+         FROM usage_events WHERE id IN (SELECT value FROM json_each(?))`
+      )
+      .all(JSON.stringify(found.map((f) => f.row.id))) as Array<CostedRow & { id: string }>).map((r) => [r.id, r])
+  );
+  return found.map(({ row, cause, repaid }) => {
+    const full = priced.get(row.id)!;
+    return {
       sessionId: row.session_id,
       agentId: row.agent_id,
       at: row.timestamp,
-      cause: rebuildCause(before, { timestamp: row.timestamp, promptTokens }),
-      costUsd: costOfRow(row, book),
-      warmUsd: costOfRow(warmed(row, repaid), book),
-    });
-  }
-  return out;
+      cause,
+      costUsd: costOfRow(full, book),
+      warmUsd: costOfRow(warmed(full, repaid), book),
+    };
+  });
 }
+
+type WalkRow = {
+  id: string;
+  session_id: string;
+  agent_id: string | null;
+  timestamp: string;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+};
 
 // The row as it would have been had `tokens` of its cache writes been reads,
 // taken from each cache lifetime in proportion. With per-attempt iterations,

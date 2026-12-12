@@ -1,5 +1,6 @@
 import type DatabaseType from 'better-sqlite3';
 import { median, percentile } from '../lib/stats.js';
+import { compareText } from '../lib/sqlite-order.js';
 import { eventsVisiblePredicate, hiddenFeatureKeys } from '../dashboard/lib/hidden-projects.js';
 
 // What Claude Code subagents and Workflow runs cost. Their usage is stored
@@ -37,65 +38,108 @@ export type AgentCostSummary = {
   topWorkflows: AgentRun[];
 };
 
-/**
- * Every subagent and Workflow run with a call on or after `sinceIso`.
- * `visibleSql` is an extra usage_events filter over alias `e` (hidden projects).
- */
-export function agentRuns(db: DatabaseType.Database, sinceIso: string, visibleSql = '1=1'): AgentRun[] {
-  const subagents = db
-    .prepare(
-      `SELECT 'subagent' AS kind, e.agent_id AS id, MIN(e.session_id) AS sessionId,
-              date(MIN(e.timestamp), 'localtime') AS date, SUM(e.estimated_cost_usd) AS cost,
-              1 AS agents, COALESCE(MAX(e.agent_type), MAX(a.agent_type)) AS agentType,
-              COALESCE('/' || MAX(a.skill) || ' (forked skill)', MAX(a.description)) AS description,
-              MIN(e.project_dir) AS projectDir
-       FROM usage_events e
-       LEFT JOIN agents a ON a.agent_id = e.agent_id
-       WHERE e.source = 'jsonl' AND e.agent_id IS NOT NULL AND e.workflow_id IS NULL
-         AND e.timestamp >= @since AND ${visibleSql}
-       GROUP BY e.agent_id`
-    )
-    .all({ since: sinceIso }) as AgentRun[];
-  const workflows = db
-    .prepare(
-      `SELECT 'workflow' AS kind, e.workflow_id AS id, MIN(e.session_id) AS sessionId,
-              date(MIN(e.timestamp), 'localtime') AS date, SUM(e.estimated_cost_usd) AS cost,
-              COUNT(DISTINCT e.agent_id) AS agents, NULL AS agentType,
-              NULL AS description,
-              MIN(e.project_dir) AS projectDir
-       FROM usage_events e
-       WHERE e.source = 'jsonl' AND e.workflow_id IS NOT NULL AND e.timestamp >= @since
-         AND ${visibleSql}
-       GROUP BY e.workflow_id`
-    )
-    .all({ since: sinceIso }) as AgentRun[];
-  const described = workflowDescriptions(db, workflows.map((w) => w.id));
-  for (const w of workflows) w.description = described.get(w.id) ?? null;
-  return [...subagents, ...workflows];
-}
+// One agent's calls in the window, or one Workflow agent's (agentId and
+// workflowId are never both null).
+type Group = {
+  agentId: string | null;
+  workflowId: string | null;
+  sessionId: string;
+  firstAt: string;
+  day: string;
+  cost: number;
+  agentType: string | null;
+  projectDir: string | null;
+};
+
+type AgentRow = { agent_id: string; workflow_id: string | null; agent_type: string | null; skill: string | null; description: string | null };
+
+const minText = (a: string | null, b: string | null) => (a === null ? b : b === null || compareText(a, b) <= 0 ? a : b);
 
 /**
- * Each workflow's description: its first agent's, among those with one. One
- * pass over the events for all the workflows, where a subquery per workflow
- * walked the timestamp index from the start for each (0.3 s a rollup on a
- * 190k-event ledger).
+ * Every subagent and Workflow run with a call on or after `sinceIso`, as its
+ * calls in that window show it: its cost, first day, agents and, for a
+ * Workflow run, its first agent's task. `visibleSql` is an extra usage_events
+ * filter over alias `e` (hidden projects).
+ *
+ * One grouped walk of the window, by agent and workflow, folded here into
+ * runs. A query per kind of run walked the window twice, and looking up each
+ * Workflow's first agent read every event in the ledger (no index leads with
+ * agent_id): about 0.1 s of every anomaly pass.
  */
-function workflowDescriptions(db: DatabaseType.Database, ids: string[]): Map<string, string> {
-  const out = new Map<string, { description: string; firstAt: string }>();
-  if (ids.length === 0) return new Map();
-  const firsts = db
+export function agentRuns(db: DatabaseType.Database, sinceIso: string, visibleSql = '1=1'): AgentRun[] {
+  // Ordered so subagents come by id, then each Workflow's groups together.
+  const groups = db
     .prepare(
-      `SELECT a.workflow_id AS workflowId, a.description AS description, MIN(f.timestamp) AS firstAt
-       FROM agents a JOIN usage_events f ON f.agent_id = a.agent_id
-       WHERE a.workflow_id IN (SELECT value FROM json_each(?)) AND a.description IS NOT NULL
-       GROUP BY a.agent_id`
+      `SELECT e.agent_id AS agentId, e.workflow_id AS workflowId, MIN(e.session_id) AS sessionId,
+              MIN(e.timestamp) AS firstAt, date(MIN(e.timestamp), 'localtime') AS day,
+              SUM(e.estimated_cost_usd) AS cost, MAX(e.agent_type) AS agentType, MIN(e.project_dir) AS projectDir
+       FROM usage_events e
+       WHERE e.source = 'jsonl' AND (e.agent_id IS NOT NULL OR e.workflow_id IS NOT NULL)
+         AND e.timestamp >= @since AND ${visibleSql}
+       GROUP BY e.agent_id, e.workflow_id
+       ORDER BY e.workflow_id, e.agent_id`
     )
-    .all(JSON.stringify(ids)) as Array<{ workflowId: string; description: string; firstAt: string }>;
-  for (const f of firsts) {
-    const best = out.get(f.workflowId);
-    if (!best || f.firstAt < best.firstAt) out.set(f.workflowId, f);
+    .all({ since: sinceIso }) as Group[];
+
+  // Each agent's first call in the window, whichever run it was part of.
+  const firstCall = new Map<string, string>();
+  for (const g of groups) {
+    if (g.agentId === null) continue;
+    const at = firstCall.get(g.agentId);
+    if (at === undefined || compareText(g.firstAt, at) < 0) firstCall.set(g.agentId, g.firstAt);
   }
-  return new Map([...out].map(([id, f]) => [id, f.description]));
+  const agents = new Map<string, AgentRow>();
+  if (firstCall.size > 0) {
+    const rows = db
+      .prepare(
+        `SELECT agent_id, workflow_id, agent_type, skill, description FROM agents
+         WHERE agent_id IN (SELECT value FROM json_each(?)) ORDER BY agent_id`
+      )
+      .all(JSON.stringify([...firstCall.keys()])) as AgentRow[];
+    for (const a of rows) agents.set(a.agent_id, a);
+  }
+  // A Workflow run's task: its agent with the earliest first call, among
+  // those with a description; on a tie, the first by id.
+  const tasks = new Map<string, { description: string; firstAt: string }>();
+  for (const a of agents.values()) {
+    if (a.workflow_id === null || a.description === null) continue;
+    const at = firstCall.get(a.agent_id)!;
+    const best = tasks.get(a.workflow_id);
+    if (!best || compareText(at, best.firstAt) < 0) tasks.set(a.workflow_id, { description: a.description, firstAt: at });
+  }
+
+  const out: AgentRun[] = [];
+  let run = null as AgentRun | null;
+  let runFirstAt = '';
+  for (const g of groups) {
+    if (g.workflowId === null) {
+      const a = agents.get(g.agentId!);
+      out.push({
+        kind: 'subagent', id: g.agentId!, sessionId: g.sessionId, date: g.day, cost: g.cost, agents: 1,
+        agentType: g.agentType ?? a?.agent_type ?? null,
+        description: a?.skill != null ? `/${a.skill} (forked skill)` : (a?.description ?? null),
+        projectDir: g.projectDir,
+      });
+      continue;
+    }
+    if (run?.id !== g.workflowId) {
+      run = {
+        kind: 'workflow', id: g.workflowId, sessionId: g.sessionId, date: g.day, cost: 0, agents: 0,
+        agentType: null, description: tasks.get(g.workflowId)?.description ?? null, projectDir: g.projectDir,
+      };
+      runFirstAt = g.firstAt;
+      out.push(run);
+    }
+    run.sessionId = minText(run.sessionId, g.sessionId)!;
+    run.projectDir = minText(run.projectDir, g.projectDir);
+    run.cost += g.cost;
+    if (g.agentId !== null) run.agents++;
+    if (compareText(g.firstAt, runFirstAt) < 0) {
+      runFirstAt = g.firstAt;
+      run.date = g.day;
+    }
+  }
+  return out;
 }
 
 function runStats(runs: AgentRun[]): RunStats {

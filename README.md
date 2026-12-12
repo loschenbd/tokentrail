@@ -1278,12 +1278,13 @@ The daemon is meant to go unnoticed. Its budget:
 | | Limit | Measured |
 |---|---|---|
 | CPU, nothing writing | 0.5% of one core | 0.11% |
-| CPU, a session adding a turn each minute | 2% of one core | 0.40% |
-| The same, on a year of history (378,000 calls) | 4% of one core | 1.17% |
-| Memory | 150 MB | 91 MB at most, 64 MB after five minutes; 107 MB at most on the year of history |
-| Answering the app's poll | 1 second | 92 ms at the slowest, the first after starting; 106 ms on the year of history |
+| CPU, a session adding a turn each minute | 2% of one core | 0.38% |
+| The same, on a year of history (378,000 calls) | 4% of one core | 0.98% |
+| Memory | 150 MB | 101 MB at most, 87 MB after five minutes; 117 MB at most on the year of history |
+| Answering the app's poll | 1 second | 58 ms at the slowest, the first after starting; 106 ms on the year of history |
 
-`tokentrail footprint` measured these on made-up data, on an M1 Max. It
+`tokentrail footprint` measured these on made-up data, on an M1 Max, with
+Node 24, the formula's. It
 starts three daemons in temporary folders, offline, 20 seconds apart so their
 polls and turns never meet, and runs each for five minutes. Two have the
 demo's ledger. One of those has nothing writing; the other has a session
@@ -1299,8 +1300,8 @@ within it.
 The year of history has a line of its own, 4% rather than the 2% of the
 demo ledger, because the release gate runs on GitHub's Mac runners, whose
 speed varies by up to about 2.8 times this Mac's: one read 2.31% where this
-Mac read 1.12%. At 4% the gate doesn't catch a rollup that redoes every date on
-each turn, which read 2.39% here; the rollup's tests catch that.
+Mac read 1.20%. At 4% the gate doesn't catch a rollup that redoes every date on
+each turn, which read 2.42% here; the rollup's tests catch that.
 
 ```bash
 tokentrail footprint             # about seven minutes: the year of history is written first, and the daemons start 20 s apart
@@ -1309,8 +1310,8 @@ tokentrail footprint --json
 
 Judge it at the default five minutes. The daemon spends about a quarter of a
 second of CPU once, early on and after that 25-second mark. A shorter run
-spreads that over less time: a one-minute run read 0.74% idle, where five
-minutes read 0.10%.
+spreads that over less time: a one-minute run read 0.78% idle, where five
+minutes read 0.11%.
 
 The rollup redoes only the dates that changed since the last one, and every
 date at least once an hour; `tokentrail rollup --full` rebuilds every date

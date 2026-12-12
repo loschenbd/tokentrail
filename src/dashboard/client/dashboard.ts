@@ -166,33 +166,6 @@ function main(): void {
   function esc(s: unknown): string {
     return escapeHtml(String(s));
   }
-  function niceTicks(min: number, max: number, n: number): number[] {
-    const range = max - min;
-    const step = Math.pow(10, Math.floor(Math.log10(range / n)));
-    const err = (n / range) * step;
-    const mult = err <= 0.15 ? 10 : err <= 0.35 ? 5 : err <= 0.75 ? 2 : 1;
-    const niceStep = mult * step;
-    const ticks: number[] = [];
-    for (let v = Math.ceil(min / niceStep) * niceStep; v <= max; v += niceStep) ticks.push(v);
-    return ticks;
-  }
-
-  function niceTimeTicks(minMs: number, maxMs: number, n: number): number[] {
-    const span = maxMs - minMs;
-    const dayMs = 86400000;
-    // pick a stride in days
-    const candidates = [1, 2, 5, 7, 14, 30, 60, 90, 180, 365];
-    const stride = candidates.find((d) => span / (d * dayMs) <= n) || 365;
-    const ticks: number[] = [];
-    const startDay = Math.ceil(minMs / dayMs) * dayMs;
-    for (let t = startDay; t <= maxMs; t += stride * dayMs) ticks.push(t);
-    return ticks;
-  }
-
-  function fmtTickDate(ms: number): string {
-    const d = new Date(ms);
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  }
 
   function setupRowExpanders(): void {
     document.querySelectorAll('[data-expand-target]').forEach((row) => {

@@ -1,6 +1,6 @@
 import type DatabaseType from 'better-sqlite3';
 import { eventsVisiblePredicate, hiddenFeatureKeys } from '../lib/hidden-projects.js';
-import type { BudgetReport } from './budget.js';
+import type { BudgetReport, BudgetStatus } from './budget.js';
 import type { ClaudeLimits, LimitWindow } from '../../services/claude-limits.js';
 
 // The figures under Today's masthead. Each one carries its comparison, so no
@@ -61,22 +61,10 @@ export function buildTodayFigures(
   let month: TodayFigures['month'];
   if (b && b.budgetUsd > 0) {
     // The budget's own cycle and spend, so this agrees with Settings and the menu bar.
-    const elapsed = b.daysInCycle > 0 ? ((b.daysElapsed - 1 + dayFraction(now)) / b.daysInCycle) * 100 : null;
     month = {
       label: b.cycleStart.endsWith('-01') ? monthLabel : 'This cycle',
       usd: round2(b.spentUsd),
-      budget: {
-        usd: b.budgetUsd,
-        forecast: b.projectionReliable
-          ? { usd: b.projectedUsd, lowUsd: b.projectedLowUsd ?? b.projectedUsd, highUsd: b.projectedHighUsd ?? b.projectedUsd }
-          : null,
-        resetsOn: b.cycleEnd,
-        gauge: {
-          pct: clampPct(b.pctUsed),
-          pace: elapsed === null ? null : clampPct(elapsed),
-          forecast: b.projectionReliable ? Math.max(b.pctUsed, b.projectedPct) : null,
-        },
-      },
+      budget: budgetFigure(b, now),
       lastMonth: null,
     };
   } else {
@@ -98,6 +86,23 @@ export function buildTodayFigures(
   const session = limits?.session ? { gauge: limitGauge(limits.session, WINDOW_MS.session, now), resetsAt: limits.session.resetsAt } : null;
 
   return { week, month, weekly, session };
+}
+
+/** A budget (overall or one source's) as a gauge: spend so far, a steady pace through the cycle, and the forecast. */
+export function budgetFigure(b: BudgetStatus, now: Date): NonNullable<TodayFigures['month']['budget']> {
+  const elapsed = b.daysInCycle > 0 ? ((b.daysElapsed - 1 + dayFraction(now)) / b.daysInCycle) * 100 : null;
+  return {
+    usd: b.budgetUsd,
+    forecast: b.projectionReliable
+      ? { usd: b.projectedUsd, lowUsd: b.projectedLowUsd ?? b.projectedUsd, highUsd: b.projectedHighUsd ?? b.projectedUsd }
+      : null,
+    resetsOn: b.cycleEnd,
+    gauge: {
+      pct: clampPct(b.pctUsed),
+      pace: elapsed === null ? null : clampPct(elapsed),
+      forecast: b.projectionReliable ? Math.max(b.pctUsed, b.projectedPct) : null,
+    },
+  };
 }
 
 /** A plan limit as a gauge: use so far, and where a steady pace through the window would be now. */

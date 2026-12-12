@@ -188,6 +188,31 @@ export function shellQuote(s: string): string {
   return /^[A-Za-z0-9_/.,:=@%+-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
+/** The reverse of shellQuote, for one word; null when it isn't a word shellQuote writes. */
+function shellUnquote(word: string): string | null {
+  if (/^[A-Za-z0-9_/.,:=@%+-]+$/.test(word)) return word;
+  const m = /^'((?:[^']|'\\'')*)'$/.exec(word);
+  return m ? m[1]!.replace(/'\\''/g, "'") : null;
+}
+
+/**
+ * The statusLine a chained Tokentrail block replaced: the command after
+ * --chain, with the padding and refreshInterval statuslineSettings carried
+ * over. Null when the block chains nothing.
+ */
+export function unchainedStatusline(block: unknown): Record<string, unknown> | null {
+  if (!block || typeof block !== 'object') return null;
+  const b = block as Record<string, unknown>;
+  if (typeof b.command !== 'string') return null;
+  const m = /\sstatusline --chain (.+)$/s.exec(b.command);
+  const command = m ? shellUnquote(m[1]!) : null;
+  if (command === null) return null;
+  const out: Record<string, unknown> = { type: 'command', command };
+  if (typeof b.padding === 'number') out.padding = b.padding;
+  if (typeof b.refreshInterval === 'number') out.refreshInterval = b.refreshInterval;
+  return out;
+}
+
 export function onPath(name: string): string | null {
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     if (!dir) continue;

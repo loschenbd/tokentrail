@@ -195,7 +195,7 @@ function installRepoHook(opts: InitOptions): void {
     );
     return;
   }
-  runInstallHook({ repo, dryRun: opts.dryRun });
+  runInstallHook({ repo, dryRun: opts.dryRun, manifestDir: settingsDir() });
 }
 
 /**

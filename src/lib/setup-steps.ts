@@ -1,21 +1,22 @@
 import {
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   readlinkSync,
-  renameSync,
+  rmdirSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { readSettings } from './settings.js';
 import { setSwitch } from './network.js';
+import { backupFile, readJson, readState, writeState, type Saved, type SetupState } from './setup-state.js';
+import { moveToTrash } from './trash.js';
 import { findGitRoot } from '../commands/install-hook.js';
 import { defaultTemplatesDir } from '../commands/install-skills.js';
-import { statuslineSettings } from '../commands/statusline.js';
+import { statuslineSettings, unchainedStatusline } from '../commands/statusline.js';
 
 // The set-up steps: each change Tokentrail can make outside its own folder,
 // offered one at a time. A step's plan says what it writes, what it runs,
@@ -83,40 +84,9 @@ export function tilde(ctx: SetupContext, p: string): string {
 
 const undoCmd = (id: StepId) => `tokentrail setup ${id} --undo`;
 
-// ── Raw reads (no defaults merged in) ───────────────────────────────────
-
-function readJson(path: string): { ok: true; value: Record<string, unknown> | null } | { ok: false } {
-  if (!existsSync(path)) return { ok: true, value: null };
-  try {
-    const raw = readFileSync(path, 'utf8').trim();
-    if (!raw) return { ok: true, value: {} };
-    const v = JSON.parse(raw) as unknown;
-    return v && typeof v === 'object' && !Array.isArray(v) ? { ok: true, value: v as Record<string, unknown> } : { ok: false };
-  } catch {
-    return { ok: false };
-  }
-}
-
-// What set-up remembers between runs: the statusline it replaced, and
-// whether plan limits were chosen on purpose. settings.json can't say the
-// latter: saving any setting writes every default, claudeLimits included.
-type Saved = { backup: string | null };
-type SetupState = {
-  statusline?: Saved & { previous: unknown };
-  /** Per settings file the hook was added to. */
-  hooks?: Record<string, Saved>;
-  limitsChoice?: boolean;
-};
-
-function readState(ctx: Pick<SetupContext, 'settingsDir'>): SetupState {
-  const r = readJson(join(ctx.settingsDir, 'setup-state.json'));
-  return r.ok && r.value ? (r.value as SetupState) : {};
-}
-
-function writeState(ctx: Pick<SetupContext, 'settingsDir'>, s: SetupState): void {
-  mkdirSync(ctx.settingsDir, { recursive: true });
-  writeFileSync(join(ctx.settingsDir, 'setup-state.json'), JSON.stringify(s, null, 2) + '\n');
-}
+// Whether plan limits were chosen on purpose lives in setup-state.json too:
+// settings.json can't say it, since saving any setting writes every default,
+// claudeLimits included.
 
 /** Note that plan limits were turned on or off on purpose (set-up or `tokentrail network`). */
 export function recordLimitsChoice(settingsDir: string, on: boolean): void {
@@ -124,19 +94,6 @@ export function recordLimitsChoice(settingsDir: string, on: boolean): void {
 }
 
 const limitsChosen = (ctx: SetupContext): boolean => typeof readState(ctx).limitsChoice === 'boolean';
-
-/** Copy a file into Tokentrail's backups folder before changing it. */
-export function backupFile(ctx: SetupContext, file: string, label: string): string | null {
-  if (!existsSync(file)) return null;
-  const dir = paths(ctx).backups;
-  mkdirSync(dir, { recursive: true });
-  const stamp = (ctx.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-');
-  // Never over an earlier backup: undo backs up again, and two runs can share a millisecond.
-  let dest = join(dir, `${label}-${stamp}.json`);
-  for (let n = 2; existsSync(dest); n++) dest = join(dir, `${label}-${stamp}-${n}.json`);
-  copyFileSync(file, dest);
-  return dest;
-}
 
 // Written in place, not via rename: a settings.json that's a symlink into a
 // dotfiles repo stays a symlink.
@@ -157,7 +114,8 @@ function canon(v: unknown): string {
 /**
  * Put a settings file back. If nothing else in it changed since set-up wrote
  * it, the backup goes back byte for byte; if set-up created the file and it
- * would now be empty, it's deleted; otherwise only set-up's key changes.
+ * would now be empty, it's deleted, with its .claude folder if that's empty
+ * too; otherwise only set-up's key changes.
  */
 function restoreJson(file: string, restored: Record<string, unknown>, saved: Saved | undefined): void {
   if (saved?.backup && existsSync(saved.backup)) {
@@ -169,6 +127,11 @@ function restoreJson(file: string, restored: Record<string, unknown>, saved: Sav
   }
   if (saved && saved.backup === null && Object.keys(restored).length === 0) {
     unlinkSync(file);
+    try {
+      rmdirSync(dirname(file));
+    } catch {
+      /* not empty: other files live there */
+    }
     return;
   }
   writeJsonInPlace(file, restored);
@@ -180,6 +143,16 @@ export function isOurStatusline(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
   const cmd = (value as Record<string, unknown>).command;
   return typeof cmd === 'string' && /tokentrail['"]?\s+statusline\b/.test(cmd);
+}
+
+/**
+ * The statusLine to put back in place of Tokentrail's: the one set-up
+ * recorded, else the one a hand-pasted block chains (--chain carries it),
+ * else none.
+ */
+export function previousStatusline(saved: SetupState['statusline'], current: unknown): unknown {
+  if (saved) return saved.previous ?? null;
+  return unchainedStatusline(current);
 }
 
 // ── Stop hook ───────────────────────────────────────────────────────────
@@ -197,8 +170,25 @@ function stopGroups(settings: Record<string, unknown> | null): HookGroup[] {
   return Array.isArray(stop) ? (stop as HookGroup[]) : [];
 }
 
-function hasOurHook(settings: Record<string, unknown> | null): boolean {
+export function hasOurHook(settings: Record<string, unknown> | null): boolean {
   return stopGroups(settings).some((g) => Array.isArray(g.hooks) && g.hooks.some(isOurHook));
+}
+
+/**
+ * Take Tokentrail's hook out of one settings file, after a backup. The copy
+ * kept when the hook went in comes back byte for byte when nothing else
+ * changed since. Lines saying what changed; throws on a file it can't read.
+ */
+export function removeHookFrom(ctx: SetupContext, file: string): string[] {
+  const r = readJson(file);
+  if (!r.ok) throw new Error(`${tilde(ctx, file)} isn't valid JSON, so Tokentrail leaves it alone.`);
+  if (!hasOurHook(r.value)) return [];
+  const state = readState(ctx);
+  const backup = backupFile(ctx, file, 'repo-claude-settings');
+  restoreJson(file, withoutOurHook(r.value!), state.hooks?.[file]);
+  const { [file]: _, ...hooks } = state.hooks ?? {};
+  writeState(ctx, { ...state, hooks });
+  return [`Removed the hook from ${tilde(ctx, file)}.`, ...(backup ? [`Backup: ${tilde(ctx, backup)}`] : [])];
 }
 
 /** The settings with Tokentrail's Stop hook taken out, empty groups and keys dropped. */
@@ -237,10 +227,36 @@ function ourLink(l: SkillLink): boolean {
   try {
     if (!lstatSync(l.dst).isSymbolicLink()) return false;
     const target = readlinkSync(l.dst);
-    return target === l.src || /tokentrail.*\/templates\/(skills|commands)\//.test(target);
+    return target === l.src || OUR_TEMPLATES.test(target);
   } catch {
     return false;
   }
+}
+
+const OUR_TEMPLATES = /tokentrail.*\/templates\/(skills|commands)\//;
+
+/**
+ * Every link in ~/.claude/skills and ~/.claude/commands into a Tokentrail
+ * install's templates: this one's, an older version's (names it no longer
+ * ships included), or a checkout's. Files and other links are never listed.
+ */
+export function ourClaudeLinks(ctx: Pick<SetupContext, 'home' | 'repoRoot'>): string[] {
+  const templates = defaultTemplatesDir(ctx.repoRoot);
+  const out: string[] = [];
+  for (const sub of ['skills', 'commands'] as const) {
+    const dir = join(ctx.home, '.claude', sub);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir).sort()) {
+      const dst = join(dir, name);
+      try {
+        const target = readlinkSync(dst);
+        if (target.startsWith(join(templates, sub) + '/') || OUR_TEMPLATES.test(target)) out.push(dst);
+      } catch {
+        /* not a link (readlink refuses files and folders), or gone while reading */
+      }
+    }
+  }
+  return out;
 }
 
 // ── Plans ───────────────────────────────────────────────────────────────
@@ -472,11 +488,7 @@ export function undoStep(id: StepId, ctx: SetupContext): string[] {
         const info = join(p.appBundle, 'Contents', 'Info.plist');
         const ours = existsSync(info) && readFileSync(info, 'utf8').includes(MENUBAR_LABEL);
         if (ours) {
-          const trash = join(ctx.home, '.Trash');
-          mkdirSync(trash, { recursive: true });
-          let dest = join(trash, APP_NAME);
-          for (let n = 2; existsSync(dest); n++) dest = join(trash, `Tokentrail ${n}.app`);
-          renameSync(p.appBundle, dest);
+          moveToTrash(ctx.home, p.appBundle);
           out.push(`Moved ${tilde(ctx, p.appBundle)} to the Trash.`);
         } else {
           out.push(`Left ${tilde(ctx, p.appBundle)} alone: it isn't Tokentrail's menu-bar app.`);
@@ -496,7 +508,7 @@ export function undoStep(id: StepId, ctx: SetupContext): string[] {
       const state = readState(ctx);
       const backup = backupFile(ctx, p.claudeSettings, 'claude-settings');
       const next = { ...settings };
-      const previous = state.statusline ? state.statusline.previous : null;
+      const previous = previousStatusline(state.statusline, settings.statusLine);
       if (previous === null || previous === undefined) delete next.statusLine;
       else next.statusLine = previous;
       restoreJson(p.claudeSettings, next, state.statusline);
@@ -508,23 +520,15 @@ export function undoStep(id: StepId, ctx: SetupContext): string[] {
       ];
     }
     case 'skills': {
-      const removed = skillLinks(ctx).filter(ourLink);
-      for (const l of removed) unlinkSync(l.dst);
-      return removed.length > 0 ? removed.map((l) => `Removed ${tilde(ctx, l.dst)}.`) : ['No Tokentrail links to remove.'];
+      const removed = ourClaudeLinks(ctx);
+      for (const dst of removed) unlinkSync(dst);
+      return removed.length > 0 ? removed.map((dst) => `Removed ${tilde(ctx, dst)}.`) : ['No Tokentrail links to remove.'];
     }
     case 'hook': {
       const repo = findGitRoot(ctx.cwd);
       if (!repo) throw new Error('Not inside a git repo. Run it from the repo the hook was added to.');
-      const file = join(repo, '.claude', 'settings.json');
-      const r = readJson(file);
-      if (!r.ok) throw new Error(`${tilde(ctx, file)} isn't valid JSON, so Tokentrail leaves it alone.`);
-      if (!hasOurHook(r.value)) return ['This repo has no Tokentrail hook.'];
-      const state = readState(ctx);
-      const backup = backupFile(ctx, file, 'repo-claude-settings');
-      restoreJson(file, withoutOurHook(r.value!), state.hooks?.[file]);
-      const { [file]: _, ...hooks } = state.hooks ?? {};
-      writeState(ctx, { ...state, hooks });
-      return [`Removed the hook from ${tilde(ctx, file)}.`, ...(backup ? [`Backup: ${tilde(ctx, backup)}`] : [])];
+      const lines = removeHookFrom(ctx, join(repo, '.claude', 'settings.json'));
+      return lines.length > 0 ? lines : ['This repo has no Tokentrail hook.'];
     }
   }
 }

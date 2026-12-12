@@ -991,6 +991,14 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 .fig em { display: block; font-style: normal; font-size: var(--size-caption); line-height: 18px; color: var(--color-ink-muted); }
 .fig em .up { color: var(--color-warm-deep); }
 .fig em .ok, .fig em .down { color: var(--color-sage-ink); }
+/* Squeeze: five tiles don't fit abreast at its narrow end, and auto-fit would
+   leave the fifth alone under four. Three columns instead, through the whole
+   band so pages change shape together: three over two. The tile that starts
+   the second row lines up with the first, with no rule on its left. */
+@media (min-width: 701px) and (max-width: 940px) {
+  .figs:has(> .fig:nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 14px; }
+  .figs:has(> .fig:nth-child(5)) > .fig:nth-child(3n+1) { border-left: 0; padding-left: 0; }
+}
 
 /* A gauge: a fill for use so far, a tick where a steady pace would be now,
    and (for a budget) a hatched stretch out to the forecast. */

@@ -196,7 +196,7 @@ describe('Running now, the glass panel', () => {
     assert.match(html, /<h2 class="label" id="running-h">Running now/);
     assert.match(html, /<span class="pill live">1 live<\/span>/);
     assert.match(html, /<li class="rn-row" data-ttl-ms="300000">/);
-    assert.match(html, /<div class="rn-bar" aria-hidden="true"><i style="--p:60%"><\/i><\/div>/);
+    assert.match(html, /<div class="rn-bar" aria-hidden="true" data-cache="[^"]+" data-tip="[^"]+"><i style="--p:60%"><\/i><\/div>/);
     assert.match(html, /data-expires="/);
     assert.match(html, /rebuild ≈ \$0\.95 if it lapses/);
   });

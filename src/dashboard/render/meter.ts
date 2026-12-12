@@ -1,10 +1,12 @@
 import type { MeterAudit, MeterWeek } from '../../services/meter-audit.js';
 import type { PlanFit } from '../../services/plan-fit.js';
+import { tipAttr, type ChartTip } from '../ui/chart-tip.js';
 import { escapeHtml } from './shell.js';
 
-// /meter: the meter audit as a page. One row per weekly window; the bar is
+// /limits: the meter audit as a page. One row per weekly window; the bar is
 // $/point against the best week shown, so a week that bought less reads as
-// a shorter bar. Same numbers as `tokentrail meter`.
+// a shorter bar, and its tip says so. The table is one chart, its bars the
+// marks. Same numbers as `tokentrail meter`.
 
 const usd = (n: number): string =>
   `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -16,6 +18,23 @@ function compact(n: number): string {
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
   if (n >= 1e3) return `${(n / 1e3).toFixed(0)}k`;
   return String(Math.round(n));
+}
+
+/** A week's $ / point bar, as a tip: what a point bought, from what, and what the bar is measured against. */
+export function weekTip(w: MeterWeek, best: number): ChartTip {
+  const points = `${w.points.toFixed(1)}`;
+  const pointsLabel = w.pointsBasis === 'whole_week' ? 'points used (the whole week)' : 'points used';
+  const rows: NonNullable<ChartTip['rows']> = w.usdPerPoint === null
+    ? [['—', 'no points used to divide by'], [usd(w.costUsd), 'estimated cost']]
+    : [[usd(w.usdPerPoint), 'of Claude Code use a point'], [points, pointsLabel], [usd(w.costUsd), 'estimated cost']];
+  let note: string | undefined;
+  if (w.usdPerPoint !== null && best > 0) {
+    const rel = w.usdPerPoint / best;
+    note = rel >= 1
+      ? 'The best week shown: the other bars are measured against it.'
+      : `The bar: ${rel < 0.01 ? '<1' : Math.min(99, Math.round(rel * 100))}% of the best week shown (${usd(best)} a point).`;
+  }
+  return { h: `Week to ${day(w.resetsAt)}${w.closed ? '' : ', so far'}`, rows, ...(note ? { note } : {}) };
 }
 
 function row(w: MeterWeek, best: number): string {
@@ -34,7 +53,7 @@ function row(w: MeterWeek, best: number): string {
       <td class="num">${w.points.toFixed(1)}${w.pointsBasis === 'whole_week' ? '<span class="meter-muted">*</span>' : ''}</td>
       <td class="num">${usd(w.costUsd)}</td>
       <td class="meter-bar-cell">
-        <div class="meter-bar"><div class="meter-bar-fill" style="width:${width.toFixed(1)}%"></div></div>
+        <div class="meter-bar"${tipAttr(weekTip(w, best))}><div class="meter-bar-fill" style="width:${width.toFixed(1)}%"></div></div>
         <span class="num">${w.usdPerPoint === null ? '—' : usd(w.usdPerPoint)}</span>
       </td>
       <td class="num">${w.tokensPerPoint === null ? '—' : compact(w.tokensPerPoint)}</td>
@@ -90,7 +109,7 @@ export function renderMeter(a: MeterAudit, fit: PlanFit | null = null): string {
     <div class="label">Meter audit · estimated, at API prices</div>
     <div class="hero">What a point of the weekly limit bought</div>
     ${finding}
-    <div class="meter-scroll">
+    <div class="meter-scroll" data-chart role="group" aria-label="What a point bought, by week">
     <table class="meter-table">
       <thead><tr>
         <th>Week to</th><th class="num">Used</th><th class="num">Claude Code share</th><th class="num">Points</th>

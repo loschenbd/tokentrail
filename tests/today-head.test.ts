@@ -106,17 +106,17 @@ describe('the figures', () => {
       weekly: { gauge: { pct: 84, pace: 77, forecast: null }, resetsAt: new Date(2026, 11, 13, 5, 0).toISOString(), stale: true, fetchedAt: new Date(2026, 11, 10, 14, 0).toISOString() },
       session: { gauge: { pct: 38, pace: 52, forecast: null }, resetsAt: new Date(2026, 11, 10, 17, 6).toISOString() },
     }), NOW));
-    assert.match(f, /Weekly limit<\/span><b class="num">84<small>%<\/small><\/b><div class="gauge" style="--p:84%;--pace:77%" role="img" aria-label="84% of the weekly limit used; a steady pace would be at 77%"><i><\/i><u><\/u><\/div>/);
+    assert.match(f, /Weekly limit<\/span><b class="num">84<small>%<\/small><\/b><div class="gauge-chart" data-chart role="group" aria-label="84% of the weekly limit used; a steady pace would be at 77%"><div class="gauge" style="--p:84%;--pace:77%" aria-hidden="true" data-tip="[^"]+"><i><\/i><u><\/u><\/div><\/div>/);
     assert.match(f, /<span class="up">7 points over pace<\/span> · resets Sun 05:00 · as of 14:00<\/em>/);
-    assert.match(f, /5-hour window<\/span><b class="num">38<small>%<\/small><\/b><div class="gauge" style="--p:38%;--pace:52%"[^>]*><i><\/i><u><\/u><\/div><em>resets at 17:06<\/em>/);
+    assert.match(f, /5-hour window<\/span><b class="num">38<small>%<\/small><\/b><div class="gauge-chart"[^>]*><div class="gauge" style="--p:38%;--pace:52%"[^>]*><i><\/i><u><\/u><\/div><\/div><em>resets at 17:06<\/em>/);
   });
 
   test('a budget: spend against it, a steady pace, and the forecast hatched past it', () => {
     const f = String(renderFigures(trail(), figures({
-      month: { label: 'December', usd: 497, lastMonth: null, budget: { usd: 600, projectedUsd: 1401, gauge: { pct: 82.8, pace: 32, forecast: 233.5 } } },
+      month: { label: 'December', usd: 497, lastMonth: null, budget: { usd: 600, projectedUsd: 1401, resetsOn: '2027-01-01', gauge: { pct: 82.8, pace: 32, forecast: 233.5 } } },
     }), NOW));
-    assert.match(f, /<b class="num">\$497<small> of \$600<\/small><\/b><div class="gauge hot" style="--p:82\.8%;--pace:32%;--f:100%"/);
-    assert.match(f, /<i><\/i><s><\/s><u><\/u><\/div><em>heading for about \$1,401<\/em>/);
+    assert.match(f, /<b class="num">\$497<small> of \$600<\/small><\/b><div class="gauge-chart"[^>]*><div class="gauge hot" style="--p:82\.8%;--pace:32%;--f:100%"/);
+    assert.match(f, /<i><\/i><s><\/s><u><\/u><\/div><\/div><em>heading for about \$1,401<\/em>/);
   });
 });
 

@@ -24,7 +24,8 @@ export type TodayFigures = {
   month: {
     label: string;          // "December", or "This cycle" for a budget that doesn't start on the 1st
     usd: number;
-    budget: { usd: number; projectedUsd: number | null; gauge: Gauge } | null;
+    /** resetsOn: the day the next cycle starts, YYYY-MM-DD. */
+    budget: { usd: number; projectedUsd: number | null; resetsOn: string; gauge: Gauge } | null;
     lastMonth: { label: string; usd: number } | null;
   };
   weekly: { gauge: Gauge; resetsAt: string | null; stale: boolean; fetchedAt: string | null } | null;
@@ -67,6 +68,7 @@ export function buildTodayFigures(
       budget: {
         usd: b.budgetUsd,
         projectedUsd: b.projectionReliable ? b.projectedUsd : null,
+        resetsOn: b.cycleEnd,
         gauge: {
           pct: clampPct(b.pctUsed),
           pace: elapsed === null ? null : clampPct(elapsed),

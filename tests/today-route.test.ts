@@ -103,7 +103,7 @@ describe('GET / (Today)', () => {
     const page = (await app.inject({ url: '/' })).body;
     for (const k of ['Today', 'This week', 'Weekly limit', '5-hour window']) assert.match(page, new RegExp(`<span class="k">${k}</span>`));
     assert.match(page, /<small> of \$600<\/small>/);
-    assert.equal((page.match(/<div class="gauge/g) ?? []).length, 3);
+    assert.equal((page.match(/<div class="gauge[ "]/g) ?? []).length, 3);
   });
 
   test('loads its script, and no longer draws the old strip or hero', async () => {

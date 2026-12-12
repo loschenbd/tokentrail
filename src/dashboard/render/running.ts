@@ -1,13 +1,15 @@
 import type { RunningSession } from '../data/running.js';
+import { cacheTip, type CacheTipInput } from '../ui/cache-tip.js';
+import { tipAttr } from '../ui/chart-tip.js';
 import { inferred } from './honest.js';
 import { usd } from './receipt.js';
 import { escapeHtml } from './shell.js';
 
 // The "Running now" panel, on Today. It's the one live thing on
-// a page, so it's glass, not paper. The countdowns and their bars tick in the
-// browser (dashboard.js reads data-expires and data-ttl-ms), and the panel is
-// fetched again from /fragment/running each minute, so new sessions appear
-// without a reload.
+// a page, so it's glass, not paper. The countdowns, their bars and the bars'
+// tips tick in the browser (dashboard.js reads data-expires, data-ttl-ms and
+// data-cache), and the panel is fetched again from /fragment/running each
+// minute, so new sessions appear without a reload.
 
 /** "4:05" for time left on a cache; "lapsed" at zero. */
 export function countdownText(ms: number): string {
@@ -65,10 +67,21 @@ export function renderRunning(list: RunningSession[], now: number = Date.now()):
     const feature = s.feature ? `<a href="${escapeHtml(s.feature.href)}">${escapeHtml(s.feature.name)}</a> · ` : '';
     const act = activity(s.lastCallAt, now);
     const state = [c.warm ? '' : ' rn-lapsed', c.warm && c.msLeft < SOON_MS ? ' rn-soon' : ''].join('');
+    // Each bar is a chart of one mark. Its tip, and what dashboard.js needs to
+    // write it again as it ticks. The chart is the bar alone, padded to a
+    // finger's height: the countdown under it has its own note (data-why),
+    // and one pointer shouldn't open both. The panel is fetched again each
+    // minute, after the page set up its charts, so it brings its own tab stop
+    // and hint.
+    const tipIn: CacheTipInput = { expiresAt: c.expiresAt, ttlMs: TTL_MS[c.ttl], basis: c.basis, from: c.from, rebuildUsd: c.rebuildUsd };
+    const named = escapeHtml(`Cache countdown: ${s.title ? shorten(s.title, 60) : 'untitled session'}`);
+    const bar = `<div class="rn-track" data-chart role="group" aria-label="${named}" tabindex="0" aria-describedby="ct-hint">`
+      + `<div class="rn-bar" aria-hidden="true" data-cache="${escapeHtml(JSON.stringify(tipIn))}"${tipAttr(cacheTip(tipIn, c.warm, now))}>`
+      + `<i style="--p:${c.warm ? cacheShare(c.msLeft, c.ttl) : '0%'}"></i></div></div>`;
     return `<li class="rn-row${state}" data-ttl-ms="${TTL_MS[c.ttl]}">
       <div class="rn-top"><a class="rn-title" href="${escapeHtml(s.href)}">${title}</a><span class="rn-amt">${usd(s.usd)}</span></div>
       <div class="rn-meta"><span class="pill${act.active ? '' : ' idle'}">${act.text}</span> ${feature}${usd(s.lastHourUsd)} in the last hour</div>
-      <div class="rn-cache"><div class="rn-bar" aria-hidden="true"><i style="--p:${c.warm ? cacheShare(c.msLeft, c.ttl) : '0%'}"></i></div><span class="rn-cache-left">${cache}</span>${rebuild ? `<span class="rn-cost">${rebuild}</span>` : ''}</div>
+      <div class="rn-cache">${bar}<span class="rn-cache-left">${cache}</span>${rebuild ? `<span class="rn-cost">${rebuild}</span>` : ''}</div>
     </li>`;
   });
   return `<section class="card glass running-card" id="running-card" aria-labelledby="running-h">

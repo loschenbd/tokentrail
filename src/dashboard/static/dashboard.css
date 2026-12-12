@@ -1028,16 +1028,23 @@ a.fp-pr-row:hover { background: var(--color-hover-bg); }
 /* ③ Cost & activity — chart legend (event strip retired for the per-day list). */
 .fp-strip-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 26px; font-size: var(--size-caption); color: var(--color-ink-muted); }
 .fp-strip-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.fp-lg-commit { width: 2px; height: 12px; background: var(--color-ink-subtle); opacity: 0.6; display: inline-block; }
+.fp-lg-commit { width: 2px; height: 12px; background: var(--color-ink-subtle); display: inline-block; }
 .fp-lg-pr { width: 9px; height: 9px; background: var(--color-accent); transform: rotate(45deg); border-radius: 1px; display: inline-block; }
-.fp-lg-rel { width: 1px; height: 12px; background: var(--color-warm); display: inline-block; }
-.fp-chart { display: block; width: 100%; }
-.fp-chart-bar { fill: var(--color-accent); opacity: 0.32; }
+.fp-lg-rel { width: 9px; height: 8px; background: var(--color-warm-deep); clip-path: polygon(0 0, 100% 50%, 0 100%); display: inline-block; }
+/* ui/feature-activity-svg.ts: bars, then lanes for PRs and commits, flags for releases. */
+.fp-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.fp-chart-bar { fill: var(--color-accent); }
+.fp-chart-day.is-tip .fp-chart-bar { fill: var(--color-accent-hover); }
+.fp-chart-hit { fill: transparent; stroke: none; }
 .fp-chart-grid { stroke: var(--color-chart-grid); stroke-width: 1; }
+.fp-chart-lane { stroke: var(--color-hairline); stroke-width: 1; }
 .fp-chart-axis-label { fill: var(--color-ink-muted); font-family: var(--font-sans); font-size: var(--size-caption); }
 .fp-chart-di { fill: var(--color-accent); }
-.fp-chart-rel { stroke: var(--color-warm); stroke-width: 1; }
-.fp-chart-tick { stroke: var(--color-ink-subtle); stroke-width: 2; opacity: 0.55; }
+.fp-chart-pr-lbl { fill: var(--color-sage-ink); font-family: var(--font-sans); font-size: var(--size-caption); font-weight: 500; }
+.fp-chart-rel { stroke: var(--color-warm); stroke-width: 1; stroke-dasharray: 3 3; }
+.fp-chart-flag { fill: var(--color-warm-deep); }
+.fp-chart-rel-lbl { fill: var(--color-warm-deep); font-family: var(--font-sans); font-size: var(--size-caption); font-weight: 500; }
+.fp-chart-tick { fill: var(--color-ink-subtle); }
 
 /* Sparse-feature per-day breakdown (replaces the old event strip). */
 .fp-days { display: flex; flex-direction: column; gap: 12px; }
@@ -1623,6 +1630,9 @@ a.b-pill:hover { text-decoration: underline; }
 .vel-plot { position: relative; height: 180px; }
 .vel-svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .vel-grid { stroke: var(--color-hairline); stroke-width: 1; }
+/* A day's hit area spans the plot; the stretched drawing keeps the tip's outline 2px. */
+.vel-hit { fill: transparent; stroke: none; }
+.vel-bar { vector-effect: non-scaling-stroke; }
 .vel-y { position: relative; height: 180px; }
 .vel-w { display: block; height: 0; overflow: hidden; visibility: hidden; font-size: var(--size-caption); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .vel-y span, .vel-x span { position: absolute; font-size: var(--size-caption); line-height: 1; color: var(--color-ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1655,7 +1665,8 @@ a.b-pill:hover { text-decoration: underline; }
 
 /* The project's spend on its main branch that no feature claims yet. */
 .wr-unatt-text { margin: 0 0 8px; font-size: var(--size-meta); color: var(--color-ink-muted); }
-.wr-unatt .wr-unatt-spark svg { display: block; width: 100%; height: 40px; }
+/* Visible overflow: the crosshair's dot on a $0 day sits on the drawing's bottom edge. */
+.wr-unatt .wr-unatt-spark svg { display: block; width: 100%; height: 40px; overflow: visible; }
 .sp-tn { width: 3.2em; color: var(--color-ink-muted); }
 .sp-ask { min-width: 0; overflow-wrap: anywhere; }
 .sp-ask b { font-weight: 500; }
@@ -1679,6 +1690,8 @@ a.b-pill:hover { text-decoration: underline; }
 [data-kind="webSearch"] { --kc: var(--series-5); }
 .sp-kbar { display: flex; gap: 2px; height: 14px; margin: 2px 0 10px; border-radius: 4px; overflow: hidden; }
 .sp-kbar i { display: block; flex: var(--g) 1 0; min-width: 3px; background: var(--kc); }
+/* The bar clips its ends, so a segment's tip outline goes inside it. */
+.sp-kbar i.is-tip { box-shadow: inset 0 0 0 2px var(--color-ink); }
 .sp-klist { margin: 0; padding: 0; list-style: none; }
 .sp-klist li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--color-hairline); }
 .sp-klist li:first-child { border-top: 0; }

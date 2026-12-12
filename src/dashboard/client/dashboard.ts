@@ -2,6 +2,7 @@
 // activity chart, tooltips, Running now, the theme control and anomaly
 // actions. Page-specific bundles (session-trail, settings, trail-map) load
 // after this one.
+import { featureChartSvg, featureDaysHtml, featureLegendHtml, isFeatureChart } from '../ui/feature-activity-svg.js';
 import { escapeHtml } from '../ui/html.js';
 import { initChartTips } from './chart-tip.js';
 import { liftDomBands } from './palette.js';
@@ -60,24 +61,11 @@ function main(): void {
     openReceipt(e, el);
   }, true);
 
-  function featureDayMs(d: string): number { return new Date(String(d) + 'T12:00:00').getTime(); }
-  // Semver-ish compare so "v0.9.0" sorts before "v0.10.0" (lexicographic wouldn't).
-  function cmpVer(a: string, b: string): number {
-    const A = String(a).replace(/^v/, '').split('.').map(Number);
-    const B = String(b).replace(/^v/, '').split('.').map(Number);
-    for (let i = 0; i < Math.max(A.length, B.length); i++) {
-      const d = (A[i] || 0) - (B[i] || 0);
-      if (d) return d;
-    }
-    return 0;
-  }
-
-  // Adaptive cost & activity view: a full daily-cost chart with commits/PRs/
-  // releases overlaid when the feature spans enough active days, else a compact
-  // event strip for sparse features. Replaces the old cumulative "trail elevation".
-  type DailyPoint = FeatureActivityPayload['dailySeries'][number];
-  type ActivityEvent = FeatureActivityPayload['events'][number];
-
+  // Cost & activity on a feature page (ui/feature-activity-svg.ts draws it):
+  // a daily chart for five active days or more, else a list of the days. The
+  // server already drew one; the chart is drawn again at the element's real
+  // width, and again whenever that width changes. Its marks carry data-tip,
+  // so chart-tip.ts shows them on hover, tap and the arrow keys.
   function renderFeatureActivity(): void {
     const node = document.getElementById('feature-activity');
     const dataNode = document.getElementById('feature-activity-data');
@@ -85,107 +73,29 @@ function main(): void {
     let payload: FeatureActivityPayload | null;
     try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
     if (!payload || !Array.isArray(payload.dailySeries)) return;
-    const events = Array.isArray(payload.events) ? payload.events : [];
-    const activeDays = payload.activeDays || payload.dailySeries.length;
-    node.style.position = 'relative';
-    if (activeDays >= 5 && payload.dailySeries.length >= 2) {
-      renderFeatureChart(node, payload.dailySeries, events);
-    } else {
-      renderFeatureDaysList(node, payload.dailySeries, events);
-    }
+    const p: FeatureActivityPayload = { ...payload, events: Array.isArray(payload.events) ? payload.events : [] };
+    if (isFeatureChart(p)) renderFeatureChart(node, p);
+    else renderFeatureDaysList(node, p);
   }
 
-  function featureLegend(): string {
-    return '<div class="fp-strip-legend">' +
-      '<span><i class="fp-lg-commit"></i> commit</span>' +
-      '<span><i class="fp-lg-pr"></i> merged PR</span>' +
-      '<span><i class="fp-lg-rel"></i> release</span>' +
-      '</div>';
+  function renderFeatureDaysList(node: HTMLElement, p: FeatureActivityPayload): void {
+    node.innerHTML = featureDaysHtml(p);
   }
 
-  // Sparse features (few active days) collapse every event onto 1-2 x-positions,
-  // so a timeline reads as empty with markers piled at the edges. Instead show a
-  // per-day breakdown: one row per active day with a cost bar (magnitude) + that
-  // day's event summary. Shows cost, groups events sensibly, never looks broken.
-  function renderFeatureDaysList(node: HTMLElement, dailySeries: DailyPoint[], events: ActivityEvent[]): void {
-    if (!dailySeries.length) {
-      node.innerHTML = '<div class="muted" style="padding:16px">No activity in this window yet.</div>';
-      return;
-    }
-    const byDay: Record<string, { commit: number; pr: number; rel: string[] }> = {};
-    events.forEach((e) => {
-      const d = String(e.date).slice(0, 10);
-      const b = byDay[d] || (byDay[d] = { commit: 0, pr: 0, rel: [] });
-      if (e.type === 'commit') b.commit++;
-      else if (e.type === 'pr') b.pr++;
-      else if (e.type === 'release') b.rel.push(e.label);
+  function renderFeatureChart(node: HTMLElement, p: FeatureActivityPayload): void {
+    let drawnAt = 0;
+    const draw = () => {
+      const w = Math.round(node.getBoundingClientRect().width);
+      if (w <= 0 || w === drawnAt) return;
+      drawnAt = w;
+      node.innerHTML = featureChartSvg(p, w) + featureLegendHtml(p);
+    };
+    draw();
+    let frame = 0;
+    window.addEventListener('resize', () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(draw);
     });
-    const maxTotal = Math.max.apply(null, dailySeries.map((d) => d.total).concat([1]));
-    const days = dailySeries.slice().sort((a, b) => (a.date < b.date ? 1 : -1)); // newest first
-    const rows = days.map((d) => {
-      const ev = byDay[String(d.date).slice(0, 10)] || { commit: 0, pr: 0, rel: [] };
-      const w = Math.max(2, (d.total / maxTotal) * 100);
-      const parts = [];
-      if (ev.commit) parts.push(ev.commit + ' commit' + (ev.commit === 1 ? '' : 's'));
-      if (ev.pr) parts.push(ev.pr + ' PR' + (ev.pr === 1 ? '' : 's'));
-      if (ev.rel.length) {
-        const vs = ev.rel.slice().sort(cmpVer);
-        parts.push(vs.length === 1 ? vs[0] : vs[0] + '–' + vs[vs.length - 1]);
-      }
-      const summary = parts.length ? parts.join(' · ') : 'no commits or PRs';
-      return '<div class="fp-day">' +
-        '<div class="fp-day-head">' +
-          '<span class="fp-day-date">' + esc(fmtTickDate(featureDayMs(d.date))) + '</span>' +
-          '<span class="fp-day-bar"><i style="width:' + w.toFixed(1) + '%"></i></span>' +
-          '<span class="fp-day-amt">$' + Math.round(d.total) + '</span>' +
-        '</div>' +
-        '<div class="fp-day-events">' + esc(summary) + '</div>' +
-      '</div>';
-    }).join('');
-    node.innerHTML = '<div class="fp-days">' + rows + '</div>';
-  }
-
-  function renderFeatureChart(node: HTMLElement, dailySeries: DailyPoint[], events: ActivityEvent[]): void {
-    const W = node.clientWidth || 640, H = 200;
-    const pad = { l: 44, r: 12, t: 16, b: 26 };
-    const innerW = W - pad.l - pad.r, innerH = H - pad.t - pad.b;
-    const days = dailySeries.slice().sort((a, b) => (a.date < b.date ? -1 : 1));
-    const times = days.map((d) => featureDayMs(d.date));
-    let xMin = times[0]!, xMax = times[times.length - 1]!;
-    if (xMin === xMax) { xMin -= 86400000; xMax += 86400000; }
-    const yMax = Math.max.apply(null, days.map((d) => d.total).concat([1])) * 1.15;
-    const xPos = (t: number) => pad.l + ((t - xMin) / (xMax - xMin)) * innerW;
-    const yPos = (v: number) => pad.t + innerH - (v / yMax) * innerH;
-    const baseline = pad.t + innerH;
-    const bw = Math.max(3, Math.min(28, (innerW / days.length) * 0.55));
-
-    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" class="fp-chart">';
-    niceTicks(0, yMax, 4).forEach((v) => {
-      const y = yPos(v).toFixed(1);
-      svg += '<line class="fp-chart-grid" x1="' + pad.l + '" x2="' + (W - pad.r) + '" y1="' + y + '" y2="' + y + '"/>';
-      svg += '<text class="fp-chart-axis-label" x="' + (pad.l - 6) + '" y="' + (yPos(v) + 3).toFixed(1) + '" text-anchor="end">$' + Math.round(v) + '</text>';
-    });
-    niceTimeTicks(xMin, xMax, 6).forEach((t) => {
-      svg += '<text class="fp-chart-axis-label" x="' + xPos(t).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(fmtTickDate(t)) + '</text>';
-    });
-    days.forEach((d) => {
-      const x = xPos(featureDayMs(d.date)) - bw / 2;
-      const y = yPos(d.total);
-      svg += '<rect class="fp-chart-bar" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(0, baseline - y).toFixed(1) + '" rx="2"><title>' + esc(fmtTickDate(featureDayMs(d.date))) + ' · $' + d.total.toFixed(2) + '</title></rect>';
-    });
-    events.forEach((e) => {
-      const x = xPos(featureDayMs(e.date));
-      if (e.type === 'release') {
-        svg += '<line class="fp-chart-rel" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + pad.t + '" y2="' + baseline + '"><title>' + esc(e.label) + '</title></line>';
-      } else if (e.type === 'pr') {
-        const cy = pad.t + 4;
-        svg += '<rect class="fp-chart-di" x="' + (x - 4).toFixed(1) + '" y="' + (cy - 4) + '" width="8" height="8" transform="rotate(45 ' + x.toFixed(1) + ' ' + cy + ')"><title>' + esc(e.label) + '</title></rect>';
-      } else {
-        svg += '<line class="fp-chart-tick" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + (baseline - 8) + '" y2="' + baseline + '"><title>' + esc(e.label) + '</title></line>';
-      }
-    });
-    svg += '</svg>';
-    node.innerHTML = svg + featureLegend();
   }
 
   // Position a body-appended fixed tip near its target rect: centered

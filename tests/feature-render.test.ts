@@ -227,6 +227,27 @@ describe('feature page: the rail', () => {
     assert.match(html, /<script type="application\/json" id="feature-activity-data">\{"activeDays":2,/);
   });
 
+  test('cost and activity is drawn on the server: a list of days when there are few, no chart to step through', () => {
+    const html = renderFeature(baseVm());
+    assert.match(html, /<div id="feature-activity" data-feature-activity style="width:100%"><div class="fp-days">/);
+    assert.match(html, /<span class="fp-day-date">Aug 1<\/span>/);
+    assert.doesNotMatch(html, /data-chart/);
+  });
+
+  test('five active days or more: the chart, a labelled group the keyboard steps through, its PRs opening their pages', () => {
+    const days = ['2026-08-01', '2026-08-02', '2026-08-04', '2026-08-05', '2026-08-07'];
+    const html = renderFeature(baseVm({
+      activeDays: 5,
+      dailySeries: days.map((date, i) => ({ date, total: 10 + i, commits: 0, prs: 0 })),
+      events: [{ date: '2026-08-07', type: 'pr', label: '#71 Budgets everywhere', url: 'u71', repo: 'o/r', number: 71, usd: 30 }],
+    }), { days: 30 });
+    assert.match(html, /<div id="feature-activity" data-feature-activity data-chart role="group" aria-label="Daily cost and activity: \$60 over 5 active days; 1 PR merged\." style="width:100%"><svg class="fp-chart" /);
+    assert.match(html, /data-tip="[^"]*&quot;href&quot;:&quot;\/pr\/o\/r\/71\?feature=feat-x&amp;days=30&quot;/);
+    assert.match(html, /<div class="fp-strip-legend"><span><i class="fp-lg-pr"><\/i> 1 merged PR<\/span><\/div>/);
+    assert.match(html, /"featureKey":"feat-x","days":30\}/);
+    assert.doesNotMatch(html, /<title>/);
+  });
+
   test('topics: five rows at most, the rest as Other; none, no card', () => {
     const clusters = Array.from({ length: 8 }, (_, i) => ({ name: `topic-${i}`, sessionIds: [], sessionCount: 1, totalUsd: 100 - i * 10 }));
     const html = renderFeature(baseVm({ clusters }));
@@ -257,7 +278,7 @@ test('every class the page draws has a rule in the stylesheet', () => {
   const html = vms.flatMap((vm) => tabs.map((tab) => renderFeature(vm, { days: 30, tab, findings: { items: [finding()], active: 1, fresh: 1 } }))).join('');
   const classes = new Set([...html.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)));
   // States styled as `.parent .state`, and hooks for scripts and the rail card.
-  const styledElsewhere = new Set(['done', 'now', 'todo', 'step', 'up', 'down', 'k', 'swatch--striped', 'g', 'hv', 'hv-unfetched', 'hv-unrecorded', 'hv-inferred', 'find-card']);
+  const styledElsewhere = new Set(['done', 'now', 'todo', 'step', 'up', 'down', 'k', 'swatch--striped', 'g', 'hv', 'hv-unfetched', 'hv-unrecorded', 'hv-inferred', 'find-card', 'fp-day']);
   const missing = [...classes].filter((c) => !styledElsewhere.has(c) && !new RegExp(`\\.${c.replace(/[-]/g, '\\-')}(?![\\w-])`).test(css));
   assert.deepEqual(missing, []);
 });

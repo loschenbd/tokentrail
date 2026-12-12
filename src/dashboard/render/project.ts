@@ -2,6 +2,7 @@ import type { ProjectDetailVM } from '../data/project.js';
 import type { BranchLifecycle } from '../data/branches.js';
 import type { RailFindings } from '../data/today-rail.js';
 import { shadeForFeature } from '../lib/feature-colors.js';
+import { isoDayLong } from '../ui/day-label.js';
 import { money } from '../ui/day-trail-svg.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
 import { COMMIT_LIST_NOTE, commitList, monthDay } from './commit-list.js';
@@ -219,7 +220,10 @@ function featuresSheet(vm: ProjectDetailVM): SafeHtml {
     const rawName = f.featureName || f.featureKey;
     const name = rawName.length > 40 ? `${rawName.slice(0, 39)}…` : rawName;
     const st = FEATURE_STATUS[f.status] ?? FEATURE_STATUS.opened;
-    return html`<a class="pfeat-row" href="${featureHref(f.featureKey, vm)}"${f.provenance?.inferred ? null : html` title="${rawName}"`}>
+    // The row says its name, spend and share already; a title adds the name
+    // only when it's been shortened. (No tip on the bar: it would add nothing.)
+    const title = name !== rawName && !f.provenance?.inferred ? html` title="${rawName}"` : null;
+    return html`<a class="pfeat-row" href="${featureHref(f.featureKey, vm)}"${title}>
   <span class="pfeat-rank">${i + 1}</span>
   <span class="pfeat-name"><span class="${`pfeat-status pfeat-status-${f.status}`}" title="${st.label}" aria-label="${st.label}">${st.glyph}</span>${f.provenance?.inferred ? raw(inferred(escapeText(name), f.provenance.how, { inLink: true })) : name}</span>
   <span class="pfeat-meta">${f.sessionCount} sess · last ${monthDay(f.lastActive)}</span>
@@ -324,18 +328,19 @@ function prsSheet(v: ProjectPageView): SafeHtml {
 function unattributed(vm: ProjectDetailVM): SafeHtml | null {
   const u = vm.unattributed;
   if (!u) return null;
-  // A muted grey line, not the project's hue: reconciling, not spend.
+  // A muted grey line, not the project's hue: reconciling, not spend. Its
+  // crosshair steps the days; the group around it is what the keyboard reaches.
   const svg = renderSparkline({
     points: u.sparkline.map((p) => ({ date: p.date, totalUsd: p.usd })),
     color: 'var(--color-stripe-fg)',
     width: 220,
     height: 40,
-    ariaLabel: 'Unattributed cost by day',
+    tip: (p) => ({ h: isoDayLong(p.date), rows: [[money(p.totalUsd), 'not on a feature']] }),
   });
   return html`<section class="card wr-unatt" aria-labelledby="unatt-h">
   <div class="rail-h"><h2 class="label" id="unatt-h">Not on a feature yet</h2><span class="rail-aside">${money(u.totalUsd)}</span></div>
   <p class="wr-unatt-text">Spend on the main branch that no feature claims yet. <code>infer-mainline</code> sorts it into features.</p>
-  <div class="wr-unatt-spark">${raw(svg)}</div>
+  <div class="wr-unatt-spark" data-chart role="group" aria-label="Not on a feature yet, by day">${raw(svg)}</div>
   <button class="unatt-cta" type="button" data-project-cta>Run <code>tokentrail infer-mainline</code></button>
   <div class="unatt-cta-status" role="status" aria-live="polite" hidden></div>
 </section>`;

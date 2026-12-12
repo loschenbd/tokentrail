@@ -5,6 +5,7 @@ import { projectTab, renderProject, SHEET_ROWS, type ProjectPageView, type Proje
 import type { ProjectDetailVM } from '../src/dashboard/data/project.js';
 import type { BranchGraphVM } from '../src/dashboard/data/branches.js';
 import type { RailFinding } from '../src/dashboard/data/today-rail.js';
+import { parseCross } from '../src/dashboard/ui/chart-tip.js';
 
 // A fictional project throughout: nothing here is anyone's real spend.
 function baseVm(over: Partial<ProjectDetailVM> = {}): ProjectDetailVM {
@@ -125,7 +126,8 @@ describe('project page: masthead, figures and daily cost', () => {
   test('daily cost: the chart, and each week against the one before it', () => {
     const html = page();
     assert.match(html, /<h2 class="label" id="vel-h">Daily cost<\/h2><span class="rail-aside">last 30 days<\/span>/);
-    assert.match(html, /<div class="vel" role="img" aria-label="Daily cost, last 30 days/);
+    assert.match(html, /<div class="vel" data-chart role="group" aria-label="Daily cost, last 30 days/);
+    assert.equal((html.match(/<g class="vel-day" data-tip=/g) ?? []).length, 10, 'a tip a day with spend');
     assert.match(html, /<div class="vel-week"><dt>This week<\/dt><dd><b>\$210<\/b> <span class="vel-delta"><span class="up">up 40%<\/span> on last week \(\$150\)<\/span><\/dd><\/div>/);
     // The week before last spent $45, but on one day: two figures, no percentage.
     assert.match(html, /<div class="vel-week"><dt>Last week<\/dt><dd><b>\$150<\/b> <span class="vel-delta">\$45 the week before<\/span><\/dd><\/div>/);
@@ -268,6 +270,38 @@ describe('project page: the rail', () => {
     assert.match(html, /<button class="unatt-cta" type="button" data-project-cta>Run <code>tokentrail infer-mainline<\/code><\/button>/);
     assert.match(html, /style="stroke:var\(--color-stripe-fg\)"/);
   });
+
+  test('its line is a chart: a crosshair that steps the days, each saying its day and its spend', () => {
+    const html = page({ unattributed: { totalUsd: 42, sparkline: [{ date: '2026-06-20', usd: 30 }, { date: '2026-06-21', usd: 0 }, { date: '2026-06-22', usd: 12 }], topFeatures: [] } });
+    assert.match(html, /<div class="wr-unatt-spark" data-chart role="group" aria-label="Not on a feature yet, by day"><svg /);
+    const m = /<svg [^>]*data-cross="([^"]*)"/.exec(html.slice(html.indexOf('wr-unatt-spark')));
+    assert.ok(m, 'the sparkline carries its crosshair');
+    const cross = parseCross(m[1]!.replace(/&quot;/g, '"').replace(/&amp;/g, '&'))!;
+    assert.deepEqual(cross.pts.map((p) => p[2]), [
+      { h: 'Sat, Jun 20', rows: [['$30', 'not on a feature']] },
+      { h: 'Sun, Jun 21', rows: [['$0', 'not on a feature']] },
+      { h: 'Mon, Jun 22', rows: [['$12', 'not on a feature']] },
+    ]);
+    const xs = cross.pts.map((p) => p[0]);
+    assert.ok(xs.every((x, i) => i === 0 || x > xs[i - 1]!), 'left to right');
+  });
+});
+
+describe('project page: bars that say it all already', () => {
+  test('a feature row names its feature in a title only when the name is shortened', () => {
+    const long = 'A feature whose name runs well past forty characters';
+    const html = page({ features: [{ ...baseVm().features[0]!, featureName: long }, baseVm().features[1]!] });
+    assert.match(html, new RegExp(`<a class="pfeat-row" href="/feature/offline-maps\\?days=30" title="${long}">`));
+    assert.match(html, /<a class="pfeat-row" href="\/feature\/saved-searches\?days=30">/);
+  });
+
+  test('feature and branch bars carry no tips: the row already says the name, the spend and the share', () => {
+    for (const [tab, start] of [['features', 'class="pfeat-list"'], ['branches', 'class="bwork"']] as const) {
+      const html = page({ branchGraph }, { tab });
+      assert.ok(html.includes(start), tab);
+      assert.doesNotMatch(html.slice(html.indexOf(start)), /data-tip=|data-chart/, tab);
+    }
+  });
 });
 
 test('every class the page draws has a rule in the stylesheet', () => {
@@ -280,7 +314,7 @@ test('every class the page draws has a rule in the stylesheet', () => {
   const html = vms.flatMap((vm) => tabs.map((tab) => renderProject({ vm, tab, all: false, findings: { items: [finding()], active: 1, fresh: 1 } }))).join('');
   const classes = new Set([...html.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)));
   // States styled as `.parent .state`, and hooks for scripts and the rail card.
-  const styledElsewhere = new Set(['up', 'down', 'k', 'r', 'idle', 'project-page', 'find-card', 'tail-toggle-label', 'tail-toggle-caret', 'bwork-open', 'bwork-merged', 'bwork-stale', 'pfeat-status-opened', 'pfeat-status-closed', 'pfeat-status-stale']);
+  const styledElsewhere = new Set(['up', 'down', 'k', 'r', 'idle', 'project-page', 'find-card', 'tail-toggle-label', 'tail-toggle-caret', 'bwork-open', 'bwork-merged', 'bwork-stale', 'pfeat-status-opened', 'pfeat-status-closed', 'pfeat-status-stale', 'vel-day']);
   const missing = [...classes].filter((c) => !styledElsewhere.has(c) && !new RegExp(`\\.${c.replace(/[-]/g, '\\-')}(?![\\w-])`).test(css));
   assert.deepEqual(missing, []);
 });

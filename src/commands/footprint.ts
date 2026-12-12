@@ -14,11 +14,13 @@ import { MENUBAR_APP_BINARY, MENUBAR_APP_SRC_REL } from './init.js';
 import { sandboxEnv } from './smoke.js';
 import { runningVersion } from './self-update.js';
 
-// `tokentrail footprint`: two daemons on the demo's made-up ledger, each in
-// its own temporary folder like the smoke test's, one with nothing writing
-// and one with a session adding a turn each minute. Each answers a poll a
-// minute, as the menu-bar app asks. /usr/bin/time counts their CPU with
-// their rollup children's; ps samples their memory. Exits 1 over budget.
+// `tokentrail footprint`: three daemons, each in its own temporary folder
+// like the smoke test's. Two run on the demo's made-up ledger, one with
+// nothing writing and one with a session adding a turn each minute. The
+// third runs on a made-up history the size of a heavy user's, also with a
+// turn each minute, so a rollup that redoes the whole ledger shows. Each answers
+// a poll a minute, as the menu-bar app asks. /usr/bin/time counts their CPU
+// with their rollup children's; ps samples their memory. Exits 1 over budget.
 //
 // With --app, a copy of the menu-bar app runs beside the idle daemon and
 // polls it through a proxy that counts. The copy has its own bundle id, so
@@ -66,8 +68,12 @@ function freePort(): Promise<number> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** A sandbox holding the demo's transcripts, read and rolled up as the CLI would. */
-async function buildSandbox(dir: string, cli: string[]): Promise<Record<string, string>> {
+/**
+ * A sandbox holding the demo's transcripts, read and rolled up as the CLI
+ * would. With `history`, the ledger also holds the large made-up history
+ * (LARGE_HISTORY), written before the read.
+ */
+async function buildSandbox(dir: string, cli: string[], history = false): Promise<Record<string, string>> {
   const env = sandboxEnv(dir);
   const live = resolve((await import('../lib/tracker-db-path.js')).resolveTrackerDbPath());
   if (resolve(env.TRACKER_DB_PATH!) === live) throw new Error('The footprint run would open your live ledger.');
@@ -85,10 +91,24 @@ async function buildSandbox(dir: string, cli: string[]): Promise<Record<string, 
     seed.close();
   }
   const childEnv = childEnvFor(env);
-  for (const args of [['ingest'], ['rollup', '--no-cluster']]) {
+  const run = (args: string[]) => {
     const r = spawnSync(process.execPath, [...cli, ...args], { env: childEnv, encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`${args[0]} failed: ${(r.stderr || '').trim().split('\n').pop()}`);
+  };
+  if (history) {
+    // Before the read: its work-unit refresh then names the history's
+    // branches as it would, and the daemon starts with nothing to rename.
+    const { seedLargeHistory } = await import('../demo/large-ledger.js');
+    const ledger = new Database(env.TRACKER_DB_PATH!);
+    try {
+      runMigrations(ledger);
+      seedLargeHistory(ledger);
+    } finally {
+      ledger.close();
+    }
   }
+  run(['ingest']);
+  run(['rollup', '--no-cluster']);
   return env;
 }
 
@@ -129,15 +149,14 @@ function turnAppender(claudeDir: string): () => void {
 }
 
 /**
- * One daemon for `ms`, under /usr/bin/time, polled each minute. `beside`
- * starts once the daemon answers, with its port, its sandbox and the time
- * left: the menu-bar app's copy runs there.
+ * One daemon for `ms` on a built sandbox, under /usr/bin/time, polled each
+ * minute. `beside` starts once the daemon answers, with its port, its
+ * sandbox and the time left: the menu-bar app's copy runs there.
  */
 async function runDaemon(
-  phase: FootprintPhase, dir: string, cli: string[], ms: number,
+  phase: FootprintPhase, dir: string, env: Record<string, string>, cli: string[], ms: number,
   beside?: (port: number, env: Record<string, string>, msLeft: number) => void,
 ): Promise<FootprintRun> {
-  const env = await buildSandbox(dir, cli);
   const port = await freePort();
   const childEnv = childEnvFor({ ...env, TOKENTRAIL_PORT: String(port) });
   const timeOut = join(dir, 'time.txt');
@@ -160,7 +179,7 @@ async function runDaemon(
   }
   const rss: number[] = [];
   const polls = { ok: 0, failed: 0, slowestMs: 0 };
-  const append = phase === 'active' ? turnAppender(env.CLAUDE_CONFIG_DIR!) : null;
+  const append = phase === 'idle' ? null : turnAppender(env.CLAUDE_CONFIG_DIR!);
   const end = started + ms;
   let nextPoll = started + 3_000;
   let nextSample = started;
@@ -386,11 +405,19 @@ export async function runFootprint(opts: { minutes?: number; keep?: boolean; app
   const cli = [...process.execArgv, process.argv[1]!];
   const pending: { app?: Promise<AppFootprintRun> } = {};
   try {
-    // Side by side: each daemon's CPU is its own, whatever runs beside it.
-    // The app's copy polls the idle daemon, as it polls yours.
-    const runs = await Promise.all((['idle', 'active'] as const).map((phase) => {
+    // Every sandbox first: this process drives each daemon's polls and
+    // samples, and the large history takes it seconds to write.
+    const phases = ['idle', 'active', 'large'] as const;
+    const envs: Record<string, string>[] = [];
+    for (const phase of phases) {
       const d = join(dir, phase);
       mkdirSync(d, { recursive: true });
+      envs.push(await buildSandbox(d, cli, phase === 'large'));
+    }
+    // Then side by side: each daemon's CPU is its own, whatever runs beside it.
+    // The app's copy polls the idle daemon, as it polls yours.
+    const runs = await Promise.all(phases.map((phase, i) => {
+      const d = join(dir, phase);
       const beside = phase === 'idle' && opts.app
         ? (port: number, env: Record<string, string>, msLeft: number) => {
           const appDir = join(dir, 'app');
@@ -399,7 +426,7 @@ export async function runFootprint(opts: { minutes?: number; keep?: boolean; app
             .catch((e: unknown) => appProblem(e instanceof Error ? e.message : String(e)));
         }
         : undefined;
-      return runDaemon(phase, d, cli, minutes * 60_000, beside);
+      return runDaemon(phase, d, envs[i]!, cli, minutes * 60_000, beside);
     }));
     const checks = runs.flatMap((r) => judgeFootprint(r));
     let app: AppFootprintRun | undefined;
@@ -425,6 +452,7 @@ export function appProblem(problem: string): AppFootprintRun {
 const LABEL: Record<FootprintCheck['id'], string> = {
   'idle-cpu': 'Idle CPU', 'idle-memory': 'Idle memory', 'idle-polls': 'Idle polls',
   'active-cpu': 'Active CPU', 'active-memory': 'Active memory', 'active-polls': 'Active polls',
+  'large-cpu': 'Large-ledger CPU', 'large-memory': 'Large-ledger memory', 'large-polls': 'Large-ledger polls',
   'app-cpu': 'App CPU', 'app-memory': 'App memory', 'app-polls': 'App polls',
 };
 

@@ -47,6 +47,10 @@ describe('the budget', () => {
     assert.equal(status(judgeFootprint(run({ cpuS: 1.4 })), 'idle-cpu'), 'fail');
     assert.equal(status(judgeFootprint(run({ phase: 'active', cpuS: 1.4 })), 'active-cpu'), 'ok');
     assert.equal(status(judgeFootprint(run({ phase: 'active', cpuS: 5.6 })), 'active-cpu'), 'fail');
+    // The large history writes as the active run does, and is held to its limit.
+    assert.equal(status(judgeFootprint(run({ phase: 'large', cpuS: 5.5 })), 'large-cpu'), 'ok');
+    assert.equal(status(judgeFootprint(run({ phase: 'large', cpuS: 5.6 })), 'large-cpu'), 'fail');
+    assert.deepEqual(judgeFootprint(run({ phase: 'large' })).map((x) => x.id), ['large-cpu', 'large-memory', 'large-polls']);
     assert.equal(status(judgeFootprint(run({ startCpuS: 30 })), 'idle-cpu'), 'ok', 'starting is reported, not judged');
     assert.equal(status(judgeFootprint(run({ wallS: 0 })), 'idle-cpu'), 'fail', 'no time measured is no answer');
     assert.equal(FOOTPRINT_BUDGET.idleCpuPct, 0.5);

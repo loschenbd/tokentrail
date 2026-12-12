@@ -522,7 +522,7 @@ tokentrail ingest      # Load new usage events into the local ledger.
 tokentrail cursor      # Track Cursor AI usage (local lines, plus cloud account spend when it's on).
 tokentrail copilot     # Ingest GitHub Copilot CLI usage into the ledger.
 tokentrail enrich      # Pull PR metadata for branches we've seen.
-tokentrail rollup      # Aggregate events into daily feature rollups.
+tokentrail rollup      # Aggregate events into daily feature rollups (the dates changed since the last; --full for every date).
 tokentrail report      # Follow token usage across recent work.
 tokentrail sessions    # List sessions by cost to scan for attribution.
 tokentrail agents      # What subagents and Workflow runs cost beside the main thread.
@@ -1259,20 +1259,24 @@ The daemon is meant to go unnoticed. Its budget:
 |---|---|---|
 | CPU, nothing writing | 0.5% of one core | 0.10% |
 | CPU, a session adding a turn each minute | 2% of one core | 0.36% |
-| Memory | 150 MB | 81 MB at most, 66 MB after five minutes |
-| Answering the app's poll | 1 second | 40 ms at the slowest |
+| The same, on a year of history (378,000 calls) | 2% of one core | 1.12% |
+| Memory | 150 MB | 81 MB at most, 66 MB after five minutes; 98 MB at most on the year of history |
+| Answering the app's poll | 1 second | 40 ms at the slowest; 91 ms on the year of history |
 
-`tokentrail footprint` measured these on the demo's made-up ledger, on an
-M1 Max. It starts two daemons side by side in temporary folders, offline,
-and runs each for five minutes. One has nothing writing. The other has a
-session adding a turn each minute, so it reads and rolls up as it would while
-you work. Each is asked for Today once a minute, as the menu-bar app asks.
-CPU counts the daemon's rollup children and leaves out its first 25 seconds,
-which go to starting up. The command exits 1 over budget, and a release
-reaches the tap only within it.
+`tokentrail footprint` measured these on made-up data, on an M1 Max. It
+starts three daemons side by side in temporary folders, offline, and runs
+each for five minutes. Two have the demo's ledger. One of those has nothing
+writing; the other has a session adding a turn each minute, so it reads and
+rolls up as it would while you work. The third has the same session writing
+into a made-up year of heavy use, so a rollup that redid every date of the
+ledger on each turn would show: one that did read 2.39% there. Each daemon
+is asked for Today once a minute, as the menu-bar app asks. CPU counts the
+daemon's rollup children and leaves out its first 25 seconds, which go to
+starting up. The command exits 1 over budget, and a release reaches the tap
+only within it.
 
 ```bash
-tokentrail footprint             # about five minutes
+tokentrail footprint             # about six minutes: writing the year of history comes first
 tokentrail footprint --json
 ```
 
@@ -1281,7 +1285,9 @@ second of CPU once, early on and after that 25-second mark. A shorter run
 spreads that over less time: a one-minute run read 0.74% idle, where five
 minutes read 0.10%.
 
-A ledger with years of history holds more in memory than the demo's.
+The rollup redoes only the dates that changed since the last one, and every
+date at least once an hour; `tokentrail rollup --full` rebuilds every date
+now. Your own ledger can still hold more in memory than the made-up ones.
 `tokentrail doctor` shows your own daemon's figures under Footprint: its memory
 now and its CPU over the last ten minutes, its rollups included. The daemon
 adds them to `status.json` as `footprint`.

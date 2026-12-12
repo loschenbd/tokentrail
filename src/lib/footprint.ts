@@ -13,7 +13,7 @@
 export const FOOTPRINT_BUDGET = {
   /** Average CPU, rollup children and start-up included, with nothing writing. */
   idleCpuPct: 0.5,
-  /** The same while a session adds a turn each minute. */
+  /** The same while a session adds a turn each minute, on the demo ledger or the large history. */
   activeCpuPct: 2,
   /** The daemon's resident memory at its largest. */
   rssMb: 150,
@@ -25,7 +25,12 @@ export const FOOTPRINT_BUDGET = {
   appRssMb: 150,
 } as const;
 
-export type FootprintPhase = 'idle' | 'active';
+/**
+ * idle: the demo ledger, nothing writing. active: the demo ledger, a turn
+ * each minute. large: a ~190,000-call history (LARGE_HISTORY), a turn each
+ * minute; held to the active limit.
+ */
+export type FootprintPhase = 'idle' | 'active' | 'large';
 
 export type FootprintRun = {
   phase: FootprintPhase;

@@ -88,6 +88,9 @@ describe('chart tips: which mark is meant', () => {
     const boxes = [box(0, 0, 100, 100), box(40, 40, 50, 50)];
     assert.equal(nearestBox(boxes, 10, 10, 12), 0);
     assert.equal(nearestBox(boxes, 45, 45, 12), 1);
+    // The smaller wins even when the bigger one's centre is nearer: a PR's
+    // tall mark (diamond, stem and label) over a ring.
+    assert.equal(nearestBox([box(0, 0, 100, 100), box(60, 40, 90, 60)], 62, 50, 12), 1);
   });
 
   test('near a mark counts, up to the reach; past it nothing does', () => {

@@ -275,6 +275,20 @@ describe('tokentrail smoke, run for real', () => {
     assert.deepEqual(readdirSync(w.tmp).filter((n) => n.startsWith('tokentrail-smoke-')), [], 'its temporary folder is gone');
   });
 
+  test('--record keeps the answer in the real ledger for trail health, and adds nothing else', async () => {
+    const w = world({ hookLogDir: 'env' });
+    const r = await smoke(w, ['--record', '--app', fakeApp(VERSION), '--statusline-budget', '30000']);
+    assert.equal(r.code, 0, r.stderr + r.stdout);
+    assert.match(r.stdout, /Every check passed\.\nRecorded for trail health\.\n$/);
+    const db = new Database(join(w.live, 'tracker.db'), { readonly: true });
+    const meta = Object.fromEntries((db.prepare(`SELECT key, value FROM app_meta`).all() as Array<{ key: string; value: string }>).map((m) => [m.key, m.value]));
+    const calls = (db.prepare(`SELECT COUNT(*) AS n FROM usage_events`).get() as { n: number }).n;
+    db.close();
+    const kept = JSON.parse(meta.upgrade_smoke!) as { version: string; ok: boolean; failed: unknown[] };
+    assert.deepEqual([kept.version, kept.ok, kept.failed], [VERSION, true, []]);
+    assert.equal(calls, 0, 'none of the made-up calls reach it');
+  });
+
   test('a failing check exits 1 and says which', async () => {
     // No $TRACKER_LOG_DIR this time: the hook log under the home folder is the real one.
     const w = world({ hookLogDir: 'home' });

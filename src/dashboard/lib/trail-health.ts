@@ -6,13 +6,14 @@
 
 import type { GithubHealth, NotionSync, PrLookup } from '../../lib/enrichment-state.js';
 import { failureWords, type LookupFailure } from '../../lib/lookup-failure.js';
+import type { UpgradeReadings } from '../../lib/upgrade-check.js';
 
 export type TrailHealthState =
-  | 'ok' | 'behind' | 'stalled' | 'demo' | 'enrich-failing' | 'sync-failing' | 'unpriced';
+  | 'ok' | 'behind' | 'stalled' | 'demo' | 'enrich-failing' | 'sync-failing' | 'unpriced' | 'upgrade-failing';
 
 export type IssueId =
   | 'capture-stalled' | 'github-failing' | 'github-token-missing' | 'enrichment-behind'
-  | 'notion-failing' | 'unpriced-models';
+  | 'notion-failing' | 'unpriced-models' | 'upgrade-check-failed' | 'upgrade-backup-failed';
 
 export type UnpricedModel = {
   model: string;
@@ -51,6 +52,8 @@ export type LedgerReadings = {
   github: GithubHealth | null;
   notion: NotionSync | null;
   unpriced: UnpricedModel[];
+  /** The backup and the smoke test after the last upgrade. */
+  upgrade?: UpgradeReadings;
 };
 
 export type FreshnessReadings = {
@@ -242,18 +245,56 @@ function unpricedIssue(l: LedgerReadings): TrailIssue | null {
   };
 }
 
+/**
+ * What went wrong at the last upgrade, while that version is the one
+ * running: the smoke test failed, or the ledger couldn't be copied first. A
+ * newer version replaces both answers, so neither outlives its upgrade.
+ */
+function upgradeIssues(u: UpgradeReadings | undefined): TrailIssue[] {
+  if (!u) return [];
+  const out: TrailIssue[] = [];
+  const s = u.smoke;
+  if (s && s.version === u.running && !s.ok) {
+    const [first, ...more] = s.failed;
+    const what = first ? `${first.label}: ${first.detail}` : 'a check failed.';
+    const also = more.length > 0 ? ` Also: ${more.map((f) => f.label).join(', ')}.` : '';
+    out.push({
+      id: 'upgrade-check-failed',
+      state: 'upgrade-failing',
+      level: 'warn',
+      label: 'Upgrade check failed',
+      detail: `After the upgrade to ${s.version}, the smoke test failed. ${what}${also}`,
+      fix: 'Run `tokentrail smoke` to see each check, then `tokentrail smoke --record` once it passes. The ledger from before the upgrade is in its backups folder; `tokentrail doctor` shows where.',
+    });
+  }
+  const b = u.backup;
+  if (b && b.version === u.running && b.error) {
+    out.push({
+      id: 'upgrade-backup-failed',
+      state: 'upgrade-failing',
+      level: 'warn',
+      label: `No backup before ${b.version}`,
+      detail: `The ledger couldn't be copied before ${b.version} first opened it: ${b.error}`,
+      fix: 'Check the disk has room for a copy of the ledger. The next upgrade tries again.',
+    });
+  }
+  return out;
+}
+
 /** What the ledger says is wrong, without this process's readings: for `tokentrail doctor` when no daemon writes a status. */
 export function ledgerIssues(l: LedgerReadings, now: number): TrailIssue[] {
-  return [githubIssue(l, now), notionIssue(l, now), unpricedIssue(l)].filter((i): i is TrailIssue => i !== null);
+  return [...upgradeIssues(l.upgrade), githubIssue(l, now), notionIssue(l, now), unpricedIssue(l)]
+    .filter((i): i is TrailIssue => i !== null);
 }
 
 export function trailHealth(r: FreshnessReadings, now: number, ledger?: LedgerReadings): TrailHealth {
   const fromLedger = ledger ? ledgerIssues(ledger, now) : [];
   const issues = [
     captureIssue(r, now),
+    ...fromLedger.filter((i) => i.state === 'upgrade-failing'),
     ...fromLedger.filter((i) => i.state === 'enrich-failing'),
     behindIssue(r, now),
-    ...fromLedger.filter((i) => i.state !== 'enrich-failing'),
+    ...fromLedger.filter((i) => i.state !== 'enrich-failing' && i.state !== 'upgrade-failing'),
   ].filter((i): i is TrailIssue => i !== null);
   const [worst, ...rest] = issues;
   if (worst) {

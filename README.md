@@ -1174,6 +1174,35 @@ after an upgrade:
 tokentrail smoke
 ```
 
+Each upgrade is checked on your Mac too:
+
+- **The ledger is copied first.** Before a newer version first opens the
+  ledger, it's copied to `backups/tracker.before-<version>.db` beside it, as
+  the older version left it. A large ledger takes about half a second. The
+  two newest copies are kept, and `tokentrail doctor` shows where they are.
+- **The daemon runs the smoke.** A minute after the daemon starts on a new
+  version, it runs `tokentrail smoke` once. A failed check, or a copy that
+  couldn't be made, shows in trail health: the dot, the menu bar and
+  `tokentrail doctor`. Once the cause is fixed, `tokentrail smoke --record`
+  checks again and replaces the answer.
+- **The app and the daemon compare versions.** When the menu-bar app is a
+  different version from the daemon, its panel says so and what to do.
+
+Putting a backup back is a manual step for now. Quit Claude Code first,
+since its statusline opens the ledger. Then stop the daemon, set the current
+ledger aside with its `-wal` and `-shm` files, and copy the backup in:
+
+```bash
+launchctl bootout gui/$(id -u)/com.tokentrail.daemon
+cd "<the folder holding backups/>"    # tokentrail doctor shows the backup's path
+for f in tracker.db tracker.db-wal tracker.db-shm; do [ -e "$f" ] && mv "$f" "${f/tracker.db/tracker.replaced.db}"; done
+cp backups/tracker.before-0.25.0.db tracker.db
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tokentrail.daemon.plist
+```
+
+The installed version opens it next and migrates it again, copying it first
+as before.
+
 `brew upgrade` updates Tokentrail only while Homebrew trusts its formula, and
 Homebrew keeps that trust per macOS account. An install from before Homebrew 6
 may not be trusted. Then `brew outdated` and `brew upgrade` skip it without

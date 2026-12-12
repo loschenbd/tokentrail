@@ -26,6 +26,7 @@ import { _setSettingsDirForTest } from '../src/lib/settings.js';
 import { LEDGER_READ_EVERY_MS, currentHealth } from '../src/dashboard/freshen.js';
 import { formatStatusline, parseStatuslineInput, type StatuslineData } from '../src/lib/statusline.js';
 import { renderStatusline, type StatuslineDeps } from '../src/commands/statusline.js';
+import { packageVersion } from '../src/lib/version.js';
 
 // The shared status file: the daemon writes what trail health says, and the
 // menu bar, the statusline and `tokentrail doctor` read it, so all three
@@ -163,6 +164,7 @@ describe('ledger readings', () => {
       github: { failure: null, tokenSeenAt: iso(T0) },
       notion: { at: iso(T0), pushed: 2, failure: null },
       unpriced: [],
+      upgrade: { running: packageVersion(), backup: null, smoke: null },
     });
   });
 });

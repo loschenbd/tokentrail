@@ -198,13 +198,14 @@ describe('daemon start: skill links', () => {
   test('a relink failure never stops the daemon', () => {
     assert.equal(relinkSkills((() => { throw new Error('EACCES'); }) as never, BREW_ROOT, yes), 0);
   });
-  test('followInstalledVersion relinks at start, after the app refresh', async () => {
+  test('followInstalledVersion relinks at start, after the app refresh, then schedules the smoke', async () => {
     const order: string[] = [];
     await followInstalledVersion(async () => {}, {
       refreshApp: async () => { order.push('app'); return 'current'; },
       relink: () => { order.push('relink'); return 0; },
+      smoke: () => { order.push('smoke'); },
       watch: (() => { order.push('watch'); return { check: () => false, stop: () => {} }; }) as never,
     });
-    assert.deepEqual(order, ['app', 'relink', 'watch']);
+    assert.deepEqual(order, ['app', 'relink', 'smoke', 'watch']);
   });
 });

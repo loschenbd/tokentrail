@@ -334,7 +334,8 @@ program
   .option('--app <path>', 'Check this menu-bar app (default: the one this install built)')
   .option('--statusline-budget <ms>', 'Longest a statusline run may take (default 1000)')
   .option('--keep', 'Keep the temporary folder')
-  .action(async (opts: { json?: boolean; app?: string; statuslineBudget?: string; keep?: boolean }) => {
+  .option('--record', "Keep this answer for trail health, in place of the daemon's check after the last upgrade")
+  .action(async (opts: { json?: boolean; app?: string; statuslineBudget?: string; keep?: boolean; record?: boolean }) => {
     const { runSmokeCommand } = await import('./commands/smoke.js');
     await runSmokeCommand(opts);
   });

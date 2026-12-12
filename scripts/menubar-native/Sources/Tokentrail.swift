@@ -295,6 +295,8 @@ struct TrailIssue: Decodable, Identifiable {
 struct TrailStatus: Decodable {
     let schema: String
     let writtenAt: String
+    /// The daemon's version, for the handshake below; null when it couldn't tell.
+    let version: String?
     let state: String
     let label: String
     let issues: [TrailIssue]
@@ -328,6 +330,34 @@ enum StatusFile {
     static func read(now: Date = Date()) -> TrailStatus? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return decode(data, now: now)
+    }
+
+    /// This app's own version, from its Info.plist.
+    static var appVersion: String? {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    }
+
+    /// The handshake: an issue when this app and the daemon that wrote the
+    /// status are different versions. After an upgrade the daemon replaces
+    /// and reopens the app within a minute, so one that stays means the swap
+    /// didn't happen, or this app was never reopened.
+    static func versionIssue(app: String?, daemon: String?) -> TrailIssue? {
+        guard let app, let daemon, !app.isEmpty, !daemon.isEmpty, app != daemon else { return nil }
+        let older = app.compare(daemon, options: .numeric) == .orderedAscending
+        return TrailIssue(
+            id: "app-version",
+            level: "warn",
+            label: "App and daemon differ",
+            detail: "This app is \(app); the daemon is \(daemon).",
+            fix: older
+                ? "Quit Tokentrail from this menu and open it again from ~/Applications. If it stays, run `tokentrail init`."
+                : "The daemon restarts onto a new install within a minute. If it stays, run `tokentrail doctor`."
+        )
+    }
+
+    /// What the panel lists: the daemon's issues, then the handshake's.
+    static func panelIssues(_ s: TrailStatus, app: String?) -> [TrailIssue] {
+        s.issues + [versionIssue(app: app, daemon: s.version)].compactMap { $0 }
     }
 
     /// The panel's colours for a level: the budget's warn and over tints.
@@ -1094,7 +1124,7 @@ struct PanelView: View {
     // clips at the panel edges, not inside an outer pad.
     private var scrollBody: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let s = store.trail, !s.issues.isEmpty {
+            if let s = store.trail, !StatusFile.panelIssues(s, app: StatusFile.appVersion).isEmpty {
                 trailHealthView(s)
                 Divider()
             }
@@ -1549,7 +1579,7 @@ struct PanelView: View {
     // can be selected to copy.
     private func trailHealthView(_ s: TrailStatus) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(s.issues) { i in
+            ForEach(StatusFile.panelIssues(s, app: StatusFile.appVersion)) { i in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Circle().fill(StatusFile.tint(i.level)).frame(width: 7, height: 7)
@@ -1794,8 +1824,9 @@ enum Main {
         check(grown.count == 200 && grown.last == "m99", "capped as it grows, newest kept")
 
         // status.json: shown while fresh; stale, another schema or garbage is nothing.
-        func status(_ writtenAt: String, schema: String = "tokentrail.status.v1") -> Data {
-            Data(("{\"schema\":\"\(schema)\",\"writtenAt\":\"\(writtenAt)\",\"pid\":1,\"version\":null," +
+        func status(_ writtenAt: String, schema: String = "tokentrail.status.v1", version: String? = nil) -> Data {
+            let v = version.map { "\"\($0)\"" } ?? "null"
+            return Data(("{\"schema\":\"\(schema)\",\"writtenAt\":\"\(writtenAt)\",\"pid\":1,\"version\":\(v)," +
                 "\"state\":\"stalled\",\"label\":\"Capture stalled\",\"detail\":\"d\"," +
                 "\"issues\":[{\"id\":\"capture-stalled\",\"state\":\"stalled\",\"level\":\"bad\"," +
                 "\"label\":\"Capture stalled\",\"detail\":\"d\"}]}").utf8)
@@ -1809,6 +1840,24 @@ enum Main {
         check(StatusFile.decode(status(stamp), now: written + 15 * 60 + 1) == nil, "stale after a quarter hour")
         check(StatusFile.decode(status(stamp, schema: "tokentrail.status.v2"), now: written) == nil, "another schema")
         check(StatusFile.decode(Data("{not json".utf8), now: written) == nil, "garbage")
+
+        // The handshake: this app against the daemon that wrote the status.
+        check(StatusFile.versionIssue(app: "0.25.0", daemon: "0.25.0") == nil, "same version, no issue")
+        check(StatusFile.versionIssue(app: "0.25.0", daemon: nil) == nil, "a daemon that can't tell, no issue")
+        check(StatusFile.versionIssue(app: nil, daemon: "0.25.0") == nil, "an app that can't tell, no issue")
+        let behind = StatusFile.versionIssue(app: "0.24.1", daemon: "0.25.0")
+        check(behind?.detail == "This app is 0.24.1; the daemon is 0.25.0." && behind?.level == "warn"
+              && behind?.fix?.contains("open it again") == true, "an app behind the daemon: reopen it")
+        check(StatusFile.versionIssue(app: "0.9.0", daemon: "0.10.0")?.fix?.contains("open it again") == true,
+              "versions compare by number, not as text")
+        check(StatusFile.versionIssue(app: "0.26.0", daemon: "0.25.0")?.fix?.contains("tokentrail doctor") == true,
+              "a daemon behind the app: doctor")
+        let shaken = StatusFile.decode(status(stamp, version: "0.25.0"), now: written)
+        check(shaken?.version == "0.25.0", "the daemon's version decodes")
+        check(shaken.map { StatusFile.panelIssues($0, app: "0.24.1").map(\.id) } == ["capture-stalled", "app-version"],
+              "the panel lists the daemon's issues, then the handshake's")
+        check(shaken.map { StatusFile.panelIssues($0, app: "0.25.0").map(\.id) } == ["capture-stalled"],
+              "and nothing extra when they agree")
         FileHandle.standardError.write("selftest-notifications OK\n".data(using: .utf8)!)
         exit(0)
     }

@@ -1137,17 +1137,27 @@ receipt:
   top; the time it was active, and its pauses over 5 minutes; its turns and
   subagent runs; the share of input read from the cache; and its cache
   rebuilds, with what rewriting a lapsed cache cost.
-- Its trail is the cost of each call over the session's time. A session over
-  600 calls is summed by minute. Idle stretches over 2 hours collapse to a ┆┆
-  mark that shows the real gap when you hover or tap it, and **Wall clock**
-  switches to real time. A ↻ marks each cache rebuild just after the pause
-  that caused it, with the inferred cause and what the rebuild cost. Lanes
-  under the chart show subagent and Workflow runs, commits and merged PRs.
+- **How the cost built up** charts it turn by turn: the running total above,
+  with a ◆ for each commit and a mark for each merged PR, and each turn's
+  cost below, stacked by token kind. An idle gap over 5 minutes folds to a
+  narrow break with its length over it, and a turn whose cache had lapsed is
+  marked rebuilt. Subagent and Workflow runs sit in a lane underneath. Hover
+  a turn, tap it, or step through with **J** and **K** to see what you asked,
+  what it cost by kind and the total after it; click it or press Enter for
+  its calls. On a phone it keeps each turn's cost, since the figures already
+  give the total. **Show as a table** opens the turns in order.
 - Three tabs sit below it. **Turns** lists each prompt you typed with the
   calls after it, up to the next prompt, costliest first or in order, with the
   subagent runs it started; a turn's cost opens just its calls. **Calls**
-  lists every call oldest first: the time, the model, and which subagent made
-  each one, with the four token kinds and the cost. **Attribution** says how
+  opens on the session's trail, the cost of each call over its time. A
+  session over 600 calls is summed by minute. Idle stretches over 2 hours
+  collapse to a ┆┆ mark that shows the real gap when you hover or tap it,
+  and **Wall clock** switches to real time. A ↻ marks each cache rebuild
+  just after the pause that caused it, with the inferred cause and what the
+  rebuild cost, and lanes under it show subagent and Workflow runs, commits
+  and merged PRs. Under the trail, every call oldest first: the time, the
+  model, and which subagent made each one, with the four token kinds and
+  the cost. **Attribution** says how
   the session's spend was attributed (below). A session opened from a
   feature, project or PR opens on Calls and shows only the calls that count
   toward it, adding up to the number you clicked, with a link to all of them.

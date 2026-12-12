@@ -130,6 +130,34 @@ describe('session page data', () => {
     for (const x of t) assert.ok(Math.abs(Object.values(x.kinds).reduce((a, b) => a + b, 0) - x.usd) < 0.02);
   });
 
+  test('turns on one time line: when each began and ended, the idle before it, the total after it', () => {
+    const t = page.turns!;
+    // A turn begins at its prompt and ends at its last call.
+    assert.deepEqual(t.map((x) => [x.startMs - T0, x.endMs - T0]), [[-2 * S, 2 * MIN], [3 * MIN, 4 * MIN], [40 * MIN, 41 * MIN]]);
+    // A minute between turns is no gap; 36 minutes is.
+    assert.deepEqual(t.map((x) => x.idleMs), [null, null, 36 * MIN]);
+    assert.deepEqual(t.map((x) => x.afterUsd), [1.25, 1.65, 3.35]);
+    assert.equal(t[t.length - 1]!.afterUsd, page.figures.usd, 'the running total ends at the cost');
+    assert.deepEqual(t.map((x) => x.unsplitUsd), [0, 0, 0]);
+  });
+
+  test('a turn’s rebuild: why the cache went, what was written, and what the writes cost', () => {
+    const t = page.turns!;
+    assert.equal(t[0]!.rebuild, null, 'the first call writes the cache by necessity');
+    const r = t[2]!.rebuild!;
+    assert.equal(r.cause, 'idle_short');
+    assert.equal(r.gapMs, 36 * MIN + 5 * S);
+    assert.equal(r.tokens, 125_000);
+    assert.ok(Math.abs(r.usd - page.figures.lapsedUsd) < 0.01, 'its writes are the lapsed cost');
+  });
+
+  test('commits count toward the turn they were made in; an open PR is no merge', () => {
+    assert.deepEqual(page.turns!.map((x) => x.commits), [0, 1, 1]);
+    assert.deepEqual(page.merges, []);
+    assert.deepEqual(page.runs, [{ from: 0, to: 0, kind: 'Explore', count: 1, calls: 1, usd: 0.05 }]);
+    assert.deepEqual(pageOf(db, 's-bare').runs, [], 'no turns, no runs across them');
+  });
+
   test('head, track and what it counted toward', () => {
     assert.equal(page.head.aiTitle, 'Offline map tiles');
     assert.equal(page.head.prompt, PROMPT);
@@ -278,9 +306,13 @@ describe('session page render', () => {
     const css = readFileSync(new URL('../src/dashboard/static/dashboard.css', import.meta.url), 'utf8');
     const html = SESSION_TABS.map((tab) => renderSessionPage(view(db, { tab }))).join('');
     const classes = new Set([...html.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)));
-    // States styled as `.parent .state` or `.pill.idle`, and the calls list's
-    // hook for tests and scripts.
-    const styledElsewhere = new Set(['done', 'now', 'todo', 'step', 'idle', 'up', 'k', 'r', 'rc-calls-card']);
+    // States styled as `.parent .state` or `.pill.idle`, and hooks for tests
+    // and scripts: the calls list, and the turn chart's box, its focus
+    // layers and the notes its script shows.
+    const styledElsewhere = new Set([
+      'done', 'now', 'todo', 'step', 'idle', 'up', 'k', 'r', 'rc-calls-card',
+      'tc-chart', 'tc-wash', 'tc-focus', 'tc-js',
+    ]);
     const missing = [...classes].filter((c) => !styledElsewhere.has(c) && !new RegExp(`\\.${c.replace(/[-]/g, '\\-')}(?![\\w-])`).test(css));
     assert.deepEqual(missing, []);
   });
@@ -322,7 +354,30 @@ describe('GET /session/:id', () => {
       assert.match(res.body, /<title>Offline map tiles · Receipt · Tokentrail<\/title>/);
       const crumbs = res.body.match(/<nav class="crumbs"[\s\S]*?<\/nav>/)?.[0] ?? '';
       assert.match(crumbs, /<li><a href="\/spend(\?days=\d+)?">Spend<\/a><\/li><li><a href="\/project\/[^"]+">atlas<\/a><\/li><li><a href="\/feature\/[^"]+">[^<]+<\/a><\/li><li aria-current="page">Session<\/li>/);
-      assert.ok(res.body.indexOf('id="session-trail"') < res.body.indexOf('id="detail"'), 'the trail sits above the tabs');
+      const chart = res.body.indexOf('id="turn-chart"');
+      assert.ok(chart > 0 && chart < res.body.indexOf('id="detail"'), 'the turn chart sits above the tabs');
+      assert.ok(!res.body.includes('id="session-trail"'), 'the calls’ trail waits for the Calls sheet');
+    });
+  });
+
+  test('the turn chart on every sheet; the calls’ trail, and its script, in the Calls sheet alone', async () => {
+    await withServer(async (app) => {
+      const script = (body: string, name: string) => new RegExp(`<script[^>]+src="[^"]*/${name}\\.js"`).test(body);
+      const turns = (await app.inject({ url: '/session/s-page' })).body;
+      assert.ok(script(turns, 'turn-chart') && !script(turns, 'session-trail'));
+      assert.match(turns, /<script type="application\/json" id="turn-chart-data">/);
+      const callsTab = (await app.inject({ url: '/session/s-page?tab=calls' })).body;
+      assert.ok(script(callsTab, 'turn-chart') && script(callsTab, 'session-trail'));
+      const sheet = callsTab.slice(callsTab.indexOf('<div class="fsheet">'));
+      assert.match(sheet, /^<div class="fsheet"><div class="card st-card">/, 'the trail opens the Calls sheet');
+      assert.ok(callsTab.indexOf('id="turn-chart"') < callsTab.indexOf('id="detail"'));
+      const attribution = (await app.inject({ url: '/session/s-page?tab=attribution' })).body;
+      assert.ok(!attribution.includes('id="session-trail"') && !script(attribution, 'session-trail'));
+      // No prompts on record: no turns to chart; the page opens on its calls, trail and all.
+      const bare = (await app.inject({ url: '/session/s-bare' })).body;
+      assert.equal(current(bare), 'Calls');
+      assert.ok(!bare.includes('id="turn-chart"') && !script(bare, 'turn-chart'));
+      assert.ok(bare.includes('id="session-trail"') && script(bare, 'session-trail'));
     });
   });
 

@@ -278,8 +278,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const whole = vm.filter ? buildSessionReceipt(db, req.params.id, {}, { page: 1 })! : vm;
     const page = buildSessionPage(db, whole, { hidden: hiddenProjectPatterns(), muted: mutedAnomalyKinds() });
     if (!page) return notFound(reply, opts.defaultDays, 'No session with this id is in the ledger.');
-    const trail = buildSessionTrail(db, req.params.id);
     const tab = sessionTab(q.tab, page, Boolean(vm.filter));
+    // The calls' trail lives in the Calls sheet; the turn chart above the tabs.
+    const trail = tab === 'calls' ? buildSessionTrail(db, req.params.id) : null;
+    const scripts = [...(page.turns?.length ? ['turn-chart.js'] : []), ...(trail ? ['session-trail.js'] : [])];
     const name = shortTitle(sessionTitle(page) ?? sessionName(vm.title, vm.copilot), 60);
     // Spend › project › feature › this session, each step that has a page of its own.
     const crumbs: Crumb[] = [spendCrumb(opts.defaultDays)];
@@ -298,7 +300,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       all: q.all === '1',
       trail: trail ? renderSessionTrail(trail, { filtered: Boolean(vm.filter) }) : '',
     });
-    return receiptPage(reply, name, body, crumbs, trail ? ['session-trail.js'] : []);
+    return receiptPage(reply, name, body, crumbs, scripts);
   });
 
   app.get<{ Params: { id: string; eventId: string } }>('/session/:id/call/:eventId', async (req, reply) => {

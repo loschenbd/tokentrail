@@ -3,6 +3,7 @@ import { isFeatureBranch, type PriceBasis } from '../../lib/attribution.js';
 import { getConfig } from '../../lib/config.js';
 import { loadRateBook } from '../../db/model-rates.js';
 import type { CostedRow } from '../../db/reprice.js';
+import type { RebuildCause } from '../../services/context-costs.js';
 import { bucketProject } from '../lib/project-bucket.js';
 import { eventsVisiblePredicate, hiddenFeatureKeys } from '../lib/hidden-projects.js';
 import type { SessionReceiptVM } from './receipt.js';
@@ -75,13 +76,32 @@ export type SessionTurn = {
   tokensIn: number;
   tokensOut: number;
   cacheHit: number | null;
-  /** The turn's cost by kind of token, where the rate card splits it. */
+  /** The turn's cost by kind of token, where the rate card splits it… */
   kinds: Record<TokenKind, number>;
+  /** …and the cost of its calls the rate card doesn't split. */
+  unsplitUsd: number;
   /** Rebuilds in the turn, and the gap before the first one that followed a pause. */
   rebuilds: number;
   lapsedGapMs: number | null;
   agents: TurnAgent[];
+  /** When it began (its prompt, else its first call) and its last call, ms. */
+  startMs: number;
+  endMs: number;
+  /** The idle time before it, when past the 5-minute cache. */
+  idleMs: number | null;
+  /** The running total once it ended. */
+  afterUsd: number;
+  /** The cache written again in it: why (the first time), and the writes' tokens and cost. */
+  rebuild: { cause: RebuildCause; gapMs: number | null; tokens: number; usd: number } | null;
+  /** Commits made while it ran. */
+  commits: number;
 };
+
+/** Subagent or Workflow runs of one kind over the same turns (positions in `turns`). */
+export type TurnRun = { from: number; to: number; kind: string; count: number; calls: number; usd: number };
+
+/** A PR merged during the session, or after it: at the turn it followed (a position in `turns`). */
+export type TurnMerge = { turn: number; number: number; title: string | null; at: string };
 
 export type SessionTrack = {
   /** The feature branch most of the cost ran on. */
@@ -115,6 +135,9 @@ export type SessionPageVM = {
   track: SessionTrack | null;
   /** Null when the session's prompts aren't on record. */
   turns: SessionTurn[] | null;
+  /** With turns on record: the runs across them, and the merges they led to. */
+  runs: TurnRun[];
+  merges: TurnMerge[];
   kinds: { rows: KindRow[]; unsplitUsd: number; totalUsd: number };
   counted: CountedToward | null;
   findings: RailFindings;
@@ -162,9 +185,11 @@ export function buildSessionPage(
   const lapsedAt = new Map(rebuilds.filter((b) => b.cause === 'idle_short' || b.cause === 'idle_long').map((b) => [b.index, b.gapMs]));
   const lapsedUsd = [...lapsedAt.keys()].reduce((a, i) => a + (splits[i]?.cacheWrite ?? 0), 0);
 
-  // Turns.
+  // Turns, the runs across them, and the commits and merges they led to.
   const prompts = loadPrompts(db, id);
-  const turns = prompts.length > 0 ? buildTurns(db, id, rows, callMs, splits, prompts, rebuilds.map((b) => b.index), lapsedAt) : null;
+  const built = prompts.length > 0 ? buildTurns(db, id, rows, callMs, splits, prompts, rebuilds, lapsedAt) : null;
+  const turns = built?.turns ?? null;
+  const merges = turns ? placeEvents(db, id, turns) : [];
 
   // Figures.
   const usd = rows.reduce((a, r) => a + r.usd, 0);
@@ -218,6 +243,8 @@ export function buildSessionPage(
     figures,
     track: trackOf(db, id, rows),
     turns,
+    runs: built?.runs ?? [],
+    merges,
     kinds: { rows: kindRows(kinds), unsplitUsd: round2(kinds.unsplitUsd), totalUsd: round2(usd) },
     counted,
     findings: buildRailFindings(db, { hidden: opts.hidden, now: opts.now, muted: opts.muted, sessionId: id }),
@@ -231,24 +258,29 @@ function buildTurns(
   callMs: readonly number[],
   splits: ReadonlyArray<Record<TokenKind, number> | null>,
   prompts: ReturnType<typeof loadPrompts>,
-  rebuildIdx: readonly number[],
+  rebuilds: ReadonlyArray<{ index: number; cause: string; gapMs: number | null }>,
   lapsedAt: ReadonlyMap<number, number | null>
-): SessionTurn[] {
+): { turns: SessionTurn[]; runs: TurnRun[] } {
   const { spans, turnOfCall } = indexTurns(prompts, callMs);
-  const byN = new Map<number, SessionTurn & { runs: Map<string, TurnAgent>; read: number }>();
-  for (const s of spans) {
+  type Building = SessionTurn & { runs: Map<string, TurnAgent>; read: number; pos: number };
+  const byN = new Map<number, Building>();
+  spans.forEach((s, pos) => {
     byN.set(s.n, {
       n: s.n, at: s.prompt?.at ?? null, prompt: s.prompt?.prompt ?? null,
       calls: 0, usd: 0, tokensIn: 0, tokensOut: 0, cacheHit: null,
-      kinds: { cacheRead: 0, cacheWrite: 0, output: 0, input: 0, webSearch: 0 },
-      rebuilds: 0, lapsedGapMs: null, agents: [], runs: new Map(), read: 0,
+      kinds: { cacheRead: 0, cacheWrite: 0, output: 0, input: 0, webSearch: 0 }, unsplitUsd: 0,
+      rebuilds: 0, lapsedGapMs: null, agents: [],
+      startMs: s.prompt?.atMs ?? Infinity, endMs: -Infinity, idleMs: null, afterUsd: 0, rebuild: null, commits: 0,
+      runs: new Map(), read: 0, pos,
     });
-  }
+  });
+  // Runs across turns: one subagent, or one Workflow, from its first turn to its last.
+  const across = new Map<string, { from: number; to: number; kind: string; calls: number; usd: number }>();
   const briefs = new Map(
     (db.prepare(`SELECT agent_id AS id, COALESCE(description, skill) AS brief FROM agents WHERE session_id = ?`).all(sessionId) as Array<{ id: string; brief: string | null }>)
       .map((a) => [a.id, a.brief])
   );
-  const rebuildSet = new Set(rebuildIdx);
+  const rebuildAt = new Map(rebuilds.map((b) => [b.index, b]));
   rows.forEach((r, i) => {
     const t = byN.get(turnOfCall[i]!)!;
     t.calls++;
@@ -256,9 +288,18 @@ function buildTurns(
     t.tokensIn += r.input_tokens + r.cache_read_tokens + r.cache_write_tokens;
     t.tokensOut += r.output_tokens;
     t.read += r.cache_read_tokens;
+    t.startMs = Math.min(t.startMs, callMs[i]!);
+    t.endMs = Math.max(t.endMs, callMs[i]!);
     const split = splits[i];
     if (split) for (const k of TOKEN_KINDS) t.kinds[k] += split[k];
-    if (rebuildSet.has(i)) t.rebuilds++;
+    else t.unsplitUsd += r.usd;
+    const rebuilt = rebuildAt.get(i);
+    if (rebuilt) {
+      t.rebuilds++;
+      t.rebuild ??= { cause: rebuilt.cause as RebuildCause, gapMs: rebuilt.gapMs, tokens: 0, usd: 0 };
+      t.rebuild.tokens += r.cache_write_tokens;
+      t.rebuild.usd += split?.cacheWrite ?? 0;
+    }
     if (lapsedAt.has(i) && t.lapsedGapMs === null) t.lapsedGapMs = lapsedAt.get(i) ?? null;
     if (r.agent_id) {
       const key = r.workflow_id ? `wf:${r.workflow_id}` : `ag:${r.agent_id}`;
@@ -271,15 +312,71 @@ function buildTurns(
       }
       run.calls++;
       run.usd += r.usd;
+      const span = across.get(key) ?? { from: t.pos, to: t.pos, kind: r.workflow_id ? 'Workflow' : (r.agent_type ?? 'general'), calls: 0, usd: 0 };
+      span.from = Math.min(span.from, t.pos);
+      span.to = Math.max(span.to, t.pos);
+      span.calls++;
+      span.usd += r.usd;
+      across.set(key, span);
     }
   });
-  return [...byN.values()].map(({ runs, read, ...t }) => ({
-    ...t,
-    usd: round2(t.usd),
-    cacheHit: t.tokensIn > 0 ? read / t.tokensIn : null,
-    kinds: Object.fromEntries(TOKEN_KINDS.map((k) => [k, round2(t.kinds[k])])) as Record<TokenKind, number>,
-    agents: [...runs.values()].map((a) => ({ ...a, usd: round2(a.usd) })).sort((a, b) => b.usd - a.usd),
-  }));
+
+  // In time order: the running total, and the idle time before each turn.
+  let total = 0;
+  let prevEnd: number | null = null;
+  const turns = [...byN.values()].map(({ runs, read, pos: _pos, ...t }): SessionTurn => {
+    total += t.usd;
+    const idle = prevEnd !== null ? t.startMs - prevEnd : 0;
+    prevEnd = t.endMs;
+    return {
+      ...t,
+      usd: round2(t.usd),
+      cacheHit: t.tokensIn > 0 ? read / t.tokensIn : null,
+      kinds: Object.fromEntries(TOKEN_KINDS.map((k) => [k, round2(t.kinds[k])])) as Record<TokenKind, number>,
+      unsplitUsd: round2(t.unsplitUsd),
+      agents: [...runs.values()].map((a) => ({ ...a, usd: round2(a.usd) })).sort((a, b) => b.usd - a.usd),
+      idleMs: idle > PAUSE_MS ? idle : null,
+      afterUsd: round2(total),
+      rebuild: t.rebuild ? { ...t.rebuild, usd: round2(t.rebuild.usd) } : null,
+    };
+  });
+
+  // Runs of one kind over the same turns read as one: "Explore ×3".
+  const grouped = new Map<string, TurnRun>();
+  for (const s of across.values()) {
+    const key = `${s.from}\u0000${s.to}\u0000${s.kind}`;
+    const g = grouped.get(key) ?? { from: s.from, to: s.to, kind: s.kind, count: 0, calls: 0, usd: 0 };
+    g.count++;
+    g.calls += s.calls;
+    g.usd += s.usd;
+    grouped.set(key, g);
+  }
+  const runs = [...grouped.values()]
+    .map((g) => ({ ...g, usd: round2(g.usd) }))
+    .sort((a, b) => a.from - b.from || a.to - b.to || b.usd - a.usd);
+  return { turns, runs };
+}
+
+/**
+ * Each commit counts toward the turn it was made in; each merge is placed at
+ * the turn it followed. Either is at the latest turn begun at or before it,
+ * and one before the first turn is at the first.
+ */
+function placeEvents(db: DatabaseType.Database, id: string, turns: SessionTurn[]): TurnMerge[] {
+  const at = (iso: string): number => {
+    const ms = Date.parse(iso);
+    let pos = 0;
+    for (let i = 0; i < turns.length; i++) if (turns[i]!.startMs <= ms) pos = i;
+    return pos;
+  };
+  const commits = db
+    .prepare(`SELECT authored_at AS at FROM session_commits WHERE session_id = ? AND authored_at IS NOT NULL`)
+    .all(id) as Array<{ at: string }>;
+  for (const c of commits) if (Number.isFinite(Date.parse(c.at))) turns[at(c.at)]!.commits++;
+  const prs = db
+    .prepare(`SELECT pr_number AS number, pr_title AS title, merged_at AS at FROM session_prs WHERE session_id = ? AND merged_at IS NOT NULL ORDER BY merged_at, pr_number`)
+    .all(id) as Array<{ number: number; title: string | null; at: string }>;
+  return prs.filter((p) => Number.isFinite(Date.parse(p.at))).map((p) => ({ turn: at(p.at), number: p.number, title: p.title, at: p.at }));
 }
 
 /**

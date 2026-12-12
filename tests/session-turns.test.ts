@@ -223,8 +223,11 @@ describe('who may read your prompts', () => {
 
   test('the modules that read them are used by the dashboard alone', () => {
     const users = naming(/from '[^']*session-(turns|page)\.js'/);
+    // render/turn-chart.ts puts the start of each prompt in the turn chart's
+    // card, on the same session page.
     assert.deepEqual(users, [
-      'dashboard/data/receipt.ts', 'dashboard/data/session-page.ts', 'dashboard/render/session-page.ts', 'dashboard/server.ts',
+      'dashboard/data/receipt.ts', 'dashboard/data/session-page.ts', 'dashboard/render/session-page.ts',
+      'dashboard/render/turn-chart.ts', 'dashboard/server.ts',
     ]);
     for (const f of users) assert.match(f, /^dashboard\//, `${f} reads the stored prompts`);
   });

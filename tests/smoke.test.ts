@@ -329,7 +329,7 @@ describe('the release workflow', () => {
       'node dist/src/index.js smoke --app scripts/menubar-native/dist/Tokentrail.app',
     ]) assert.ok(runs.includes(step), `gate runs: ${step}`);
     assert.ok(runs.indexOf('bash scripts/menubar-native/build.sh') < runs.findIndex((r) => r?.includes(' smoke ')), 'the app is built before the smoke checks it');
-    assert.ok(runs.includes('node dist/src/index.js footprint --minutes 5'), 'gate runs the footprint');
+    assert.ok(runs.includes('node dist/src/index.js footprint --minutes 5 --app scripts/menubar-native/dist/Tokentrail.app'), 'gate runs the footprint, the built app included');
     assert.ok(runs.findIndex((r) => r?.includes(' smoke ')) < runs.findIndex((r) => r?.includes(' footprint ')), 'after the smoke, which is quicker to fail');
     assert.match(gate, /tag \$GITHUB_REF_NAME but package\.json says/);
   });

@@ -1,13 +1,16 @@
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { platform, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { envelope } from '../lib/output-format.js';
+import { pkgRoot } from '../lib/pkg-root.js';
 import {
-  FOOTPRINT_BUDGET, cpuSeconds, judgeFootprint, parseTimeReport,
-  type FootprintCheck, type FootprintPhase, type FootprintRun,
+  APP_DRILL, FOOTPRINT_BUDGET, appIdleMarkMs, cpuSeconds, judgeAppFootprint, judgeFootprint, parseDrillLog, parseTimeReport,
+  type AppFootprintRun, type FootprintCheck, type FootprintPhase, type FootprintRun,
 } from '../lib/footprint.js';
+import { MENUBAR_APP_BINARY, MENUBAR_APP_SRC_REL } from './init.js';
 import { sandboxEnv } from './smoke.js';
 import { runningVersion } from './self-update.js';
 
@@ -16,6 +19,11 @@ import { runningVersion } from './self-update.js';
 // and one with a session adding a turn each minute. Each answers a poll a
 // minute, as the menu-bar app asks. /usr/bin/time counts their CPU with
 // their rollup children's; ps samples their memory. Exits 1 over budget.
+//
+// With --app, a copy of the menu-bar app runs beside the idle daemon and
+// polls it through a proxy that counts. The copy has its own bundle id, so
+// its preferences stay apart from the real app's (and are deleted after),
+// posts no notifications, and opens and closes its panel a few times.
 
 export const TIME_BIN = '/usr/bin/time';
 const POLL_EVERY_MS = 60_000;
@@ -32,8 +40,13 @@ export type FootprintResult = {
   minutes: number;
   budget: typeof FOOTPRINT_BUDGET;
   runs: FootprintRun[];
+  /** The menu-bar app's copy, when --app asked for it. */
+  app?: AppFootprintRun;
   checks: FootprintCheck[];
 };
+
+/** The app run needs the drill and a stretch of idle after it. */
+export const APP_MIN_MINUTES = 3;
 
 /** Within budget when every check is. */
 export function footprintPassed(checks: FootprintCheck[]): boolean {
@@ -115,8 +128,15 @@ function turnAppender(claudeDir: string): () => void {
   };
 }
 
-/** One daemon for `ms`, under /usr/bin/time, polled each minute. */
-async function runDaemon(phase: FootprintPhase, dir: string, cli: string[], ms: number): Promise<FootprintRun> {
+/**
+ * One daemon for `ms`, under /usr/bin/time, polled each minute. `beside`
+ * starts once the daemon answers, with its port, its sandbox and the time
+ * left: the menu-bar app's copy runs there.
+ */
+async function runDaemon(
+  phase: FootprintPhase, dir: string, cli: string[], ms: number,
+  beside?: (port: number, env: Record<string, string>, msLeft: number) => void,
+): Promise<FootprintRun> {
   const env = await buildSandbox(dir, cli);
   const port = await freePort();
   const childEnv = childEnvFor({ ...env, TOKENTRAIL_PORT: String(port) });
@@ -170,6 +190,11 @@ async function runDaemon(phase: FootprintPhase, dir: string, cli: string[], ms: 
       }
       polls.slowestMs = Math.max(polls.slowestMs, Date.now() - t0);
       nextPoll += POLL_EVERY_MS;
+      if (beside && polls.ok > 0) {
+        // It answers: the app may start, and stop a few seconds before it does.
+        beside(port, env, end - Date.now() - 3_000);
+        beside = undefined;
+      }
     }
     if (append && now >= nextTurn) {
       append();
@@ -196,35 +221,216 @@ async function runDaemon(phase: FootprintPhase, dir: string, cli: string[], ms: 
   };
 }
 
+/** The copy's bundle ids end in this, and only such a domain is ever deleted. */
+export const APP_COPY_SUFFIX = '.footprint';
+
+type Run = (cmd: string, args: string[]) => { status: number | null; stdout: string; stderr: string };
+const runTool: Run = (cmd, args) => {
+  const r = spawnSync(cmd, args, { encoding: 'utf8' });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+};
+
+/**
+ * A copy of the app in `dir` under its own bundle id, signed again (ad hoc,
+ * as the build signs it) since the Info.plist changed. The original is untouched.
+ */
+export function isolateApp(src: string, dir: string, run: Run = runTool): { app: string; bundleId: string } {
+  const app = join(dir, 'Tokentrail.app');
+  cpSync(src, app, { recursive: true, verbatimSymlinks: true });
+  const plist = join(app, 'Contents', 'Info.plist');
+  const id = run('plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', plist]).stdout.trim();
+  if (!id) throw new Error(`${src} has no bundle identifier in its Info.plist.`);
+  const bundleId = `${id}${APP_COPY_SUFFIX}`;
+  const set = run('plutil', ['-replace', 'CFBundleIdentifier', '-string', bundleId, plist]);
+  if (set.status !== 0) throw new Error(`Couldn't give the app's copy its own bundle id: ${set.stderr.trim()}`);
+  const sign = run('codesign', ['--force', '--deep', '--sign', '-', app]);
+  if (sign.status !== 0) throw new Error(`Couldn't sign the app's copy: ${sign.stderr.trim()}`);
+  return { app, bundleId };
+}
+
+/** Deletes the copy's preferences. Refuses any domain that isn't a copy's. */
+export function forgetAppCopy(bundleId: string, run: Run = runTool): void {
+  if (!bundleId.endsWith(APP_COPY_SUFFIX)) throw new Error(`Not a footprint copy's bundle id: ${bundleId}`);
+  run('defaults', ['delete', bundleId]);
+}
+
+/** Forwards to the daemon and counts the requests for Today, and the ones that failed. */
+export async function countingProxy(daemonPort: number): Promise<{ port: number; polls: { made: number; failed: number }; close: () => Promise<void> }> {
+  const polls = { made: 0, failed: 0 };
+  const server = createHttpServer((req, res) => {
+    const today = (req.url ?? '').startsWith('/api/today');
+    if (today) polls.made += 1;
+    void (async () => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${daemonPort}${req.url ?? '/'}`, { method: req.method, signal: AbortSignal.timeout(5_000) });
+        const body = Buffer.from(await r.arrayBuffer());
+        if (today && !r.ok) polls.failed += 1;
+        const headers: Record<string, string> = { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream' };
+        const uid = r.headers.get('x-tokentrail-uid');
+        if (uid) headers['x-tokentrail-uid'] = uid;
+        res.writeHead(r.status, headers).end(body);
+      } catch {
+        if (today) polls.failed += 1;
+        res.writeHead(502).end();
+      }
+    })();
+  });
+  await new Promise<void>((ok, fail) => {
+    server.once('error', fail);
+    server.listen(0, '127.0.0.1', () => ok());
+  });
+  const port = (server.address() as { port: number }).port;
+  return {
+    port, polls,
+    close: () => new Promise<void>((ok) => {
+      server.closeAllConnections();
+      server.close(() => ok());
+    }),
+  };
+}
+
+/**
+ * The app's copy for `ms` beside the idle daemon: CPU from launch, through
+ * the panel drill, then idle; memory sampled; polls counted at the proxy.
+ */
+async function runApp(o: { src: string; dir: string; env: Record<string, string>; daemonPort: number; ms: number }): Promise<AppFootprintRun> {
+  const { app, bundleId } = isolateApp(o.src, o.dir);
+  const proxy = await countingProxy(o.daemonPort);
+  const log = join(o.dir, 'drill.log');
+  const timeOut = join(o.dir, 'time-app.txt');
+  const env: NodeJS.ProcessEnv = {
+    ...childEnvFor(o.env),
+    TT_DASHBOARD_URL: `http://127.0.0.1:${proxy.port}`,
+    TT_NOTIFICATIONS: 'off',
+    TT_FOOTPRINT_PANEL: String(APP_DRILL.openings),
+    TT_FOOTPRINT_LOG: log,
+  };
+  const idleAt = appIdleMarkMs();
+  const started = Date.now();
+  const timed = spawn(TIME_BIN, ['-l', '-o', timeOut, join(app, 'Contents', 'MacOS', MENUBAR_APP_BINARY)], { env, stdio: 'ignore' });
+  let quit = false;
+  const exited = new Promise<void>((r) => timed.on('exit', () => { quit = true; r(); }));
+  const result = (over: Partial<AppFootprintRun>): AppFootprintRun => ({
+    startCpuS: 0, drillCpuS: 0, wallS: 0, cpuS: 0, rssMaxMb: 0, rssEndMb: 0,
+    ranS: +((Date.now() - started) / 1000).toFixed(1),
+    panel: { asked: APP_DRILL.openings, opened: 0 }, polls: { ...proxy.polls }, problem: null, ...over,
+  });
+  try {
+    let pid: number | null = null;
+    for (let i = 0; i < 100 && !pid && !quit; i++) {
+      await sleep(100);
+      try {
+        pid = Number(execFileSync('pgrep', ['-P', String(timed.pid)], { encoding: 'utf8' }).trim().split('\n')[0]) || null;
+      } catch { /* not started yet */ }
+    }
+    if (!pid) {
+      timed.kill('SIGKILL');
+      return result({ problem: "the app's copy didn't start" });
+    }
+    const cpuNow = () => cpuSeconds(execFileSync('ps', ['-o', 'time=', '-p', String(pid)], { encoding: 'utf8' }));
+    const rss: number[] = [];
+    let launchMark: number | null = null;
+    let idleMark: { at: number; cpuS: number } | null = null;
+    let nextSample = started;
+    const end = started + o.ms;
+    while (Date.now() < end && !quit) {
+      const now = Date.now();
+      try {
+        if (launchMark === null && now >= started + MARK_MS) launchMark = cpuNow();
+        if (!idleMark && now >= started + idleAt) idleMark = { at: now, cpuS: cpuNow() };
+        if (now >= nextSample) {
+          rss.push(Number(execFileSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8' }).trim()) / 1024);
+          nextSample += SAMPLE_EVERY_MS;
+        }
+      } catch { /* it quit between two looks: handled below */ }
+      await sleep(250);
+    }
+    if (quit) return result({ problem: `the app's copy quit after ${Math.round((Date.now() - started) / 1000)} s`, rssMaxMb: Math.max(0, ...rss) });
+    process.kill(pid, 'SIGTERM');
+    const stop = setTimeout(() => timed.kill('SIGKILL'), 10_000);
+    await exited;
+    clearTimeout(stop);
+    const report = existsSync(timeOut) ? parseTimeReport(readFileSync(timeOut, 'utf8')) : null;
+    if (!report) return result({ problem: `no CPU report from ${TIME_BIN} for the app` });
+    if (launchMark === null || !idleMark) {
+      return result({ problem: `the app ran ${Math.round(o.ms / 1000)} s, too short for its drill and an idle stretch after it` });
+    }
+    const drill = parseDrillLog(existsSync(log) ? readFileSync(log, 'utf8') : '');
+    return result({
+      startCpuS: +launchMark.toFixed(2),
+      drillCpuS: +Math.max(0, idleMark.cpuS - launchMark).toFixed(2),
+      wallS: +((Date.now() - idleMark.at) / 1000).toFixed(1),
+      cpuS: +Math.max(0, report.cpuS - idleMark.cpuS).toFixed(2),
+      rssMaxMb: +Math.max(0, ...rss).toFixed(1),
+      rssEndMb: +(rss.at(-1) ?? 0).toFixed(1),
+      panel: { asked: APP_DRILL.openings, opened: drill.opened },
+      problem: drill.problem,
+    });
+  } finally {
+    if (!quit) timed.kill('SIGKILL');
+    await proxy.close();
+    forgetAppCopy(bundleId);
+  }
+}
+
+/** The app this install built. */
+export const builtApp = (): string => join(pkgRoot(), MENUBAR_APP_SRC_REL);
+
 /** What a run measured; the command decides from its checks whether it passed. */
 export type FootprintMeasured = Omit<FootprintResult, 'ok'> & { dir: string };
 
-export async function runFootprint(opts: { minutes?: number; keep?: boolean } = {}): Promise<FootprintMeasured> {
+export async function runFootprint(opts: { minutes?: number; keep?: boolean; app?: string } = {}): Promise<FootprintMeasured> {
   const minutes = opts.minutes ?? 5;
   if (!existsSync(TIME_BIN)) throw new Error(`tokentrail footprint needs ${TIME_BIN} to count CPU with child processes.`);
   const dir = mkdtempSync(join(tmpdir(), 'tokentrail-footprint-'));
   const cli = [...process.execArgv, process.argv[1]!];
+  const pending: { app?: Promise<AppFootprintRun> } = {};
   try {
     // Side by side: each daemon's CPU is its own, whatever runs beside it.
+    // The app's copy polls the idle daemon, as it polls yours.
     const runs = await Promise.all((['idle', 'active'] as const).map((phase) => {
       const d = join(dir, phase);
       mkdirSync(d, { recursive: true });
-      return runDaemon(phase, d, cli, minutes * 60_000);
+      const beside = phase === 'idle' && opts.app
+        ? (port: number, env: Record<string, string>, msLeft: number) => {
+          const appDir = join(dir, 'app');
+          mkdirSync(appDir, { recursive: true });
+          pending.app = runApp({ src: opts.app!, dir: appDir, env, daemonPort: port, ms: msLeft })
+            .catch((e: unknown) => appProblem(e instanceof Error ? e.message : String(e)));
+        }
+        : undefined;
+      return runDaemon(phase, d, cli, minutes * 60_000, beside);
     }));
     const checks = runs.flatMap((r) => judgeFootprint(r));
-    return { version: runningVersion(), minutes, budget: FOOTPRINT_BUDGET, runs, checks, dir };
+    let app: AppFootprintRun | undefined;
+    if (opts.app) {
+      app = pending.app ? await pending.app : appProblem('the idle daemon never answered, so the app had nothing to poll');
+      checks.push(...judgeAppFootprint(app));
+    }
+    return { version: runningVersion(), minutes, budget: FOOTPRINT_BUDGET, runs, ...(app ? { app } : {}), checks, dir };
   } finally {
+    if (pending.app) await pending.app;
     if (!opts.keep) rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** An app run that doesn't count, and why. */
+export function appProblem(problem: string): AppFootprintRun {
+  return {
+    startCpuS: 0, drillCpuS: 0, wallS: 0, cpuS: 0, rssMaxMb: 0, rssEndMb: 0, ranS: 0,
+    panel: { asked: APP_DRILL.openings, opened: 0 }, polls: { made: 0, failed: 0 }, problem,
+  };
 }
 
 const LABEL: Record<FootprintCheck['id'], string> = {
   'idle-cpu': 'Idle CPU', 'idle-memory': 'Idle memory', 'idle-polls': 'Idle polls',
   'active-cpu': 'Active CPU', 'active-memory': 'Active memory', 'active-polls': 'Active polls',
+  'app-cpu': 'App CPU', 'app-memory': 'App memory', 'app-polls': 'App polls',
 };
 
 export function footprintReport(r: FootprintResult & { dir: string }, kept: boolean): string[] {
-  const head = `Footprint, tokentrail ${r.version ?? '(unknown version)'}, on made-up data in temporary folders (${r.minutes} min each)`;
+  const head = `Footprint, tokentrail ${r.version ?? '(unknown version)'}, on made-up data in temporary folders (${r.minutes} min each)`
+    + (r.app ? ', with a copy of the menu-bar app beside the idle daemon' : '');
   const lines = r.checks.map((c) => `  ${c.status === 'ok' ? '✓' : '✗'} ${LABEL[c.id]}: ${c.detail}.`);
   const peak = Math.max(...r.runs.map((x) => x.peakAnyMb));
   lines.push(`  · The largest process in either run, a rollup child included: ${Math.round(peak)} MB.`);
@@ -234,16 +440,29 @@ export function footprintReport(r: FootprintResult & { dir: string }, kept: bool
 
 /** `measure` is for tests, which hand it a run over budget. */
 export async function runFootprintCommand(
-  opts: { minutes?: string; json?: boolean; keep?: boolean },
+  opts: { minutes?: string; json?: boolean; keep?: boolean; app?: string | boolean },
   measure: typeof runFootprint = runFootprint,
 ): Promise<void> {
   const minutes = opts.minutes === undefined ? undefined : Number(opts.minutes);
-  if (minutes !== undefined && !(minutes > 0)) {
-    console.error('--minutes takes a number of minutes.');
+  const refuse = (why: string) => {
+    console.error(why);
     process.exitCode = 2;
-    return;
+  };
+  if (minutes !== undefined && !(minutes > 0)) return refuse('--minutes takes a number of minutes.');
+  let app: string | undefined;
+  if (opts.app) {
+    app = opts.app === true ? builtApp() : resolve(opts.app);
+    if (platform() !== 'darwin') return refuse('--app measures the macOS menu-bar app, so it runs on a Mac only.');
+    if (!existsSync(app)) {
+      return refuse(opts.app === true
+        ? `--app: this install built no menu-bar app (${app}). Name one: --app <path to Tokentrail.app>.`
+        : `--app: no app at ${app}.`);
+    }
+    if ((minutes ?? 5) < APP_MIN_MINUTES) {
+      return refuse(`--app needs --minutes ${APP_MIN_MINUTES} or more: the panel drill takes two minutes, and the idle stretch comes after it.`);
+    }
   }
-  const { version, ...measured } = await measure({ minutes, keep: opts.keep });
+  const { version, ...measured } = await measure({ minutes, keep: opts.keep, ...(app ? { app } : {}) });
   const r = { version, ok: footprintPassed(measured.checks), ...measured };
   if (opts.json) {
     const { dir, ...body } = r;

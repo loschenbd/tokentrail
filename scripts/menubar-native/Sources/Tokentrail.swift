@@ -547,6 +547,24 @@ enum Poll {
     }
 }
 
+// Every notification and permission request goes through here. With
+// TT_NOTIFICATIONS=off (the copy `tokentrail footprint --app` runs) the app
+// decides what it would say as usual, but asks for nothing and posts nothing.
+enum Notify {
+    static func off(_ env: [String: String]) -> Bool { env["TT_NOTIFICATIONS"] == "off" }
+    static let isOff = off(ProcessInfo.processInfo.environment)
+
+    static func requestAuthorization() {
+        guard !isOff else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    static func post(_ req: UNNotificationRequest) {
+        guard !isOff else { return }
+        UNUserNotificationCenter.current().add(req)
+    }
+}
+
 @MainActor
 final class Store: ObservableObject {
     @Published var today: TodayResponse?
@@ -606,8 +624,12 @@ final class Store: ObservableObject {
         Task { await refresh() }
     }
 
+    /// How many times the panel has opened: the footprint drill reports it.
+    private(set) var panelOpenings = 0
+
     /// The panel opened: current figures, unless the last fetch was moments ago.
     func panelOpened() {
+        panelOpenings += 1
         guard timer != nil else { return start() }
         if Poll.due(lastFetch: lastFetchAt, now: Date()) { Task { await refresh() } }
     }
@@ -712,14 +734,14 @@ final class Store: ObservableObject {
                 : "Cycle-to-date spend has passed 80% of the cap."
             let req = UNNotificationRequest(identifier: "tt-\(f.key)-\(f.threshold)-\(b.cycleStart)",
                 content: content, trigger: nil)
-            UNUserNotificationCenter.current().add(req)
+            Notify.post(req)
         }
     }
 
     private func requestAuthOnce() {
         if !didRequestAuth {
             didRequestAuth = true
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            Notify.requestAuthorization()
         }
     }
 
@@ -733,8 +755,7 @@ final class Store: ObservableObject {
             let content = UNMutableNotificationContent()
             content.title = a.title
             content.body = a.body
-            UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: "tt-limit-\(a.id)", content: content, trigger: nil))
+            Notify.post(UNNotificationRequest(identifier: "tt-limit-\(a.id)", content: content, trigger: nil))
         }
     }
 
@@ -756,8 +777,7 @@ final class Store: ObservableObject {
         // Honest urgency: high shows as usual; medium goes quietly to
         // Notification Center. Silent either way, like the limit alerts.
         content.interruptionLevel = note.high ? .active : .passive
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: "tt-finding-\(seen.last ?? "")", content: content, trigger: nil))
+        Notify.post(UNNotificationRequest(identifier: "tt-finding-\(seen.last ?? "")", content: content, trigger: nil))
     }
 
     private func label(for key: String, in b: Budget) -> String {
@@ -1879,9 +1899,84 @@ struct TokentrailApp: App {
             .accessibilityLabel([store.menuTitle, store.limitsSummary].compactMap { $0 }.joined(separator: ". "))
             // The label is drawn at launch, so the title and the alerts
             // don't wait for the panel's first opening.
-            .onAppear { store.start() }
+            .onAppear {
+                store.start()
+                FootprintDrill.startIfAsked(store)
+            }
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+// MARK: - Footprint drill
+
+// `tokentrail footprint --app` measures a copy of this app. With
+// TT_FOOTPRINT_PANEL=N the copy opens and closes its panel N times, by
+// clicking its own menu-bar item as a person would, and writes each step to
+// TT_FOOTPRINT_LOG with the openings its store counted. An app that adds a
+// poll with each opening (as 0.24.1 did) shows in the footprint's poll count.
+@MainActor
+enum FootprintDrill {
+    static let firstAt: TimeInterval = 30
+    static let every: TimeInterval = 20
+    static let openFor: TimeInterval = 3
+
+    /// Each opening and closing, in seconds after launch.
+    static func schedule(openings: Int) -> [(open: TimeInterval, close: TimeInterval)] {
+        (0..<max(0, openings)).map { i in
+            let at = firstAt + Double(i) * every
+            return (at, at + openFor)
+        }
+    }
+
+    private static var started = false
+
+    static func startIfAsked(_ store: Store, env: [String: String] = ProcessInfo.processInfo.environment) {
+        guard !started, let n = Int(env["TT_FOOTPRINT_PANEL"] ?? ""), n > 0 else { return }
+        started = true
+        let log = env["TT_FOOTPRINT_LOG"].map { URL(fileURLWithPath: $0) }
+        func write(_ line: String) {
+            guard let log, let data = (line + "\n").data(using: .utf8) else { return }
+            if let h = try? FileHandle(forWritingTo: log) {
+                h.seekToEndOfFile()
+                h.write(data)
+                try? h.close()
+            } else {
+                try? data.write(to: log)
+            }
+        }
+        Task { @MainActor in
+            let t0 = Date()
+            func wait(until s: TimeInterval) async {
+                let d = s - Date().timeIntervalSince(t0)
+                if d > 0 { try? await Task.sleep(nanoseconds: UInt64(d * 1_000_000_000)) }
+            }
+            for (i, step) in schedule(openings: n).enumerated() {
+                await wait(until: step.open)
+                guard let button = statusButton() else {
+                    write("no status item")
+                    return
+                }
+                button.performClick(nil)
+                await wait(until: step.open + 1)
+                write("open \(i + 1) counted \(store.panelOpenings)")
+                await wait(until: step.close)
+                statusButton()?.performClick(nil)
+                write("closed \(i + 1)")
+            }
+        }
+    }
+
+    /// The menu-bar item's button, found through the window that holds it.
+    static func statusButton() -> NSStatusBarButton? {
+        for w in NSApp.windows where w.className == "NSStatusBarWindow" {
+            if let b = w.contentView as? NSStatusBarButton { return b }
+            if let b = w.contentView?.subviews.lazy.compactMap({ $0 as? NSStatusBarButton }).first { return b }
+            if w.responds(to: Selector(("statusItem"))),
+               let item = w.value(forKey: "statusItem") as? NSStatusItem,
+               let b = item.button { return b }
+        }
+        return nil
     }
 }
 
@@ -1997,6 +2092,15 @@ enum Main {
         check(!Poll.seen(screensAsleep: true, locked: false, sessionActive: true), "screens asleep: unseen")
         check(!Poll.seen(screensAsleep: false, locked: true, sessionActive: true), "locked: unseen")
         check(!Poll.seen(screensAsleep: false, locked: false, sessionActive: false), "another user in front: unseen")
+
+        // The footprint's copy: notifications off only when asked; the drill
+        // opens the panel 20 s apart from 30 s after launch, 3 s each.
+        check(Notify.off(["TT_NOTIFICATIONS": "off"]) && !Notify.off([:]) && !Notify.off(["TT_NOTIFICATIONS": "on"]),
+              "notifications off only with TT_NOTIFICATIONS=off")
+        let drill = FootprintDrill.schedule(openings: 3)
+        check(drill.map(\.open) == [30, 50, 70] && drill.map(\.close) == [33, 53, 73], "drill: three openings, 20 s apart")
+        check(FootprintDrill.schedule(openings: 0).isEmpty && FootprintDrill.schedule(openings: -2).isEmpty,
+              "drill: none asked, none run")
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         check(Poll.due(lastFetch: nil, now: t0), "never fetched: due")
         check(!Poll.due(lastFetch: t0, now: t0 + 14), "fetched 14 s ago: fresh")
@@ -2024,6 +2128,7 @@ enum Main {
         store.panelOpened()
         store.panelOpened()
         check(running() == 1 && store.timers.count == 1, "started four times, one timer")
+        check(store.panelOpenings == 2, "each opening counted, for the footprint drill (got \(store.panelOpenings))")
         check(store.pollEvery == 60, "once a minute")
         spin(0.5)
         check(calls.n == 1, "no more fetches for the starts and openings right after it (got \(calls.n))")

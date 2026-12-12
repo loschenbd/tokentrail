@@ -231,9 +231,13 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     // whose cycle is the calendar month joins it.
     const cfg = getConfig();
     const budgetUsd = cfg.budgetCycleStartDay !== 1 ? null : scope === 'all' ? cfg.monthlyBudgetUsd : cfg.sourceBudgets[scope];
+    // The budget's own count of the month, hidden projects included, so the
+    // sentence comparing the month with the budget agrees with Today and the menu bar.
+    const report = budgetUsd ? buildBudget(db, { budgetUsd: cfg.monthlyBudgetUsd, cycleStartDay: cfg.budgetCycleStartDay, sourceBudgets: cfg.sourceBudgets }) : null;
+    const budget = !report ? null : scope === 'all' ? (report.budgetUsd > 0 ? report : null) : (report.sources.find((s) => s.key === scope) ?? null);
     // The masthead's lead project is the breakdown's first row.
     const projects = breakdown.built?.projects.map((p) => ({ key: p.key, name: p.name, totalUsd: p.usd }));
-    const head = buildSpendHead(db, { window, now, rollupTable, hidden, scope, budgetUsd, projects });
+    const head = buildSpendHead(db, { window, now, rollupTable, hidden, scope, budgetUsd, budget, projects });
     const month = parseCalendarMonth(query.month, now);
     // The calendar opens on the month the window ends in: this month, or a custom range's last.
     const calendar = buildCalendar(db, { month: month ?? range.to.slice(0, 7), now, rollupTable, hidden });

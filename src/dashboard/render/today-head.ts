@@ -3,6 +3,7 @@ import type { Gauge, TodayFigures } from '../data/today-figures.js';
 import { html, jsonForScriptTag, raw, type SafeHtml } from '../ui/html.js';
 import { clock, dayTrailSvg, money, type DayTrailPayload } from '../ui/day-trail-svg.js';
 import { atHour } from '../data/day-trail.js';
+import { near, nearRange } from '../ui/month-trail-svg.js';
 
 // The top of Today: the day in a sentence, the figures that say whether it's
 // normal, and the trail that shows where it's heading.
@@ -134,7 +135,7 @@ export function renderFigures(t: DayTrail, f: TodayFigures, now: Date): SafeHtml
   if (m.budget) {
     const b = m.budget;
     figs.push(html`<div class="fig"><span class="k">${m.label}</span><b class="num">${money(m.usd)}<small> of ${money(b.usd)}</small></b>${gauge(b.gauge, `${pct(b.gauge.pct)} of the budget spent${b.gauge.pace !== null ? `; a steady pace would be at ${pct(b.gauge.pace)}` : ''}`)}<em>${
-      b.projectedUsd !== null ? `heading for about ${money(b.projectedUsd)}` : 'too early in the cycle to forecast'
+      b.forecast ? `heading for about ${near(b.forecast.usd)}, likely ${nearRange(b.forecast.lowUsd, b.forecast.highUsd)}` : 'not enough history yet to forecast'
     }</em></div>`);
   } else {
     figs.push(html`<div class="fig"><span class="k">${m.label}</span><b class="num">${money(m.usd)}</b><em>${

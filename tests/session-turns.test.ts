@@ -2,7 +2,7 @@
 // Code gives a session, and how calls are matched to the prompt before them.
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -200,5 +200,32 @@ describe('matching calls to turns', () => {
     ins.run('x', 'not a time', 'dropped');
     ins.run('m', '2026-07-01T09:00:00.000Z', 'earliest');
     assert.deepEqual(loadPrompts(db, 's').map((r) => r.promptId), ['m', 'a', 'z']);
+  });
+});
+
+// The README promises the prompt text stays on your Mac: only the dashboard's
+// session page shows it, and no export, sync, MCP tool or LLM call reads it.
+// Hold the code to that: only these files may name the table, the column, or
+// the modules that read them.
+describe('who may read your prompts', () => {
+  const src = new URL('../src/', import.meta.url);
+  const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts')).map((f) => f.split('\\').join('/'));
+  const naming = (re: RegExp) => files.filter((f) => re.test(readFileSync(new URL(f, src), 'utf8'))).sort();
+
+  test('the stored prompts and title: written by ingest, read by the session page alone', () => {
+    assert.deepEqual(naming(/\bsession_turns\b/), [
+      'commands/ingest.ts', 'dashboard/data/session-turns.ts', 'db/schema.ts', 'demo/ledger.ts',
+    ]);
+    assert.deepEqual(naming(/\bai_title\b/), [
+      'commands/ingest.ts', 'dashboard/data/session-page.ts', 'db/migrations.ts', 'demo/ledger.ts',
+    ]);
+  });
+
+  test('the modules that read them are used by the dashboard alone', () => {
+    const users = naming(/from '[^']*session-(turns|page)\.js'/);
+    assert.deepEqual(users, [
+      'dashboard/data/receipt.ts', 'dashboard/data/session-page.ts', 'dashboard/render/session-page.ts', 'dashboard/server.ts',
+    ]);
+    for (const f of users) assert.match(f, /^dashboard\//, `${f} reads the stored prompts`);
   });
 });

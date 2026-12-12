@@ -263,7 +263,7 @@ It reads these and never changes them.
 
 | What | Where | Why |
 |---|---|---|
-| Claude Code's session logs | `~/.claude/projects/**/*.jsonl` (`$CLAUDE_CONFIG_DIR/projects`) | Every cost figure. Of the tool calls in them it keeps only whether each failed and a hash of a failed one, for [retry loops](#anomalies), never their input or output. |
+| Claude Code's session logs | `~/.claude/projects/**/*.jsonl` (`$CLAUDE_CONFIG_DIR/projects`) | Every cost figure. Of the tool calls in them it keeps only whether each failed and a hash of a failed one, for [retry loops](#anomalies), never their input or output. Of your own messages it keeps the first 1,000 characters of each prompt you type, and the title Claude Code gave the session, for the [session page](#receipts) ([what it writes](#what-it-writes)). |
 | The session-end hook's log | `~/.claude-cost-tracker/session-hooks.jsonl` (`$TRACKER_LOG_DIR`) | The branch and remote each session ended on. The hook `tokentrail init` installs writes it. |
 | Your git repos | The repos your sessions ran in | Commits, branches and the `origin` remote, through local `git log`, `rev-parse`, `merge-base`, `cat-file`, `remote get-url` and `config user.email`. It never fetches, pulls or pushes. |
 | Cursor's AI-line tracking | `~/.cursor/ai-tracking/ai-code-tracking.db` | AI-written lines per branch (`tokentrail cursor`). |
@@ -277,6 +277,13 @@ It reads these and never changes them.
 
 - Its ledger, `tracker.db`, and `settings.json`, in `~/Library/Application Support/Tokentrail/`
   (`$TRACKER_DB_PATH` and `$TOKENTRAIL_SETTINGS_DIR` move them).
+- **Your prompts, in the ledger.** For the [session page](#receipts), the
+  ledger keeps the first 1,000 characters of each prompt you type in a
+  session's main thread (table `session_turns`), and the title Claude Code
+  gave each session (`sessions.ai_title`). Subagent briefs, tool results and
+  slash-command output are left out. This text stays on your Mac: only the
+  dashboard's session page shows it, and no export, sync, MCP tool or LLM
+  call reads it. It stays after Claude Code deletes the transcript.
 - The first run writes nothing else. Each set-up step writes only once you
   say yes, and `tokentrail setup` lists the exact paths: a LaunchAgent for
   the daemon, the menu-bar app in `~/Applications` with its own LaunchAgent,
@@ -1123,18 +1130,29 @@ Click a cost to see what it's made of. Costs on session, feature, project and
 PR rows, and the totals at the top of the feature and project pages, open a
 receipt:
 
-- **A session** opens with its trail: the cost of each call over the
-  session's time. A session over 600 calls is summed by minute. Idle stretches
-  over 2 hours collapse to a ┆┆ mark that shows the real gap when you hover or
-  tap it, and **Wall clock** switches to real time. A ↻ marks each cache
-  rebuild just after the pause that caused it, with the inferred cause and
-  what the rebuild cost. Lanes under the chart show subagent and Workflow
-  runs, commits and merged PRs.
-- Below the trail, the session lists its calls oldest first: the time, the
-  model, and which subagent made each one. You also see the four token kinds
-  and the cost. A receipt opened from a feature, project or PR shows only the
-  calls that count toward it, adding up to the number you clicked, with a link
-  to all of them.
+- **A session** opens on its own page, headed by the title Claude Code gave
+  it, with the prompt that started it underneath (**Show the full prompt**
+  opens the rest) and a track from its branch to its commits, PR and merge.
+  Five figures follow: its cost, with its rank this week when it's near the
+  top; the time it was active, and its pauses over 5 minutes; its turns and
+  subagent runs; the share of input read from the cache; and its cache
+  rebuilds, with what rewriting a lapsed cache cost.
+- Its trail is the cost of each call over the session's time. A session over
+  600 calls is summed by minute. Idle stretches over 2 hours collapse to a ┆┆
+  mark that shows the real gap when you hover or tap it, and **Wall clock**
+  switches to real time. A ↻ marks each cache rebuild just after the pause
+  that caused it, with the inferred cause and what the rebuild cost. Lanes
+  under the chart show subagent and Workflow runs, commits and merged PRs.
+- Three tabs sit below it. **Turns** lists each prompt you typed with the
+  calls after it, up to the next prompt, costliest first or in order, with the
+  subagent runs it started; a turn's cost opens just its calls. **Calls**
+  lists every call oldest first: the time, the model, and which subagent made
+  each one, with the four token kinds and the cost. **Attribution** says how
+  the session's spend was attributed (below). A session opened from a
+  feature, project or PR opens on Calls and shows only the calls that count
+  toward it, adding up to the number you clicked, with a link to all of them.
+- Beside them: where the cost went by token kind, the feature it counted
+  toward and how, and anything worth a look in this session.
 - **Open a call** to see the rate it was priced at and where that rate came
   from. It also shows the cost of each token kind, the feature the call
   counted toward, and the PR or commit it led to. Then open its lines in the

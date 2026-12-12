@@ -223,12 +223,13 @@ describe('turn chart drawing', () => {
     assert.equal(/data-k="1" d="([^"]+)"/.exec(tiny)![1]!.match(/M/g)!.length, 1);
   });
 
-  test('the running total: a step a turn, broken over each folded gap, ending at the total', () => {
+  test('the running total: a smooth curve through each turn, broken over each folded gap, ending at the total', () => {
     const p = payload(many(12, (i) => (i === 4 || i === 9 ? { idle: '30 min' } : {})));
     const svg = turnChartSvg(p, 1176);
     const d = /class="tc-line" d="([^"]+)"/.exec(svg)![1]!;
-    assert.equal(d.match(/M/g)!.length, 3);
-    assert.equal(d.match(/L/g)!.length, 24);
+    assert.equal(d.match(/M/g)!.length, 3, 'one piece between each folded gap');
+    assert.equal(d.match(/C/g)!.length, 12, 'a curve for each turn');
+    assert.doesNotMatch(d, /L/, 'no straight segments');
     assert.match(svg, new RegExp(`class="tc-end"[^>]*>\\$${p.totalUsd.toFixed(2)}<`));
     const big = payload([turn(1, 900), turn(2, 450.5)]);
     assert.match(turnChartSvg(big, 1176), /class="tc-end"[^>]*>\$1,351</, 'past $1,000 the total drops its cents');

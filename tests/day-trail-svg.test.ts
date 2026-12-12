@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, dayTrailSvg, money, niceStep, type DayTrailPayload } from '../src/dashboard/ui/day-trail-svg.js';
+import { cubics, pointAt, yAt } from './fixtures/svg-curve.js';
 
 const flat = (v: number) => Array.from({ length: 25 }, () => v);
 const ramp = (to: number) => Array.from({ length: 25 }, (_, i) => (i < 9 ? 0 : i >= 18 ? to : (to * (i - 9)) / 9));
@@ -93,6 +94,74 @@ describe('dayTrailSvg', () => {
       const height = width < 520 ? 230 : 270;
       for (const y of ys) assert.ok(y >= 26 && y <= height - 28, `label at ${y} outside the plot at ${width}`);
     }
+  });
+
+  test('the running total is one smooth curve: flat while nothing is spent, never dipping, ending on the dot', () => {
+    // Spend at 09:00 ($40) and 13:00 (to $120); now 14:30. The day is framed
+    // from 06:00, so X(h) = 52 + (h − 6) / 18 × 620 at 780 wide.
+    const X = (h: number) => 52 + ((h - 6) / 18) * 620;
+    const svg = dayTrailSvg(payload(), 780);
+    assert.doesNotMatch(svg, /<polyline/);
+    const d = /<path class="dt-line" d="([^"]+)"/.exec(svg)![1]!;
+    assert.doesNotMatch(d, /[LHV]/, 'no straight or vertical pieces');
+    const pieces = cubics(d);
+    for (const c of pieces) assert.ok(c.p3[0] > c.p0[0], 'every piece moves right: no vertical risers');
+    // Flat (control points and all) before 08:30, from 09:30 to 12:30 and from 13:30 on.
+    const flatYs = (from: number, to: number) => pieces
+      .filter((c) => c.p0[0] >= X(from) - 0.05 && c.p3[0] <= X(to) + 0.05)
+      .map((c) => [c.p0[1], c.c1[1], c.c2[1], c.p3[1]]);
+    for (const [from, to] of [[6, 8.5], [9.5, 12.5], [13.5, 14.5]] as const) {
+      const ys = flatYs(from, to);
+      assert.ok(ys.length > 0, `pieces between ${from} and ${to}`);
+      assert.equal(new Set(ys.flat()).size, 1, `flat from ${from} to ${to}`);
+    }
+    // Never dips (SVG y grows downward), even mid-rise.
+    let prev = Infinity;
+    for (let x = X(6); x <= X(14.5); x += 2) {
+      const y = yAt(pieces, Math.min(x, X(14.5)));
+      assert.ok(y <= prev + 0.05, `the line dips at x ${x.toFixed(1)}`);
+      prev = y;
+    }
+    const dot = /class="dt-dot" cx="([\d.]+)" cy="([\d.]+)"/.exec(svg)!;
+    assert.deepEqual(pieces[pieces.length - 1]!.p3, [Number(dot[1]), Number(dot[2])], 'the line ends on the dot');
+  });
+
+  test('the line never jumps up in its last few pixels: the last piece spans at least a quarter hour', () => {
+    const X = (h: number) => 52 + ((h - 6) / 18) * 620;
+    for (const nowH of [14.5, 14.55, 14.6, 14.74, 14.76, 14.99]) {
+      const svg = dayTrailSvg(payload({ nowH, line: [[0, 0], [9, 0], [9, 40], [14.52, 40], [14.52, 120], [nowH, 120]] }), 780);
+      const pieces = cubics(/<path class="dt-line" d="([^"]+)"/.exec(svg)![1]!);
+      const last = pieces[pieces.length - 1]!;
+      assert.ok(last.p3[0] - last.p0[0] >= X(6.25) - X(6) - 0.1, `now ${nowH}: the last piece is ${(last.p3[0] - last.p0[0]).toFixed(1)} px`);
+    }
+  });
+
+  test('marks along the line sit on the curve, even mid-rise', () => {
+    const svg = dayTrailSvg(payload({
+      rebuilds: [{ h: 8.8, usd: 40, costUsd: 2, cause: 'idle_short', sessionId: 's' }, { h: 11, usd: 40, costUsd: 1, cause: 'other', sessionId: 's' }],
+      // Mid-rise, where the curve (eased over the half hour) isn't yet at the PR's own total.
+      merges: [{ h: 12.8, usd: 120, repo: 'acme/atlas', number: 7, title: null }],
+    }), 780);
+    const pieces = cubics(/<path class="dt-line" d="([^"]+)"/.exec(svg)![1]!);
+    const marks = [
+      ...[...svg.matchAll(/class="dt-rebuild" cx="([\d.]+)" cy="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]),
+      ...[...svg.matchAll(/rotate\(45 ([\d.]+) ([\d.]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]),
+    ];
+    assert.equal(marks.length, 3);
+    // How far each mark's centre is from the drawn line (coordinates are
+    // rounded to 0.1 px, so within a fifth of a pixel is on it).
+    const gap = (x: number, y: number) => Math.min(...pieces.flatMap((c) =>
+      Array.from({ length: 1001 }, (_, i) => { const [px, py] = pointAt(c, i / 1000); return Math.hypot(px - x, py - y); })));
+    for (const [x, y] of marks) assert.ok(gap(x!, y!) <= 0.2, `mark at (${x}, ${y}) is ${gap(x!, y!).toFixed(2)} px off the line`);
+  });
+
+  test('the usual band is bounded by two smooth curves', () => {
+    const svg = dayTrailSvg(payload(), 780);
+    const d = /<path class="dt-band" d="([^"]+)"/.exec(svg)![1]!;
+    assert.match(d, /^M[^C]+C/);
+    assert.equal(d.match(/L/g)!.length, 1, 'one straight drop at midnight, from the top edge to the bottom');
+    assert.match(d, /Z$/);
+    assert.equal(d.match(/C/g)!.length, 36, '18 hours along the top, 18 back along the bottom');
   });
 
   test('frames the day from an hour before anything happened, never later than 06:00', () => {

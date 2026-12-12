@@ -20,6 +20,7 @@ import { buildPrStrip, type PrStripVM, type StripPr } from '../src/dashboard/dat
 import { buildCalendar, buildSpendHead, localYmd, monthTrail, windowRange, type MonthTrailVM, type SpendWindow } from '../src/dashboard/data/spend.js';
 import { mergedSentence, monthTrailLabel, renderMonthTrail, renderPrStrip, stripScale } from '../src/dashboard/render/spend.js';
 import { monthTrailSvg, nearRange } from '../src/dashboard/ui/month-trail-svg.js';
+import { cubics, yAt } from './fixtures/svg-curve.js';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3') as typeof DatabaseType;
@@ -164,6 +165,24 @@ describe("the month's trail", () => {
     const past = monthTrailSvg(monthTrail(buildCalendar(db, { month: '2026-11', now: NOW }), { forecast: null, budgetUsd: null }), { label: 'x', monthName: 'November' });
     assert.ok(!past.includes('dt-dot'), 'no today in a past month');
     assert.ok(past.includes('>$150</text>'), 'the month total at its end');
+  });
+
+  test('the running total is a smooth curve through each day, never dipping, ending on the dot', () => {
+    const t = monthTrail(buildCalendar(db, { month: '2026-12', now: NOW }), { forecast: FORECAST, budgetUsd: 600 });
+    const svg = monthTrailSvg(t, { label: 'x', monthName: 'December' });
+    assert.doesNotMatch(svg, /<polyline/);
+    const d = /<path class="dt-line" d="([^"]+)"/.exec(svg)![1]!;
+    assert.doesNotMatch(d, /[LHV]/, 'no straight pieces');
+    const pieces = cubics(d);
+    assert.equal(pieces.length, t.line.length - 1, 'a curve from each day to the next');
+    let prev = Infinity;
+    for (let x = pieces[0]!.p0[0]; x <= pieces[pieces.length - 1]!.p3[0]; x += 1) {
+      const y = yAt(pieces, x);
+      assert.ok(y <= prev + 0.05, `the line dips at x ${x.toFixed(1)}`);
+      prev = y;
+    }
+    const dot = /class="dt-dot" cx="([\d.]+)" cy="([\d.]+)"/.exec(svg)!;
+    assert.deepEqual(pieces[pieces.length - 1]!.p3, [Number(dot[1]), Number(dot[2])], 'the line ends on the dot');
   });
 
   test('the card says where the forecast comes from and where the budget is set', () => {

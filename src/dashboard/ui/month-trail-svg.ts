@@ -1,8 +1,10 @@
 import type { MonthTrailVM } from '../data/spend.js';
 import { money, niceStep } from './day-trail-svg.js';
 import { escapeHtml } from './html.js';
+import { smoothPath } from './smooth-path.js';
 
-// The month's trail as an SVG string: the running total day by day, the
+// The month's trail as an SVG string: the running total day by day (a smooth
+// curve through each day's end, never dipping between them), the
 // budget as a line, and for the month under way a dashed line and a fan to
 // the month's end. Drawn once, on the server, at the width of Spend's side
 // column. The calendar beside it holds each day's figure as a table, so the
@@ -86,7 +88,7 @@ export function monthTrailSvg(t: MonthTrailVM, o: { label: string; monthName: st
     });
   }
 
-  out.push(`<polyline class="dt-line" points="${t.line.map(([d, v]) => `${f(X(d))},${f(Y(v))}`).join(' ')}"/>`);
+  out.push(`<path class="dt-line" d="${smoothPath(t.line.map(([d, v]) => [X(d), Y(v)]))}"/>`);
   if (t.today !== null) {
     const x = X(t.today);
     const y = Y(t.totalUsd);

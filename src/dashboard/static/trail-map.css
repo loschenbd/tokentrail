@@ -135,6 +135,12 @@
    stop too — otherwise a backgrounded tab keeps the compositor awake. */
 .trail-map.settled .anom { animation: none; }
 .trail-map.settled .trophy-flash { animation: none; }
+/* Reduced motion: no pulse or glow at all, whatever else the page loads
+   (trail-map.ts draws the final frame at once, too). */
+@media (prefers-reduced-motion: reduce) {
+  .trail-map .anom, .trail-map .trophy-flash { animation: none; }
+  .trail-map .btn { transition: none; }
+}
 .trail-map .legend { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; font-size: var(--size-caption); color: var(--tm-ink-muted); margin-bottom: 14px; letter-spacing: 0.02em; }
 .trail-map .leg { display: flex; align-items: center; gap: 4px; }
 .trail-map .leg-g { font-family: var(--tm-font-mono); font-size: var(--size-caption); min-width: 14px; text-align: center; }

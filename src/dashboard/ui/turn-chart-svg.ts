@@ -1,5 +1,6 @@
 import { escapeHtml } from './html.js';
 import { money, niceStep } from './day-trail-svg.js';
+import { smoothPath, type Pt } from './smooth-path.js';
 import type { TurnChartPayload } from '../client/payload-types.js';
 
 // A session's cost, turn by turn, as an SVG string. Two panels share one x
@@ -194,15 +195,15 @@ export function turnChartSvg(p: TurnChartPayload, width: number): string {
     if (claim(above, mid - w / 2, mid + w / 2)) out.push(`<text class="tc-idle" x="${f(mid)}" y="${top - 14}" text-anchor="middle">${escapeHtml(text)}</text>`);
   });
 
-  // The running total: a step for each turn, broken over each folded gap.
+  // The running total: a smooth curve through each turn's end (where its
+  // marks sit), broken over each folded gap.
   if (!small && p.turns.length > 0) {
-    let d = `M${f(xs[0]!)} ${f(yA(lay, 0))}`;
+    const runs: Pt[][] = [];
     p.turns.forEach((t, i) => {
-      const before = i > 0 ? p.turns[i - 1]!.after : 0;
-      if (i > 0 && t.idle !== null) d += `M${f(xs[i]!)} ${f(yA(lay, before))}`;
-      d += `L${f(xs[i]! + slot * 0.15)} ${f(yA(lay, before))}L${f(xs[i]! + slot * 0.85)} ${f(yA(lay, t.after))}`;
+      if (i === 0 || t.idle !== null) runs.push([[xs[i]!, yA(lay, i > 0 ? p.turns[i - 1]!.after : 0)]]);
+      runs[runs.length - 1]!.push([xs[i]! + slot * 0.85, yA(lay, t.after)]);
     });
-    out.push(`<path class="tc-line" d="${d}"/>`);
+    out.push(`<path class="tc-line" d="${runs.map((r) => smoothPath(r)).join('')}"/>`);
     // PRs merged: a line up to the panel's top edge, the number beside it.
     let lastX = -Infinity;
     let lift = 0;

@@ -1,4 +1,5 @@
 import { escapeHtml } from './html.js';
+import { smoothAt, smoothPath, smoothSegments, type Pt } from './smooth-path.js';
 import type { DayTrailPayload, TrailRebuildMark } from '../client/payload-types.js';
 
 // Today's trail as an SVG string: the running total against a usual-weekday
@@ -8,6 +9,11 @@ import type { DayTrailPayload, TrailRebuildMark } from '../client/payload-types.
 // element's real width, where 12px labels stay 12px on a phone.
 
 export type { DayTrailPayload };
+
+// How often the running total is sampled for its curve, in hours. Spend
+// arrives in steps, one a call; sampled each half hour, the line rises
+// smoothly through the half hour its calls fell in.
+export const TRAIL_SAMPLE_H = 0.5;
 
 const CAUSE: Record<TrailRebuildMark['cause'], string> = {
   idle_long: 'after over an hour idle, or a resume',
@@ -59,9 +65,11 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   if (p.band && p.band.p75[24]! >= 1) {
     const hrs: number[] = [];
     for (let h = Math.floor(x0); h <= 24; h++) hrs.push(h);
-    const upper = hrs.map((h) => `${f(X(h))},${f(Y(p.band!.p75[h]!))}`).join(' ');
-    const lower = hrs.map((h) => `${f(X(h))},${f(Y(p.band!.p25[h]!))}`).reverse().join(' ');
-    out.push(`<polygon class="dt-band" points="${upper} ${lower}"/>`);
+    // Each edge a smooth curve through its hours: along the top, then back
+    // along the bottom.
+    const upper: Pt[] = hrs.map((h) => [X(h), Y(p.band!.p75[h]!)]);
+    const lower: Pt[] = hrs.map((h) => [X(h), Y(p.band!.p25[h]!)]);
+    out.push(`<path class="dt-band" d="${smoothPath(upper)}L${f(X(24))} ${f(Y(p.band.p25[24]!))}${smoothSegments(lower, true)}Z"/>`);
     rightLabels.push({
       y: Y((p.band.p25[24]! + p.band.p75[24]!) / 2),
       lines: [['dt-usual', 'usual'], ['', `${money(p.band.p25[24]!)}–${money(p.band.p75[24]!)}`]],
@@ -98,14 +106,23 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   }
 
   out.push(`<line class="dt-now" x1="${f(nowX)}" x2="${f(nowX)}" y1="${T}" y2="${H - B}"/>`);
-  const pts = p.line.filter(([h]) => h >= x0 - 0.01).map(([h, v]) => `${f(X(h))},${f(Y(v))}`);
-  out.push(`<polyline class="dt-line" points="${f(X(x0))},${f(Y(0))} ${pts.join(' ')}"/>`);
+  // The running total as a smooth curve through its half-hourly samples and
+  // the dot. It stays flat while nothing is spent, so a quiet morning never
+  // reads as a slow climb, and never dips. The last sample before now is
+  // dropped when it's under a quarter hour from now, so the line doesn't
+  // jump up in its last few pixels.
+  const trail: Pt[] = [];
+  for (let h = x0; h < p.nowH - TRAIL_SAMPLE_H / 2; h += TRAIL_SAMPLE_H) trail.push([X(h), Y(runningAt(p.line, h))]);
+  trail.push([nowX, nowY]);
+  out.push(`<path class="dt-line" d="${smoothPath(trail)}"/>`);
+  // Marks along the line sit on the curve where it passes their time.
+  const onLine = (h: number) => smoothAt(trail, X(h));
 
   // Caches rebuilt: rings on the line, the costliest three priced below.
   const priced = new Set([...p.rebuilds].sort((a, b) => b.costUsd - a.costUsd).slice(0, 3));
   for (const r of p.rebuilds) {
     const cx = X(r.h);
-    const cy = Y(r.usd);
+    const cy = onLine(r.h);
     out.push(`<circle class="dt-rebuild" cx="${f(cx)}" cy="${f(cy)}" r="5"><title>Cache rebuilt at ${clock(r.h)}, ${CAUSE[r.cause]}: ${money(r.costUsd, true)}</title></circle>`);
     if (!small && priced.has(r)) out.push(`<text class="dt-rb" x="${f(cx + 8)}" y="${f(cy + 17)}">${money(r.costUsd, true)}</text>`);
   }
@@ -115,7 +132,7 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   let lift = 0;
   for (const m of p.merges) {
     const cx = X(m.h);
-    const cy = Y(m.usd);
+    const cy = onLine(m.h);
     lift = cx - lastX < 34 ? (lift === 0 ? 16 : 0) : 0;
     lastX = cx;
     const name = `#${m.number}${m.title ? ` ${m.title}` : ''}`;
@@ -144,6 +161,16 @@ export function niceStep(raw: number): number {
 export function money(n: number, cents = false): string {
   if (cents || (n > 0 && n < 10 && n % 1 !== 0)) return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return `$${Math.round(n).toLocaleString('en-US')}`;
+}
+
+/** The running total at hour h: the last point of the line at or before it. */
+function runningAt(line: ReadonlyArray<readonly [number, number]>, h: number): number {
+  let v = 0;
+  for (const [x, y] of line) {
+    if (x > h + 1e-9) break;
+    v = y;
+  }
+  return v;
 }
 
 export function clock(h: number): string {

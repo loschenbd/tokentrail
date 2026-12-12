@@ -59,7 +59,7 @@ const view = (over: Partial<BuiltView> = {}): BuiltView => ({
 describe('the outcome bar', () => {
   test('one segment per outcome with spend, said in words for a screen reader', () => {
     const html = renderWhatItBuilt(view());
-    assert.match(html, /<div class="flow" data-chart role="group" aria-label="Today&#39;s spend by outcome: Shipped \$40, In flight \$35, Exploring \$20, Main &amp; unplaced \$5\.">/);
+    assert.match(html, /<div class="flow ct-inset" data-chart role="group" aria-label="Today&#39;s spend by outcome: Shipped \$40, In flight \$35, Exploring \$20, Main &amp; unplaced \$5\.">/);
     assert.equal(html.match(/class="flow-seg"/g)?.length, 4);
     assert.match(html, /\$100 today, every dollar placed/);
   });
@@ -109,7 +109,7 @@ describe('the outcome bar', () => {
   test('nothing spent: says so instead of drawing an empty bar', () => {
     const html = renderWhatItBuilt(view({ built: built({ totalUsd: 0, features: [], projects: [], models: [] }) }));
     assert.match(html, /Nothing spent yet today/);
-    assert.doesNotMatch(html, /class="flow"|class="ftab"/);
+    assert.doesNotMatch(html, /class="flow[\s"]|class="ftab"/);
   });
 });
 
@@ -225,7 +225,7 @@ describe('the sheets', () => {
 
   test('Projects: a small bar of what each project built, said in words too', () => {
     const html = renderWhatItBuilt(view({ by: 'projects' }));
-    assert.match(html, /<span class="b-mini" role="img" aria-label="Shipped \$40, In flight \$30, Exploring \$15, Main &amp; unplaced \$5"/);
+    assert.match(html, /<span class="b-mini ct-inset" role="img" aria-label="Shipped \$40, In flight \$30, Exploring \$15, Main &amp; unplaced \$5"/);
     assert.match(html, /aria-label="In flight \$5, Exploring \$5"/);
     assert.match(html, /href="\/project\/repo%3Aacme%2Fatlas">atlas<\/a>/);
     assert.match(html, /href="\/receipt\/project\/repo%3Aacme%2Fatlas\?days=1"/);

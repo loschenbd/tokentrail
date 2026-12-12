@@ -2,6 +2,7 @@ import type DatabaseType from 'better-sqlite3';
 import { REBUILD, rebuildCause } from '../../services/context-costs.js';
 import { eventsVisiblePredicate, hiddenFeatureKeys, repoVisiblePredicate } from '../lib/hidden-projects.js';
 import type { TrailMerge, TrailRebuildMark } from '../client/payload-types.js';
+import { localDay } from '../../lib/local-day.js';
 
 export type { TrailMerge, TrailRebuildMark };
 
@@ -173,21 +174,19 @@ function usualBand(db: DatabaseType.Database, now: Date, visible: string) {
     if (d >= firstDate) dates.push(d);
   }
   if (dates.length < BAND_MIN_DAYS) return null;
-  const from = localMidnight(now, -7 * BAND_WEEKS).toISOString();
-  const to = localMidnight(now, -6).toISOString();
-  const rows = db
-    .prepare(
-      `SELECT date(timestamp, 'localtime') AS d, CAST(strftime('%H', timestamp, 'localtime') AS INTEGER) AS h,
-              SUM(estimated_cost_usd) AS usd
-         FROM usage_events
-        WHERE timestamp >= ? AND timestamp < ? AND ${visible}
-        GROUP BY d, h`,
-    )
-    .all(from, to) as Array<{ d: string; h: number; usd: number }>;
+  // Only the band's own days: the weeks between them are six times as many calls.
+  const byHour = db.prepare(
+    `SELECT CAST(strftime('%H', timestamp, 'localtime') AS INTEGER) AS h, SUM(estimated_cost_usd) AS usd
+       FROM usage_events
+      WHERE timestamp >= ? AND timestamp < ? AND ${visible}
+      GROUP BY h`,
+  );
   const perDay = new Map(dates.map((d) => [d, new Array<number>(24).fill(0)]));
-  for (const r of rows) {
-    const hours = perDay.get(r.d);
-    if (hours && r.h >= 0 && r.h < 24) hours[r.h]! += r.usd;
+  for (const [d, hours] of perDay) {
+    const { start, end } = localDay(d);
+    for (const r of byHour.all(start, end) as Array<{ h: number; usd: number }>) {
+      if (r.h >= 0 && r.h < 24) hours[r.h]! += r.usd;
+    }
   }
   const days = [...perDay.values()].map((hours) => {
     const cum = [0];

@@ -11,6 +11,7 @@ import {
 } from '../../lib/attribution.js';
 import { getConfig } from '../../lib/config.js';
 import { resolveFeatureWithLevel } from '../../lib/feature-aggregate.js';
+import { localDay } from '../../lib/local-day.js';
 import type { CostParts } from '../../lib/cost.js';
 import type { ModelMatch } from '../../lib/rate-book.js';
 import { loadRateBook } from '../../db/model-rates.js';
@@ -449,10 +450,10 @@ export function buildScopeReceipt(
               SUM(e.cache_write_tokens) AS cache_write, SUM(e.cache_read_tokens) AS cache_read,
               SUM(e.estimated_cost_usd) AS usd, MIN(e.timestamp) AS first, MAX(e.timestamp) AS last
          ${SIGNAL_JOINS}
-        WHERE date(e.timestamp, 'localtime') >= ?
+        WHERE e.timestamp >= ?
         GROUP BY e.session_id, local_date, e.model, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13`
     )
-    .all(since) as GroupRow[];
+    .all(localDay(since).start) as GroupRow[];
 
   const resolve = resolver();
   const sessions = new Map<string, ScopeSession>();

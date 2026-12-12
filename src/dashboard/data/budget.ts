@@ -1,6 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
 import { SOURCE_VALUES } from '../../lib/feature-aggregate.js';
 import type { SourceBudgets } from '../../lib/config.js';
+import { localRange, localToday } from '../../lib/local-day.js';
 
 // Burn-rate / budget status for the current billing cycle. Null when no budget
 // is configured (feature is opt-in). Spend covers ALL sources the user sees as
@@ -37,13 +38,6 @@ const SOURCE_LABELS: Record<BudgetSourceKey, string> = {
 // Days into a cycle before the linear projection is worth showing.
 const PROJECTION_MIN_DAYS = 3;
 
-// The local day a call was made on. The cycle's dates are local, like every
-// other day in the app (rollups, the calendar, Today), so spend is sorted into
-// days the same way: date(timestamp) alone would be the UTC day, which moves
-// evening calls west of UTC, and morning calls east of it, into the next or
-// previous cycle.
-const LOCAL_DAY = `date(timestamp, 'localtime')`;
-
 // Pure: spend + budget + cycle position → the full status shape. Shared by the
 // global budget and every per-source cap so the state logic can't diverge.
 function computeStatus(
@@ -79,16 +73,17 @@ function sourceSpend(db: DatabaseType.Database, key: BudgetSourceKey, start: str
   }
   const vals = SOURCE_VALUES[key];                      // fixed whitelist, no injection
   const ph = vals.map(() => '?').join(',');
+  const range = localRange(start, end);
   return (db.prepare(
     `SELECT COALESCE(SUM(estimated_cost_usd),0) AS u FROM usage_events
-      WHERE source IN (${ph}) AND ${LOCAL_DAY} >= ? AND ${LOCAL_DAY} < ?`
-  ).get(...vals, start, end) as { u: number }).u;
+      WHERE source IN (${ph}) AND timestamp >= ? AND timestamp < ?`
+  ).get(...vals, range.start, range.end) as { u: number }).u;
 }
 
 export function buildBudget(
   db: DatabaseType.Database,
   // `today` (YYYY-MM-DD) is injectable for deterministic tests; production
-  // leaves it undefined and we read the DB's localtime clock.
+  // leaves it undefined and we read the local clock.
   opts: { budgetUsd: number | null; cycleStartDay: number; sourceBudgets?: SourceBudgets; today?: string }
 ): BudgetReport | null {
   const sb: SourceBudgets = opts.sourceBudgets ?? { claude: null, copilot: null, cursor: null };
@@ -97,17 +92,21 @@ export function buildBudget(
   if (!hasGlobal && configuredSources.length === 0) return null;
 
   // Use the app's localtime "today" so the cycle lines up with the rest of the UI.
-  const today =
-    opts.today ?? (db.prepare(`SELECT date('now', 'localtime') AS d`).get() as { d: string }).d;
+  const today = opts.today ?? localToday();
   const { cycleStart, cycleEnd, daysElapsed, daysInCycle } = cycleBounds(today, opts.cycleStartDay);
+  // A call counts in the cycle of the local day it was made on, like every
+  // other day in the app (rollups, the calendar, Today): the cycle runs from
+  // local midnight to local midnight. The UTC day would move evening calls
+  // west of UTC, and morning calls east of it, into the next or previous cycle.
+  const cycle = localRange(cycleStart, cycleEnd);
 
   // Global blended spend (unchanged behavior): usage_events + cursor_daily_cost.
   const ueAll = (db
     .prepare(
       `SELECT COALESCE(SUM(estimated_cost_usd), 0) AS u FROM usage_events
-        WHERE ${LOCAL_DAY} >= ? AND ${LOCAL_DAY} < ?`
+        WHERE timestamp >= ? AND timestamp < ?`
     )
-    .get(cycleStart, cycleEnd) as { u: number }).u;
+    .get(cycle.start, cycle.end) as { u: number }).u;
   const curAll = (db
     .prepare(
       `SELECT COALESCE(SUM(usd), 0) AS u FROM cursor_daily_cost

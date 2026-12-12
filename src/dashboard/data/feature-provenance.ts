@@ -2,6 +2,7 @@ import type DatabaseType from 'better-sqlite3';
 import { homedir } from 'node:os';
 import { attribute, explainStep, type FeatureStep, type StepExplanation } from '../../lib/attribution.js';
 import { resolveFeatureWithLevel, type FeatureSignals } from '../../lib/feature-aggregate.js';
+import { localDay } from '../../lib/local-day.js';
 
 // How each feature on a page got its name: the attribution step behind most
 // of its spend in the window. Pages mark inferred names (a dotted underline,
@@ -46,16 +47,19 @@ export function featureProvenance(
   const out = new Map<string, FeatureProvenance>();
   if (featureKeys.length === 0) return out;
   const wanted = new Set(featureKeys);
+  // The first local day, as the timestamp it starts at, so the filter can use
+  // the timestamp index.
+  const since = localDay((db.prepare(`SELECT ${sinceDateSql} AS d`).get() as { d: string }).d).start;
   const rows = db
     .prepare(
       `SELECT ${SIGNAL_COLUMNS},
               SUM(e.estimated_cost_usd)                         AS usd
          ${SIGNAL_JOINS}
-        WHERE date(e.timestamp, 'localtime') >= ${sinceDateSql}
+        WHERE e.timestamp >= ?
           ${opts.sessionIds ? 'AND e.session_id IN (SELECT value FROM json_each(?))' : ''}
         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`
     )
-    .all(...(opts.sessionIds ? [JSON.stringify([...new Set(opts.sessionIds)])] : [])) as Row[];
+    .all(since, ...(opts.sessionIds ? [JSON.stringify([...new Set(opts.sessionIds)])] : [])) as Row[];
 
   // Spend per (feature, step, context), so the dominant way wins.
   const best = new Map<string, { usd: number; p: FeatureProvenance }>();

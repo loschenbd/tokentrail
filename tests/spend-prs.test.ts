@@ -307,6 +307,40 @@ describe('renderPrStrip', () => {
 
 // ── On the demo ledger ────────────────────────────────────────────────────────
 
+// A long session can ship many PRs; pricing each from a fresh read of its
+// calls made the strip read most of a window's calls many times over.
+describe('the PR strip', () => {
+  test("reads each session's calls once, however many PRs it shipped", () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const at = (h: number) => new Date(2026, 11, 10, h).toISOString();
+    for (let h = 9; h < 13; h++) {
+      db.prepare(`INSERT INTO usage_events (id, session_id, timestamp, model, estimated_cost_usd, repo, branch)
+                  VALUES (?, 's1', ?, 'claude-opus-4-5', 1, 'me/app', 'feat/x')`).run(`e${h}`, at(h));
+    }
+    const pr = db.prepare(`INSERT INTO session_prs (session_id, repo, pr_number, pr_title, pr_state, head_branch, merged_at)
+                           VALUES ('s1', 'me/app', ?, 'A change', 'merged', ?, ?)`);
+    pr.run(1, 'feat/x', at(10));
+    pr.run(2, 'feat/y', at(12));
+    const prepare = db.prepare;
+    let reads = 0;
+    const spy = function (this: DatabaseType.Database, sql: string) {
+      const st = prepare.call(this, sql);
+      if (/FROM usage_events\s+WHERE session_id = \? AND estimated_cost_usd > 0/.test(sql)) {
+        const all = st.all.bind(st) as (...a: unknown[]) => unknown[];
+        Object.defineProperty(st, 'all', { value: (...a: unknown[]) => { reads++; return all(...a); } });
+      }
+      return st;
+    };
+    Object.defineProperty(db, 'prepare', { value: spy, configurable: true });
+    const s = buildPrStrip(db, { from: '2026-12-01', to: '2026-12-11', now: NOW });
+    delete (db as { prepare?: unknown }).prepare;
+    assert.deepEqual(s.prs.map((p) => p.number).sort(), [1, 2]);
+    assert.equal(reads, 1);
+    db.close();
+  });
+});
+
 describe('Spend on the demo ledger', () => {
   let app: FastifyInstance;
   let dir: string;

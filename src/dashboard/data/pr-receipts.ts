@@ -54,6 +54,9 @@ export function buildReceipts(
     // Only these events, by session (the feature page passes its feature's
     // events in the window). Default: every priced event of each session.
     eventsBySession?: Map<string, SpendEvent[]>;
+    // Where the default comes from: pass one pricedEvents(db) to several
+    // receipts so a session they share is read once.
+    pricedEvents?: (sessionId: string) => SpendEvent[];
   } = {}
 ): Receipt {
   const { boundaries, assignment } = spendBoundaries(db, sessionIds, opts.assignment);
@@ -62,20 +65,10 @@ export function buildReceipts(
   let otherCommitsUsd = 0;
   let notShippedUsd = 0;
   let totalUsd = 0;
-  const events = db.prepare(
-    `SELECT timestamp, estimated_cost_usd AS usd, source FROM usage_events
-      WHERE session_id = ? AND estimated_cost_usd > 0`
-  );
+  const events = opts.pricedEvents ?? pricedEvents(db);
   for (const sessionId of new Set(sessionIds)) {
     const spend: SpendEvent[] =
-      opts.eventsBySession?.get(sessionId) ??
-      (opts.eventsBySession
-        ? []
-        : (events.all(sessionId) as Array<{ timestamp: string; usd: number; source: string }>).map((r) => ({
-            atMs: Date.parse(r.timestamp),
-            usd: r.usd,
-            source: r.source,
-          })));
+      opts.eventsBySession?.get(sessionId) ?? (opts.eventsBySession ? [] : events(sessionId));
     // The same cut as sliceSessionSpend, per call, so each PR knows its sources.
     const bucketOf = spendBucketer(boundaries.get(sessionId) ?? []);
     for (const e of spend) {
@@ -93,6 +86,29 @@ export function buildReceipts(
     }
   }
   return { byPr, otherCommitsUsd, notShippedUsd, totalUsd, assignment, sourcesByPr };
+}
+
+/** Every priced event of a session, each session read once per loader. A
+ *  long session can ship many PRs, and Spend's PR strip prices each of them
+ *  from it. */
+export function pricedEvents(db: DatabaseType.Database): (sessionId: string) => SpendEvent[] {
+  const stmt = db.prepare(
+    `SELECT timestamp, estimated_cost_usd AS usd, source FROM usage_events
+      WHERE session_id = ? AND estimated_cost_usd > 0`
+  );
+  const read = new Map<string, SpendEvent[]>();
+  return (sessionId) => {
+    let events = read.get(sessionId);
+    if (!events) {
+      events = (stmt.all(sessionId) as Array<{ timestamp: string; usd: number; source: string }>).map((r) => ({
+        atMs: Date.parse(r.timestamp),
+        usd: r.usd,
+        source: r.source,
+      }));
+      read.set(sessionId, events);
+    }
+    return events;
+  };
 }
 
 /** How each shipped PR stands (lib/attribution.ts prStandings): survived,

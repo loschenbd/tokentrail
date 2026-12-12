@@ -1,4 +1,5 @@
 import type DatabaseType from 'better-sqlite3';
+import { localDay } from '../../lib/local-day.js';
 
 export type SourceCost = {
   key: 'claude' | 'cursor' | 'copilot';
@@ -21,12 +22,14 @@ export function buildSources(
   // back out so the "Claude Code" line isn't overstated, WITHOUT changing the
   // combined total (claude line drops by exactly what the copilot line adds).
   const cutoff = `date('now','localtime','-${Math.max(0, opts.days - 1)} days')`;
+  // The window's first local day, as the timestamp it starts at.
+  const since = localDay((db.prepare(`SELECT ${cutoff} AS d`).get() as { d: string }).d).start;
   const copilotRow = db
     .prepare(
       `SELECT COALESCE(SUM(estimated_cost_usd), 0) AS u, COUNT(*) AS n FROM usage_events
-        WHERE source = 'copilot' AND date(timestamp, 'localtime') >= ${cutoff}`
+        WHERE source = 'copilot' AND timestamp >= ?`
     )
-    .get() as { u: number; n: number };
+    .get(since) as { u: number; n: number };
   const copilotUsd = round2(copilotRow.u);
   const claudeUsd = round2(Math.max(0, opts.claudeUsd - copilotUsd));
 

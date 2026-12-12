@@ -1,4 +1,5 @@
 import type DatabaseType from 'better-sqlite3';
+import { localDay } from '../../lib/local-day.js';
 
 // A branch (or feature) with no activity for this many days reads as stale.
 // Shared so the project page's per-feature status uses the same cutoff.
@@ -95,11 +96,11 @@ export function buildBranchGraph(
          FROM session_branch_links b
          JOIN usage_events u
               ON u.session_id = b.session_id AND u.repo = ?
-        WHERE date(u.timestamp, 'localtime') >= ?
+        WHERE u.timestamp >= ?
         GROUP BY b.branch
         ORDER BY firstEventAt ASC`
     )
-    .all(repo, repo, repo, windowStart) as Array<{
+    .all(repo, repo, repo, localDay(windowStart).start) as Array<{
       branch: string;
       firstEventAt: string;
       lastEventAt: string;

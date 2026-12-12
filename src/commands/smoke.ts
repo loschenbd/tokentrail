@@ -175,6 +175,29 @@ export type SmokeOptions = {
   keep?: boolean;
 };
 
+/**
+ * Everything the app reads from outside the database, pointed into dir:
+ * the home folder (and Claude Code's, inside it), the ledger, the hook log,
+ * the config, the settings folder. Offline, so nothing leaves the Mac.
+ * `tokentrail footprint` runs its daemons in the same folder layout.
+ */
+export function sandboxEnv(dir: string): Record<string, string> {
+  const home = join(dir, 'home');
+  return {
+    HOME: home,
+    TRACKER_DB_PATH: join(dir, 'tracker.db'),
+    // Ingest applies the Stop hook's log; the real one stays unread.
+    TRACKER_LOG_DIR: join(dir, 'logs'),
+    TOKENTRAIL_CONFIG: join(dir, 'config.json'),
+    TOKENTRAIL_SETTINGS_DIR: join(dir, 'settings'),
+    CLAUDE_CONFIG_DIR: join(home, '.claude'),
+    TOKENTRAIL_OFFLINE: '1',
+  };
+}
+
+/** The variables a sandboxed run sets, the port included. */
+export const SANDBOX_KEYS = [...Object.keys(sandboxEnv('')), 'TOKENTRAIL_PORT'];
+
 export async function runSmoke(opts: SmokeOptions = {}): Promise<SmokeResult & { dir: string }> {
   const version = runningVersion();
   const { resolveTrackerDbPath } = await import('../lib/tracker-db-path.js');
@@ -186,22 +209,9 @@ export async function runSmoke(opts: SmokeOptions = {}): Promise<SmokeResult & {
   if (resolve(dbPath) === live) throw new Error('The smoke test would open your live ledger.');
   mkdirSync(claudeDir, { recursive: true });
 
-  // Everything the app reads from outside the database, pointed into the folder.
-  const keys = [
-    'HOME', 'TRACKER_DB_PATH', 'TRACKER_LOG_DIR', 'TOKENTRAIL_CONFIG', 'TOKENTRAIL_SETTINGS_DIR',
-    'CLAUDE_CONFIG_DIR', 'TOKENTRAIL_OFFLINE', 'TOKENTRAIL_PORT',
-  ];
+  const keys = SANDBOX_KEYS;
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-  Object.assign(process.env, {
-    HOME: home,
-    TRACKER_DB_PATH: dbPath,
-    // Ingest applies the Stop hook's log; the real one stays unread.
-    TRACKER_LOG_DIR: join(dir, 'logs'),
-    TOKENTRAIL_CONFIG: join(dir, 'config.json'),
-    TOKENTRAIL_SETTINGS_DIR: join(dir, 'settings'),
-    CLAUDE_CONFIG_DIR: claudeDir,
-    TOKENTRAIL_OFFLINE: '1',
-  });
+  Object.assign(process.env, sandboxEnv(dir));
   const steps: SmokeStep[] = [];
   const { closeDb, getDb } = await import('../db/db.js');
   const { resetConfigCache } = await import('../lib/config.js');

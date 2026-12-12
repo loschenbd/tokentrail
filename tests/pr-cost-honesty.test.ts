@@ -16,7 +16,9 @@ import { resetConfigCache } from '../src/lib/config.js';
 import { buildFeatureDetail } from '../src/dashboard/data/feature.js';
 import { renderFeature } from '../src/dashboard/render/feature.js';
 import { buildPrReceipt, buildSessionReceipt } from '../src/dashboard/data/receipt.js';
-import { renderPrReceipt, renderSessionReceipt } from '../src/dashboard/render/receipt.js';
+import { renderPrReceipt } from '../src/dashboard/render/receipt.js';
+import { buildSessionPage } from '../src/dashboard/data/session-page.js';
+import { renderSessionPage, SESSION_TABS } from '../src/dashboard/render/session-page.js';
 import { buildReceipts, costPerPr, costPerPrJson, loadPrStandings } from '../src/dashboard/data/pr-receipts.js';
 import { receiptLines, receiptShipped } from '../src/commands/prs.js';
 import { callTool } from '../src/mcp/tools.js';
@@ -129,8 +131,10 @@ describe('a cost per PR never shows without its method, price basis and coverage
     let withPrs = 0;
     for (const id of sessionsWithPrs()) {
       const vm = buildSessionReceipt(db, id, {}, { transcripts });
-      if (vm) {
-        const html = renderSessionReceipt(vm);
+      const page = vm ? buildSessionPage(db, vm) : null;
+      if (vm && page) {
+        // Every sheet of the session's page.
+        const html = SESSION_TABS.map((tab) => renderSessionPage({ page, receipt: vm, tab, order: 'cost', all: true, trail: '' })).join('\n');
         assert.doesNotMatch(html, UNKIND, id);
         if (vm.shipped.length > 0) assert.match(html, /Session-joined: each call counts toward the first commit or merge after it, at API list prices/);
       }

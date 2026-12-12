@@ -47,15 +47,22 @@ export function findingValue(f: RailFinding): string {
   return '';
 }
 
-export function renderRailFindings(f: RailFindings): string {
-  const aside = f.active === 0
+/**
+ * The findings card. On a session's page (`sessionId`) it is headed "Worth a
+ * look here", and a finding's link to that same session is left off: you're
+ * on it.
+ */
+export function renderRailFindings(f: RailFindings, opts: { sessionId?: string } = {}): string {
+  const here = opts.sessionId ? `/session/${encodeURIComponent(opts.sessionId)}` : null;
+  const title = here ? 'Worth a look here' : 'Findings';
+  const aside = f.active === 0 || here
     ? ''
     : `<a class="rail-aside" href="/findings">${f.fresh > 0 ? `${f.fresh} new` : `${f.active} open`}</a>`;
   const body = f.items.length === 0
     ? '<p class="muted rail-empty">Nothing needs a look. The trail is calm.</p>'
     : f.items
         .map((a) => {
-          const open = a.href ? `<a href="${escapeHtml(a.href)}">${openText(a.href, a.sessions)}</a>` : '';
+          const open = a.href && a.href !== here ? `<a href="${escapeHtml(a.href)}">${openText(a.href, a.sessions)}</a>` : '';
           return `<div class="find" data-anomaly-id="${a.id}">
         <span class="g" aria-hidden="true">${GLYPH[a.kind] ?? '◇'}</span><span class="t">${escapeHtml(a.reason)}</span>${findingValue(a)}
         ${a.fix ? `<span class="d">${escapeHtml(a.fix)}</span>` : ''}
@@ -67,7 +74,7 @@ export function renderRailFindings(f: RailFindings): string {
     ? `<div class="footer-link"><a href="/findings">All ${f.active} findings</a></div>`
     : '';
   return `<section class="card find-card" aria-labelledby="find-h">
-    <div class="rail-h"><h2 class="label" id="find-h">Findings</h2>${aside}</div>
+    <div class="rail-h"><h2 class="label" id="find-h">${title}</h2>${aside}</div>
     ${body}
     ${more}
   </section>`;

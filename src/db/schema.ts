@@ -386,4 +386,19 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     key          TEXT PRIMARY KEY,
     last_row_id  INTEGER NOT NULL
   )`,
+
+  // The prompts typed in a session's main thread (ingest scan v9), one row
+  // per Claude Code promptId. A turn is a prompt and every call after it up
+  // to the next one, subagents' included: calls are matched to turns by
+  // time when a page asks (data/session-turns.ts), so no event row records
+  // its turn. The prompt is kept to its first 1,000 characters.
+  `CREATE TABLE IF NOT EXISTS session_turns (
+    session_id  TEXT NOT NULL,
+    prompt_id   TEXT NOT NULL,
+    at          TEXT NOT NULL,
+    prompt      TEXT,
+    PRIMARY KEY (session_id, prompt_id)
+  )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_session_turns_at ON session_turns (session_id, at)`,
 ];

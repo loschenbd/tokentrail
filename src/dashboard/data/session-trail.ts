@@ -164,6 +164,31 @@ function rebuildText(cause: TrailRebuild['cause'], gapMs: number | null, tokens:
   }
 }
 
+export type RebuildRow = Pick<Row, 'timestamp' | 'agent_id' | 'input_tokens' | 'cache_read_tokens' | 'cache_write_tokens'>;
+
+/**
+ * The calls that wrote most of their prompt to the cache again, in time
+ * order, each judged against the call before it on the same thread (the
+ * main thread, or one subagent): `first` when there was none.
+ */
+export function rebuildsOf(rows: readonly RebuildRow[]): Array<{ index: number; cause: TrailRebuild['cause']; gapMs: number | null }> {
+  const out: Array<{ index: number; cause: TrailRebuild['cause']; gapMs: number | null }> = [];
+  const prev = new Map<string, { timestamp: string; promptTokens: number }>();
+  rows.forEach((r, i) => {
+    const thread = r.agent_id ?? '';
+    const promptTokens = r.input_tokens + r.cache_read_tokens + r.cache_write_tokens;
+    const before = prev.get(thread) ?? null;
+    prev.set(thread, { timestamp: r.timestamp, promptTokens });
+    if (promptTokens < REBUILD.minPromptTokens || r.cache_write_tokens < promptTokens * REBUILD.minWriteShare) return;
+    out.push({
+      index: i,
+      cause: before ? rebuildCause(before, { timestamp: r.timestamp, promptTokens }) : 'first',
+      gapMs: before ? Date.parse(r.timestamp) - Date.parse(before.timestamp) : null,
+    });
+  });
+  return out;
+}
+
 export function buildSessionTrail(db: DatabaseType.Database, sessionId: string): SessionTrail | null {
   const rows = db
     .prepare(
@@ -212,17 +237,9 @@ export function buildSessionTrail(db: DatabaseType.Database, sessionId: string):
   });
 
   // Cache rebuilds, judged per thread the way `tokentrail context` judges them.
-  const rebuilds: TrailRebuild[] = [];
-  const prev = new Map<string, { timestamp: string; promptTokens: number }>();
-  rows.forEach((r, i) => {
-    const thread = r.agent_id ?? '';
-    const promptTokens = r.input_tokens + r.cache_read_tokens + r.cache_write_tokens;
-    const before = prev.get(thread) ?? null;
-    prev.set(thread, { timestamp: r.timestamp, promptTokens });
-    if (promptTokens < REBUILD.minPromptTokens || r.cache_write_tokens < promptTokens * REBUILD.minWriteShare) return;
-    const cause = before ? rebuildCause(before, { timestamp: r.timestamp, promptTokens }) : 'first';
-    const gapMs = before ? callMs[i]! - Date.parse(before.timestamp) : null;
-    rebuilds.push({
+  const rebuilds: TrailRebuild[] = rebuildsOf(rows).map(({ index: i, cause, gapMs }) => {
+    const r = rows[i]!;
+    return {
       t: rel(callMs[i]!),
       c: tl.toCompressed(callMs[i]!),
       at: r.timestamp,
@@ -232,7 +249,7 @@ export function buildSessionTrail(db: DatabaseType.Database, sessionId: string):
       tokens: r.cache_write_tokens,
       usd: r.usd,
       text: rebuildText(cause, gapMs, r.cache_write_tokens, r.usd),
-    });
+    };
   });
 
   // Lanes: each subagent's run, and each Workflow run as one bar.

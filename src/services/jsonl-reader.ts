@@ -76,6 +76,14 @@ export type GitSignal = {
 // A tool call, by the response (usage event) that made it, with a hash of
 // its name and input so a repeat of the same call can be told apart from a
 // new one. The input itself is never kept.
+// A prompt typed in a session's main thread: the start of a turn. promptId
+// is Claude Code's id for the turn (the record's uuid when it has none); a
+// second prompt carrying the same id is part of the same turn.
+export type TurnPrompt = { sessionId: string; promptId: string; at: string; prompt: string | null };
+
+/** How much of a prompt is kept. */
+export const PROMPT_MAX = 1000;
+
 export type ToolCall = { toolUseId: string; eventId: string; sig: string; at: string };
 // A tool call's result: only whether it failed. Its content is never kept.
 export type ToolResult = { toolUseId: string; isError: boolean };
@@ -100,6 +108,10 @@ export type SessionScan = {
   // call; ingest pairs them.
   toolCalls: ToolCall[];
   toolResults: ToolResult[];
+  // The prompts this read saw in the main thread (none for a subagent's
+  // transcript), and the latest title Claude Code gave the session.
+  turns: TurnPrompt[];
+  aiTitle: string | null;
   // Absolute byte offset just past the last line this scan parsed. Feed it
   // back as `start` next time to read only what was appended since.
   consumedBytes: number;
@@ -174,6 +186,8 @@ export async function scanSessionFile(
   let agentType = runMeta?.agentType ?? null;
   let brief: string | null = null;
   let title: string | null = null;
+  const turns: TurnPrompt[] = [];
+  let aiTitle: string | null = null;
   let firstSeenAt: string | null = null;
   let lastSeenAt: string | null = null;
   let consumedBytes = start;
@@ -210,6 +224,11 @@ export async function scanSessionFile(
     }
     if (usage) onUsage(usage);
     noteTools(row, usage, toolCalls, toolResults);
+    if (!isSubagent && row.type === 'ai-title') {
+      const t = asString(row.aiTitle)?.replace(/\s+/g, ' ').trim();
+      if (t) aiTitle = truncate(t, 200);
+      return;
+    }
     // A compaction summary carries the time it was written, which for a
     // precomputed compaction is hours before it was applied. It's context,
     // not activity: it doesn't date the session, its signals or its title.
@@ -233,6 +252,17 @@ export async function scanSessionFile(
       if (isRecord(att) && att.type === 'remote_session_change') {
         const remote = remoteSessionId(asString(att.url));
         if (remote) noteSignal(sid, 'remote', remote, ts);
+      }
+    }
+    // A turn starts with a prompt typed in the main thread. Hook and skill
+    // injections (isMeta), compaction summaries (returned above) and a
+    // subagent's brief are not prompts.
+    if (!isSubagent && row.type === 'user' && row.isSidechain !== true && row.isMeta !== true && row.isVisibleInTranscriptOnly !== true) {
+      const at = asString(row.timestamp);
+      const typed = typedPrompt(row.message);
+      const promptId = asString(row.promptId) ?? asString(row.uuid);
+      if (at && typed && promptId) {
+        turns.push({ sessionId: asString(row.sessionId) ?? sessionId, promptId, at, prompt: typed.text });
       }
     }
     // A subagent's first prompt is its task brief, not the session's title.
@@ -294,8 +324,55 @@ export async function scanSessionFile(
     forkedSkills,
     toolCalls,
     toolResults,
+    turns,
+    aiTitle,
     consumedBytes,
   };
+}
+
+/**
+ * The text of a prompt someone typed, or null when the user record isn't
+ * one: a tool result, a command's output, an interruption notice or a
+ * whole-message system reminder. A prompt with no text (an image alone)
+ * comes back as { text: null }. A slash command reads as "/name args".
+ */
+export function typedPrompt(msg: unknown): { text: string | null } | null {
+  if (!isRecord(msg)) return null;
+  const content = msg.content;
+  const parts: string[] = [];
+  let images = 0;
+  if (typeof content === 'string') {
+    parts.push(content);
+  } else if (Array.isArray(content)) {
+    for (const block of content) {
+      if (!isRecord(block)) continue;
+      if (block.type === 'tool_result') return null;
+      if (block.type === 'image') images++;
+      if (block.type === 'text') {
+        const t = asString(block.text);
+        if (t) parts.push(t);
+      }
+    }
+  } else {
+    return null;
+  }
+  const kept: string[] = [];
+  for (const raw of parts) {
+    const s = raw.trim();
+    if (s.startsWith('<local-command-') || s.startsWith('[Request interrupted')) return null;
+    const name = s.match(/<command-name>([^<]+)<\/command-name>/i)?.[1]?.trim();
+    if (name) {
+      const args = s.match(/<command-args>([\s\S]*?)<\/command-args>/i)?.[1]?.trim();
+      kept.push(args ? `${name} ${args}` : name);
+      continue;
+    }
+    // A hook's reminder rides along with the prompt; the prompt is the rest.
+    const t = s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '').replace(/\s+/g, ' ').trim();
+    if (t) kept.push(t);
+  }
+  const text = kept.join(' ');
+  if (text) return { text: truncate(text, PROMPT_MAX) };
+  return images > 0 ? { text: null } : null;
 }
 
 // The tool calls on an assistant line (one response is written as a line

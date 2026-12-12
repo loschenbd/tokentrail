@@ -39,7 +39,9 @@ import { weekLook } from './data/first-look.js';
 import { freshenIfStale, freshnessReadings } from './freshen.js';
 import { trailHealth, type TrailHealth } from './lib/trail-health.js';
 import { buildCall, buildPrReceipt, buildScopeReceipt, buildSessionReceipt, type ReceiptFilter } from './data/receipt.js';
-import { renderCallDetail, renderPrReceipt, renderScopeReceipt, renderSessionReceipt, shortTitle } from './render/receipt.js';
+import { renderCallDetail, renderPrReceipt, renderScopeReceipt, shortTitle } from './render/receipt.js';
+import { buildSessionPage } from './data/session-page.js';
+import { renderSessionPage, sessionTab, sessionTitle } from './render/session-page.js';
 import { findCallLines } from '../services/transcripts.js';
 import { readSetupStatus } from './data/setup-status.js';
 import { runInstallSkills } from '../commands/install-skills.js';
@@ -263,20 +265,40 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   };
 
   app.get<{ Params: { id: string } }>('/session/:id', async (req, reply) => {
-    const filter = parseReceiptFilter(req.query);
-    const page = Number.parseInt(String((req.query as Record<string, unknown>).page ?? '1'), 10);
-    const vm = buildSessionReceipt(getDb(), req.params.id, filter, { page: Number.isFinite(page) ? page : 1 });
+    const q = (typeof req.query === 'object' && req.query !== null ? req.query : {}) as Record<string, unknown>;
+    const filter = parseReceiptFilter(q);
+    // One turn's calls: the Turns sheet links each cost here.
+    const turn = typeof q.turn === 'string' && /^\d{1,6}$/.test(q.turn) ? Number(q.turn) : null;
+    if (turn !== null) filter.turn = turn;
+    const pageNo = Number.parseInt(String(q.page ?? '1'), 10);
+    const db = getDb();
+    const vm = buildSessionReceipt(db, req.params.id, filter, { page: Number.isFinite(pageNo) ? pageNo : 1 });
     if (!vm) return notFound(reply, opts.defaultDays, 'No session with this id is in the ledger.');
-    // One page: the trail on top, the receipt's line items below it.
-    const trail = buildSessionTrail(getDb(), req.params.id);
-    const name = sessionName(vm.title, vm.copilot);
-    return receiptPage(
-      reply,
-      name,
-      renderSessionReceipt(vm, { afterHead: trail ? renderSessionTrail(trail, { filtered: Boolean(vm.filter) }) : '' }),
-      [spendCrumb(opts.defaultDays), { label: name }],
-      trail ? ['session-trail.js'] : []
-    );
+    // The figures, rail and crumbs speak for the whole session, whatever the Calls sheet is filtered to.
+    const whole = vm.filter ? buildSessionReceipt(db, req.params.id, {}, { page: 1 })! : vm;
+    const page = buildSessionPage(db, whole, { hidden: hiddenProjectPatterns(), muted: mutedAnomalyKinds() });
+    if (!page) return notFound(reply, opts.defaultDays, 'No session with this id is in the ledger.');
+    const trail = buildSessionTrail(db, req.params.id);
+    const tab = sessionTab(q.tab, page, Boolean(vm.filter));
+    const name = shortTitle(sessionTitle(page) ?? sessionName(vm.title, vm.copilot), 60);
+    // Spend › project › feature › this session, each step that has a page of its own.
+    const crumbs: Crumb[] = [spendCrumb(opts.defaultDays)];
+    if (page.head.projectKey && page.head.projectName && !page.head.projectKey.startsWith('__')) {
+      crumbs.push({ label: page.head.projectName, href: `/project/${encodeURIComponent(page.head.projectKey)}` });
+    }
+    if (page.head.featureKey && page.head.featureName && !page.head.featureKey.startsWith('__') && page.head.featureName !== page.head.projectName) {
+      crumbs.push({ label: page.head.featureName, href: `/feature/${encodeURIComponent(page.head.featureKey)}` });
+    }
+    crumbs.push({ label: 'Session' });
+    const body = renderSessionPage({
+      page,
+      receipt: vm,
+      tab,
+      order: q.order === 'time' ? 'time' : 'cost',
+      all: q.all === '1',
+      trail: trail ? renderSessionTrail(trail, { filtered: Boolean(vm.filter) }) : '',
+    });
+    return receiptPage(reply, name, body, crumbs, trail ? ['session-trail.js'] : []);
   });
 
   app.get<{ Params: { id: string; eventId: string } }>('/session/:id/call/:eventId', async (req, reply) => {

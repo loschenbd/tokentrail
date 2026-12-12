@@ -278,7 +278,7 @@ describe('receipt routes', () => {
     try {
       const s = await app.inject({ url: '/session/s1?feature=faster-search&days=30' });
       assert.equal(s.statusCode, 200);
-      assert.match(s.body, /Receipt · session/);
+      assert.match(s.body, /<p class="meta">Session in /);
       assert.match(s.body, /<b>\$23\.00<\/b> of this session's \$31\.00/);
       assert.match(s.body, /Transcript gone/);
       const call = await app.inject({ url: '/session/s1/call/msg_e1' });
@@ -302,7 +302,9 @@ describe('receipt routes', () => {
 
 describe('Copilot sessions on receipts', () => {
   test('an untitled Copilot session is called one, on every receipt that lists it', async () => {
-    const { renderSessionReceipt, renderCallDetail, renderScopeReceipt } = await import('../src/dashboard/render/receipt.js');
+    const { renderCallDetail, renderScopeReceipt } = await import('../src/dashboard/render/receipt.js');
+    const { buildSessionPage } = await import('../src/dashboard/data/session-page.js');
+    const { renderSessionPage } = await import('../src/dashboard/render/session-page.js');
     const cdb = new Database(':memory:');
     runMigrations(cdb);
     const day = (cdb.prepare(`SELECT date('now', 'localtime') AS d`).get() as { d: string }).d;
@@ -314,7 +316,7 @@ describe('Copilot sessions on receipts', () => {
     ).run(`copilot:${sid}:1`, sid, `${day}T00:30:00Z`);
 
     const vm = buildSessionReceipt(cdb, sid, {})!;
-    const page = renderSessionReceipt(vm);
+    const page = renderSessionPage({ page: buildSessionPage(cdb, vm)!, receipt: vm, tab: 'calls', order: 'cost', all: false, trail: '' });
     assert.match(page, /Copilot session/);
     assert.doesNotMatch(page, /Claude Code wrote no title/);
     // A Copilot transcript was never Tokentrail's to read, so it isn't "gone".

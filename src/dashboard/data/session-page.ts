@@ -1,0 +1,376 @@
+import type DatabaseType from 'better-sqlite3';
+import { isFeatureBranch, type PriceBasis } from '../../lib/attribution.js';
+import { getConfig } from '../../lib/config.js';
+import { loadRateBook } from '../../db/model-rates.js';
+import type { CostedRow } from '../../db/reprice.js';
+import { bucketProject } from '../lib/project-bucket.js';
+import { eventsVisiblePredicate, hiddenFeatureKeys } from '../lib/hidden-projects.js';
+import type { SessionReceiptVM } from './receipt.js';
+import { rebuildsOf } from './session-trail.js';
+import { indexTurns, loadPrompts } from './session-turns.js';
+import { addToKinds, emptyKinds, kindRows, TOKEN_KINDS, type KindRow, type TokenKind } from './token-kinds.js';
+import { buildRailFindings, type RailFindings } from './today-rail.js';
+
+// The session page: what the session was (its title, first prompt and
+// where it ran), what it led to (branch, commits, PR), its figures, its
+// turns, where its cost went by kind of token, what it counted toward, and
+// the findings that name it. The receipt (data/receipt.ts) still carries
+// the calls and how each was attributed; this reads it, never re-derives it.
+
+/** A gap between calls past the 5-minute cache: the page calls it a pause. */
+export const PAUSE_MS = 5 * 60_000;
+/** A session's rank is said only this high up… */
+export const RANK_SHOWN = 5;
+/** …and only among at least this many sessions. */
+export const RANK_MIN_SESSIONS = 5;
+const WEEK_MS = 7 * 86_400_000;
+
+export type SessionHead = {
+  /** The title Claude Code gave the session; null when it gave none. */
+  aiTitle: string | null;
+  /** The first prompt, as much as is kept. */
+  prompt: string | null;
+  firstAt: string;
+  lastAt: string;
+  projectKey: string | null;
+  projectName: string | null;
+  featureKey: string | null;
+  featureName: string | null;
+};
+
+export type SessionRank = { place: number; of: number; when: 'this week' | 'that week' };
+
+export type SessionFigures = {
+  usd: number;
+  calls: number;
+  rank: SessionRank | null;
+  activeMs: number;
+  spanMs: number;
+  /** Gaps between calls longer than PAUSE_MS. */
+  pauses: number;
+  /** Null when no prompts are on record. */
+  turns: number | null;
+  /** Subagent runs, a Workflow counting once. */
+  agentRuns: number;
+  /** Cache reads over all input tokens; null with no input. */
+  cacheHit: number | null;
+  /** Calls that wrote most of their prompt to the cache again, past the first. */
+  rebuilds: number;
+  /** Of those, the ones after a pause that let the cache lapse… */
+  lapsed: number;
+  /** …and what their cache writes cost. */
+  lapsedUsd: number;
+};
+
+export type TurnAgent = { label: string; brief: string | null; calls: number; usd: number };
+
+export type SessionTurn = {
+  /** 1 and up; 0 for calls before the first prompt on record. */
+  n: number;
+  at: string | null;
+  prompt: string | null;
+  calls: number;
+  usd: number;
+  /** Input of every kind (fresh, cache read, cache write) → output. */
+  tokensIn: number;
+  tokensOut: number;
+  cacheHit: number | null;
+  /** The turn's cost by kind of token, where the rate card splits it. */
+  kinds: Record<TokenKind, number>;
+  /** Rebuilds in the turn, and the gap before the first one that followed a pause. */
+  rebuilds: number;
+  lapsedGapMs: number | null;
+  agents: TurnAgent[];
+};
+
+export type SessionTrack = {
+  /** The feature branch most of the cost ran on. */
+  branch: string | null;
+  /** With no feature branch, the main line it ran on. */
+  mainline: string | null;
+  commits: number;
+  prs: Array<{ repo: string; number: number; title: string | null; state: 'open' | 'merged' | 'closed'; url: string | null }>;
+  /** Git history shows the branch merged (with or without a PR). */
+  mergedInGit: boolean;
+};
+
+export type CountedToward = {
+  featureKey: string;
+  featureName: string;
+  inferred: boolean;
+  how: string;
+  calls: number;
+  totalCalls: number;
+  usd: number;
+  basis: PriceBasis;
+  /** Other features some of the calls counted toward, costliest first. */
+  others: Array<{ featureKey: string; featureName: string; calls: number; usd: number }>;
+};
+
+export type SessionPageVM = {
+  sessionId: string;
+  copilot: boolean;
+  head: SessionHead;
+  figures: SessionFigures;
+  track: SessionTrack | null;
+  /** Null when the session's prompts aren't on record. */
+  turns: SessionTurn[] | null;
+  kinds: { rows: KindRow[]; unsplitUsd: number; totalUsd: number };
+  counted: CountedToward | null;
+  findings: RailFindings;
+};
+
+type Row = CostedRow & {
+  id: string;
+  usd: number;
+  repo: string | null;
+  branch: string | null;
+  agent_id: string | null;
+  agent_type: string | null;
+  workflow_id: string | null;
+};
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export function buildSessionPage(
+  db: DatabaseType.Database,
+  whole: SessionReceiptVM,
+  opts: { now?: Date; hidden?: string[]; muted?: string[] } = {}
+): SessionPageVM | null {
+  const id = whole.sessionId;
+  const rows = db
+    .prepare(
+      `SELECT id, timestamp, model, input_tokens, output_tokens, cache_write_tokens, cache_write_1h_tokens, cache_read_tokens,
+              speed, inference_geo, web_search_requests, refusal_category, iterations_json, estimated_cost_usd AS usd,
+              repo, branch, agent_id, agent_type, workflow_id
+         FROM usage_events WHERE session_id = ? ORDER BY timestamp, id`
+    )
+    .all(id) as Row[];
+  if (rows.length === 0) return null;
+  const session = db.prepare(`SELECT title, ai_title AS aiTitle FROM sessions WHERE session_id = ?`).get(id) as
+    | { title: string | null; aiTitle: string | null }
+    | undefined;
+  const book = loadRateBook(db);
+  const callMs = rows.map((r) => Date.parse(r.timestamp));
+
+  // Where the cost went, call by call.
+  const kinds = emptyKinds();
+  const splits = rows.map((r) => addToKinds(kinds, r, r.usd, book));
+
+  // Rebuilds past each thread's first call; the lapsed ones followed a pause.
+  const rebuilds = rebuildsOf(rows).filter((b) => b.cause !== 'first');
+  const lapsedAt = new Map(rebuilds.filter((b) => b.cause === 'idle_short' || b.cause === 'idle_long').map((b) => [b.index, b.gapMs]));
+  const lapsedUsd = [...lapsedAt.keys()].reduce((a, i) => a + (splits[i]?.cacheWrite ?? 0), 0);
+
+  // Turns.
+  const prompts = loadPrompts(db, id);
+  const turns = prompts.length > 0 ? buildTurns(db, id, rows, callMs, splits, prompts, rebuilds.map((b) => b.index), lapsedAt) : null;
+
+  // Figures.
+  const usd = rows.reduce((a, r) => a + r.usd, 0);
+  const input = rows.reduce((a, r) => a + r.input_tokens + r.cache_read_tokens + r.cache_write_tokens, 0);
+  const reads = rows.reduce((a, r) => a + r.cache_read_tokens, 0);
+  const times = [...callMs, ...prompts.map((p) => p.atMs)].sort((a, b) => a - b);
+  let activeMs = 0;
+  let pauses = 0;
+  for (let i = 1; i < times.length; i++) {
+    const d = times[i]! - times[i - 1]!;
+    if (d > PAUSE_MS) pauses++;
+    else activeMs += d;
+  }
+  const runs = new Set(rows.filter((r) => r.agent_id).map((r) => r.workflow_id ?? r.agent_id));
+  const figures: SessionFigures = {
+    usd: round2(usd),
+    calls: rows.length,
+    rank: rankOf(db, id, usd, callMs[0]!, callMs[callMs.length - 1]!, opts),
+    activeMs,
+    spanMs: times[times.length - 1]! - times[0]!,
+    pauses,
+    turns: turns ? turns.filter((t) => t.n > 0).length : null,
+    agentRuns: runs.size,
+    cacheHit: input > 0 ? reads / input : null,
+    rebuilds: rebuilds.length,
+    lapsed: lapsedAt.size,
+    lapsedUsd: round2(lapsedUsd),
+  };
+
+  // Where it ran: the repo the most cost ran in names the project.
+  const byRepo = new Map<string, number>();
+  for (const r of rows) if (r.repo) byRepo.set(r.repo, (byRepo.get(r.repo) ?? 0) + r.usd);
+  const topRepo = [...byRepo].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const counted = countedToward(whole);
+  const project = counted ? bucketProject({ featureKey: counted.featureKey, featureName: counted.featureName, repo: topRepo }) : null;
+  const first = turns?.find((t) => t.n > 0 && t.prompt);
+
+  return {
+    sessionId: id,
+    copilot: whole.copilot,
+    head: {
+      aiTitle: session?.aiTitle ?? null,
+      prompt: first?.prompt ?? session?.title ?? null,
+      firstAt: rows[0]!.timestamp,
+      lastAt: rows[rows.length - 1]!.timestamp,
+      projectKey: project?.projectKey ?? null,
+      projectName: project?.projectName ?? null,
+      featureKey: counted?.featureKey ?? null,
+      featureName: counted?.featureName ?? null,
+    },
+    figures,
+    track: trackOf(db, id, rows),
+    turns,
+    kinds: { rows: kindRows(kinds), unsplitUsd: round2(kinds.unsplitUsd), totalUsd: round2(usd) },
+    counted,
+    findings: buildRailFindings(db, { hidden: opts.hidden, now: opts.now, muted: opts.muted, sessionId: id }),
+  };
+}
+
+function buildTurns(
+  db: DatabaseType.Database,
+  sessionId: string,
+  rows: readonly Row[],
+  callMs: readonly number[],
+  splits: ReadonlyArray<Record<TokenKind, number> | null>,
+  prompts: ReturnType<typeof loadPrompts>,
+  rebuildIdx: readonly number[],
+  lapsedAt: ReadonlyMap<number, number | null>
+): SessionTurn[] {
+  const { spans, turnOfCall } = indexTurns(prompts, callMs);
+  const byN = new Map<number, SessionTurn & { runs: Map<string, TurnAgent>; read: number }>();
+  for (const s of spans) {
+    byN.set(s.n, {
+      n: s.n, at: s.prompt?.at ?? null, prompt: s.prompt?.prompt ?? null,
+      calls: 0, usd: 0, tokensIn: 0, tokensOut: 0, cacheHit: null,
+      kinds: { cacheRead: 0, cacheWrite: 0, output: 0, input: 0, webSearch: 0 },
+      rebuilds: 0, lapsedGapMs: null, agents: [], runs: new Map(), read: 0,
+    });
+  }
+  const briefs = new Map(
+    (db.prepare(`SELECT agent_id AS id, COALESCE(description, skill) AS brief FROM agents WHERE session_id = ?`).all(sessionId) as Array<{ id: string; brief: string | null }>)
+      .map((a) => [a.id, a.brief])
+  );
+  const rebuildSet = new Set(rebuildIdx);
+  rows.forEach((r, i) => {
+    const t = byN.get(turnOfCall[i]!)!;
+    t.calls++;
+    t.usd += r.usd;
+    t.tokensIn += r.input_tokens + r.cache_read_tokens + r.cache_write_tokens;
+    t.tokensOut += r.output_tokens;
+    t.read += r.cache_read_tokens;
+    const split = splits[i];
+    if (split) for (const k of TOKEN_KINDS) t.kinds[k] += split[k];
+    if (rebuildSet.has(i)) t.rebuilds++;
+    if (lapsedAt.has(i) && t.lapsedGapMs === null) t.lapsedGapMs = lapsedAt.get(i) ?? null;
+    if (r.agent_id) {
+      const key = r.workflow_id ? `wf:${r.workflow_id}` : `ag:${r.agent_id}`;
+      let run = t.runs.get(key);
+      if (!run) {
+        run = r.workflow_id
+          ? { label: 'Workflow', brief: null, calls: 0, usd: 0 }
+          : { label: `${r.agent_type ?? 'general'} subagent`, brief: briefs.get(r.agent_id) ?? null, calls: 0, usd: 0 };
+        t.runs.set(key, run);
+      }
+      run.calls++;
+      run.usd += r.usd;
+    }
+  });
+  return [...byN.values()].map(({ runs, read, ...t }) => ({
+    ...t,
+    usd: round2(t.usd),
+    cacheHit: t.tokensIn > 0 ? read / t.tokensIn : null,
+    kinds: Object.fromEntries(TOKEN_KINDS.map((k) => [k, round2(t.kinds[k])])) as Record<TokenKind, number>,
+    agents: [...runs.values()].map((a) => ({ ...a, usd: round2(a.usd) })).sort((a, b) => b.usd - a.usd),
+  }));
+}
+
+/**
+ * Where the session stands among the sessions of the week it ended in
+ * (the 7 days up to its last call), by cost. Said only near the top, among
+ * enough sessions, and for a session that fits in the week.
+ */
+function rankOf(
+  db: DatabaseType.Database,
+  id: string,
+  usd: number,
+  firstMs: number,
+  lastMs: number,
+  opts: { now?: Date; hidden?: string[] }
+): SessionRank | null {
+  const from = lastMs - WEEK_MS;
+  if (firstMs <= from) return null;
+  const hidden = opts.hidden ?? [];
+  const visible = hidden.length ? eventsVisiblePredicate(hidden, hiddenFeatureKeys(db, hidden)) : '1=1';
+  const others = db
+    .prepare(
+      `SELECT session_id AS id, SUM(estimated_cost_usd) AS usd FROM usage_events
+        WHERE timestamp > ? AND timestamp <= ? AND session_id != ? AND ${visible}
+        GROUP BY session_id`
+    )
+    .all(new Date(from).toISOString(), new Date(lastMs).toISOString(), id) as Array<{ id: string; usd: number }>;
+  const of = others.length + 1;
+  const place = 1 + others.filter((o) => o.usd > usd).length;
+  if (of < RANK_MIN_SESSIONS || place > RANK_SHOWN) return null;
+  const now = (opts.now ?? new Date()).getTime();
+  return { place, of, when: now - lastMs < WEEK_MS ? 'this week' : 'that week' };
+}
+
+function trackOf(db: DatabaseType.Database, id: string, rows: readonly Row[]): SessionTrack | null {
+  const config = getConfig();
+  const byBranch = new Map<string, { repo: string; branch: string; usd: number }>();
+  for (const r of rows) {
+    const branch = (r.branch ?? '').replace(/^origin\//, '');
+    if (!r.repo || !branch || branch === 'HEAD') continue;
+    const key = `${r.repo}\u0000${branch}`;
+    const b = byBranch.get(key) ?? { repo: r.repo, branch, usd: 0 };
+    b.usd += r.usd;
+    byBranch.set(key, b);
+  }
+  const ranked = [...byBranch.values()].sort((a, b) => b.usd - a.usd);
+  const feature = ranked.find((b) => isFeatureBranch(b.repo, b.branch, config)) ?? null;
+  const mainline = feature ? null : (ranked[0]?.branch ?? null);
+
+  const commits = (db.prepare(`SELECT COUNT(*) AS n FROM session_commits WHERE session_id = ?`).get(id) as { n: number }).n;
+  const prs = (
+    db
+      .prepare(`SELECT repo, pr_number AS number, pr_title AS title, pr_state AS state, pr_url AS url, merged_at AS mergedAt FROM session_prs WHERE session_id = ? ORDER BY pr_number`)
+      .all(id) as Array<{ repo: string; number: number; title: string | null; state: string | null; url: string | null; mergedAt: string | null }>
+  ).map((p) => ({
+    repo: p.repo,
+    number: p.number,
+    title: p.title,
+    url: p.url,
+    state: (p.mergedAt || p.state === 'merged' ? 'merged' : p.state === 'closed' ? 'closed' : 'open') as 'open' | 'merged' | 'closed',
+  }));
+  const mergedInGit = feature
+    ? Boolean(db.prepare(`SELECT 1 FROM branch_merges WHERE repo = ? AND branch IN (?, ?) AND merged_at IS NOT NULL LIMIT 1`).get(feature.repo, feature.branch, `origin/${feature.branch}`))
+    : false;
+  if (!feature && !mainline && commits === 0 && prs.length === 0) return null;
+  return { branch: feature?.branch ?? null, mainline, commits, prs, mergedInGit };
+}
+
+/** The feature most of the session counted toward, how, and what else it touched. */
+export function countedToward(whole: SessionReceiptVM): CountedToward | null {
+  const byFeature = new Map<string, { featureKey: string; featureName: string; calls: number; usd: number; top: SessionReceiptVM['attribution'][number] }>();
+  for (const g of whole.attribution) {
+    const f = byFeature.get(g.featureKey);
+    if (!f) byFeature.set(g.featureKey, { featureKey: g.featureKey, featureName: g.featureName, calls: g.calls, usd: g.usd, top: g });
+    else {
+      f.calls += g.calls;
+      f.usd += g.usd;
+      if (g.usd > f.top.usd) f.top = g;
+    }
+  }
+  const ranked = [...byFeature.values()].sort((a, b) => b.usd - a.usd || b.calls - a.calls);
+  const main = ranked[0];
+  if (!main) return null;
+  return {
+    featureKey: main.featureKey,
+    featureName: main.featureName,
+    inferred: main.top.inferred,
+    how: main.top.how,
+    calls: main.calls,
+    totalCalls: whole.sessionCalls,
+    usd: round2(main.usd),
+    basis: whole.copilot ? 'vendor-recorded' : 'list-price',
+    others: ranked.slice(1).map(({ featureKey, featureName, calls, usd }) => ({ featureKey, featureName, calls, usd: round2(usd) })),
+  };
+}

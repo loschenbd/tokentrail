@@ -4,7 +4,7 @@ import {
   listSessionFiles,
   scanSessionFile,
 } from '../services/jsonl-reader.js';
-import type { AssistantUsage, GitSignal, ToolCall, ToolResult } from '../services/jsonl-reader.js';
+import type { AssistantUsage, GitSignal, ToolCall, ToolResult, TurnPrompt } from '../services/jsonl-reader.js';
 import { ANOMALY } from '../../config/anomaly.js';
 import { decodeProjectDir, repoContextFor } from '../services/git.js';
 import { knownSlugForDir } from '../db/repo-heal.js';
@@ -68,7 +68,11 @@ export type IngestSummary = {
 //
 // v8: each turn records whether its tool calls failed or succeeded
 // (usage_events.tool_outcome) and a hash of a failed call, for retry loops.
-const INGEST_SCAN_VERSION = 8;
+//
+// v9: each prompt typed in a session's main thread lands in session_turns,
+// and the session keeps the title Claude Code gave it (sessions.ai_title),
+// for the session page's turns and heading.
+const INGEST_SCAN_VERSION = 9;
 
 export type IngestOptions = {
   // Read only these transcripts (the daemon's live tick passes the active
@@ -362,8 +366,8 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
   };
 
   const upsertSession = db.prepare(`
-    INSERT INTO sessions (session_id, title, project_dir, first_seen_at, last_seen_at)
-    VALUES (@session_id, @title, @project_dir, @first_seen_at, @last_seen_at)
+    INSERT INTO sessions (session_id, title, project_dir, first_seen_at, last_seen_at, ai_title)
+    VALUES (@session_id, @title, @project_dir, @first_seen_at, @last_seen_at, @ai_title)
     ON CONFLICT(session_id) DO UPDATE SET
       -- Rewrite title from the JSONL on re-ingest so improved title
       -- extraction (e.g. stripping noise wrappers) takes effect. Falls
@@ -371,6 +375,9 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       -- also the normal case for a tail scan that never saw the session's
       -- opening lines.
       title = COALESCE(excluded.title, sessions.title),
+      -- Claude Code retitles a session as it goes: the latest read wins,
+      -- and a read that saw no title keeps the one stored.
+      ai_title = COALESCE(excluded.ai_title, sessions.ai_title),
       -- Only a read of the main transcript from its start settles the
       -- folder (both copies of a moved session agree on it); a tail read
       -- or a subagent's transcript only fills it in.
@@ -421,6 +428,11 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
   const openCall = db.prepare(
     `INSERT OR IGNORE INTO tool_calls_open (tool_use_id, event_id, sig, at) VALUES (@toolUseId, @eventId, @sig, @at)`
   );
+  // A prompt is stored once: a re-read, or a second copy of a moved
+  // session, finds it already there.
+  const insertTurn = db.prepare(
+    `INSERT OR IGNORE INTO session_turns (session_id, prompt_id, at, prompt) VALUES (@sessionId, @promptId, @at, @prompt)`
+  );
   const findOpenCall = db.prepare(`SELECT event_id AS eventId, sig FROM tool_calls_open WHERE tool_use_id = ?`);
   const closeCall = db.prepare(`DELETE FROM tool_calls_open WHERE tool_use_id = ?`);
   const markOutcome = (call: { eventId: string; sig: string }, isError: boolean): void => {
@@ -431,14 +443,16 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
   const sessionTx = db.transaction(
     (metas: Array<Record<string, unknown>>) => {
       for (const m of metas) {
-        const { agent, signals, forkedSkills, toolCalls, toolResults, ...session } = m as Record<string, unknown> & {
+        const { agent, signals, forkedSkills, toolCalls, toolResults, turns, ...session } = m as Record<string, unknown> & {
           agent?: Record<string, unknown> | null;
           signals?: GitSignal[];
           forkedSkills?: Array<{ agentId: string; skill: string }>;
           toolCalls?: ToolCall[];
           toolResults?: ToolResult[];
+          turns?: TurnPrompt[];
         };
         upsertSession.run(session);
+        for (const t of turns ?? []) insertTurn.run(t);
         if (agent) upsertAgent.run(agent);
         for (const sig of signals ?? []) upsertSignal.run(sig);
         for (const f of forkedSkills ?? []) upsertSkill.run({ ...f, sessionId: session.session_id });
@@ -493,6 +507,8 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       project_settled: m.projectSettled ? 1 : 0,
       first_seen_at: m.firstSeenAt,
       last_seen_at: m.lastSeenAt,
+      ai_title: scan.aiTitle,
+      turns: scan.turns,
       signals: scan.signals,
       forkedSkills: scan.forkedSkills,
       toolCalls: scan.toolCalls,

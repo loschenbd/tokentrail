@@ -1,10 +1,15 @@
+import { tipAttr } from '../ui/chart-tip.js';
+import { isoDayLong } from '../ui/day-label.js';
 import { money } from '../ui/day-trail-svg.js';
 import { escapeHtml } from '../ui/html.js';
 
 // A project's daily cost as bars, on a y scale of round steps (1, 2 or 5
 // × 10ⁿ) up to the first step at or above the tallest day. The bars and grid
 // are an SVG stretched to its box; the labels are HTML placed by percentage
-// beside and under it, so they keep their size at every width.
+// beside and under it, so they keep their size at every width. Each day with
+// spend carries its tip (client/chart-tip.ts shows it on hover, tap and the
+// arrow keys) on a hit area the plot's height, so the pointer only has to be
+// over the day.
 
 export type VelocityDay = { date: string; total: number };
 
@@ -75,7 +80,9 @@ export function renderVelocityChart(opts: {
       // attribute has no backgroundColor for liftDomBands to rewrite. Each
       // rect keeps its own base, so the peak keeps its darker step across
       // theme flips.
-      return `<rect x="${i * SLOT + (SLOT - BAR) / 2}" y="${(100 - h).toFixed(2)}" width="${BAR}" height="${h.toFixed(2)}" fill="${escapeHtml(peak ? peakFill : opts.color)}" data-lift="fill"><title>${shortDate(d.date)}: ${money(d.total)}${peak ? ', the most in a day' : ''}</title></rect>`;
+      const tip = tipAttr({ h: isoDayLong(d.date), rows: [[money(d.total), 'spent']], ...(peak ? { note: 'The most in a day' } : {}) });
+      return `<g class="vel-day"${tip}><rect class="vel-hit" x="${i * SLOT}" y="0" width="${SLOT}" height="100"/>`
+        + `<rect class="vel-bar" x="${i * SLOT + (SLOT - BAR) / 2}" y="${(100 - h).toFixed(2)}" width="${BAR}" height="${h.toFixed(2)}" fill="${escapeHtml(peak ? peakFill : opts.color)}" data-lift="fill"/></g>`;
     })
     .join('');
 
@@ -91,7 +98,9 @@ export function renderVelocityChart(opts: {
     })
     .join('');
 
-  return `<div class="vel" role="img" aria-label="${escapeHtml(`${label}; the most in a day ${money(most)}`)}">`
+  // A chart the keyboard reaches (one tab stop; the arrows step the days and
+  // a live region reads each), so a labelled group rather than an image.
+  return `<div class="vel" data-chart role="group" aria-label="${escapeHtml(`${label}; the most in a day ${money(most)}`)}">`
     + `<div class="vel-y" aria-hidden="true">${yLabels}</div>`
     + `<div class="vel-plot"><svg class="vel-svg" viewBox="0 0 ${w} 100" preserveAspectRatio="none" aria-hidden="true">${grid}${bars}</svg>`
     + `<div class="vel-x" aria-hidden="true">${xLabels}</div></div></div>`;
@@ -103,7 +112,6 @@ function shortDate(iso: string): string {
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${MONTHS[(m ?? 1) - 1]} ${d ?? 1}`;
 }
-
 function darken(hex: string, amount: number): string {
   const h = hex.replace('#', '');
   const ch = (i: number) => Math.max(0, Math.round(parseInt(h.slice(i, i + 2), 16) * (1 - amount))).toString(16).padStart(2, '0');

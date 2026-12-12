@@ -5,6 +5,7 @@ import type { PrStanding } from '../../lib/attribution.js';
 import { colorFor, STRIPED_SENTINEL } from '../lib/feature-colors.js';
 import { sessionCommitsUnknown } from '../data/shipped-state.js';
 import { money } from '../ui/day-trail-svg.js';
+import { featureChartLabel, featureChartSvg, featureDaysHtml, featureLegendHtml, isFeatureChart, type FeatureActivityPayload } from '../ui/feature-activity-svg.js';
 import { html, jsonForScriptTag, raw, type SafeHtml } from '../ui/html.js';
 import { COMMIT_LIST_NOTE, commitList, monthDay } from './commit-list.js';
 import { branchName, columns, delta, figures, folder, masthead, pickTab, track, type Fig, type FolderTab, type Step } from './entity.js';
@@ -59,7 +60,7 @@ export function renderFeature(vm: FeatureDetailVM, opts: FeatureView = {}): stri
   ${figs(vm, opts)}
   ${columns(
     [folder('Feature detail', tabs(vm, opts, tab), tabNote(vm, tab), sheet(vm, opts, tab))],
-    [activity(vm), topics(vm), findings && findings.items.length > 0 ? raw(renderRailFindings(findings, { here })) : null]
+    [activity(vm, opts), topics(vm), findings && findings.items.length > 0 ? raw(renderRailFindings(findings, { here })) : null]
   )}
 </div>`.value;
 }
@@ -403,13 +404,25 @@ function commitsSheet(vm: FeatureDetailVM, opts: FeatureView): SafeHtml {
 
 // --- Rail ------------------------------------------------------------------------
 
-// Cost & activity, adaptive: the client draws a full daily chart (5 or more
-// active days) or an event strip (fewer), from the JSON payload.
-function activity(vm: FeatureDetailVM): SafeHtml {
-  const payload = { activeDays: vm.activeDays, dailySeries: vm.dailySeries, events: vm.events };
+// Cost & activity, adaptive: a daily chart (5 or more active days) or a list
+// of the days (fewer). The server draws it at a rail's width, so it's there
+// without JavaScript; the browser draws the chart again at its real width,
+// from the JSON payload (ui/feature-activity-svg.ts draws both).
+const RAIL_WIDTH = 420;
+
+function activity(vm: FeatureDetailVM, opts: FeatureView): SafeHtml {
+  const payload: FeatureActivityPayload = {
+    activeDays: vm.activeDays,
+    dailySeries: vm.dailySeries,
+    events: vm.events,
+    featureKey: vm.featureKey,
+    ...(opts.days ? { days: opts.days } : {}),
+  };
+  const chart = isFeatureChart(payload);
+  const body = chart ? featureChartSvg(payload, RAIL_WIDTH) + featureLegendHtml(payload) : featureDaysHtml(payload);
   return html`<section class="card" aria-labelledby="act-h">
   <div class="rail-h"><h2 class="label" id="act-h">Cost &amp; activity</h2><span class="rail-aside">${vm.activeDays} active ${vm.activeDays === 1 ? 'day' : 'days'}</span></div>
-  <div id="feature-activity" data-feature-activity style="width:100%"></div>
+  <div id="feature-activity" data-feature-activity${chart ? html` data-chart role="group" aria-label="${featureChartLabel(payload)}"` : null} style="width:100%">${raw(body)}</div>
   <script type="application/json" id="feature-activity-data">${raw(jsonForScriptTag(payload))}</script>
 </section>`;
 }

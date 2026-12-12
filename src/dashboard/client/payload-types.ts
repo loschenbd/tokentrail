@@ -108,5 +108,9 @@ export type TurnChartTurn = {
 export type FeatureActivityPayload = {
   activeDays?: number;
   dailySeries: Array<{ date: string; total: number }>;
-  events: Array<{ date: string; type: 'commit' | 'pr' | 'release' | string; label: string }>;
+  /** A PR's repo and number open its page from the chart; usd is what it cost to make. */
+  events: Array<{ date: string; type: 'commit' | 'pr' | 'release' | string; label: string; url?: string | null; repo?: string; number?: number; usd?: number | null }>;
+  /** The page's feature and window, carried into the PR links. */
+  featureKey?: string;
+  days?: number;
 };

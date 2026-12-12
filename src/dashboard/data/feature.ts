@@ -52,7 +52,8 @@ export type FeatureDetailVM = {
   activeDays: number;
   dailySeries: Array<{ date: string; total: number; commits: number; prs: number }>;
   // Discrete events for the adaptive timeline / event strip.
-  events: Array<{ date: string; type: 'commit' | 'pr' | 'release'; label: string; url: string | null }>;
+  // A PR's repo and number open its page from the chart; usd is its receipt.
+  events: Array<{ date: string; type: 'commit' | 'pr' | 'release'; label: string; url: string | null; repo?: string; number?: number; usd?: number | null }>;
   // "What shipped": merged PRs grouped under the release they rode, newest first.
   // Each PR carries estUsd, its receipt (see pr-receipts.ts).
   releases: ShippedRelease[];
@@ -269,7 +270,10 @@ export function buildFeatureDetail(
   }
   for (const { at, pr } of assignment.shipped.values()) {
     const d = dayOf(at);
-    if (d) events.push({ date: d, type: 'pr', label: `#${pr.prNumber} ${pr.title}`, url: pr.url || null });
+    if (d) {
+      const usd = receipts.byPr.get(prKey(pr.repo, pr.prNumber));
+      events.push({ date: d, type: 'pr', label: `#${pr.prNumber} ${pr.title}`, url: pr.url || null, repo: pr.repo, number: pr.prNumber, usd: usd === undefined ? null : round2(usd) });
+    }
   }
   for (const c of allCommits) {
     const v = parseRelease(c.subject);

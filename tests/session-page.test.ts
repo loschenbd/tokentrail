@@ -291,7 +291,7 @@ describe('session page render', () => {
 
   test('the rail: where it went in series colours, and what it counted toward', () => {
     const html = renderSessionPage(view(db));
-    assert.match(html, /<div class="sp-kbar" role="img" aria-label="Where the cost went: Cache reads \$/);
+    assert.match(html, /<div class="sp-kbar" data-chart role="group" aria-label="Where the cost went: Cache reads \$/);
     // Fresh input here comes to under a cent: listed, but no slice of the bar.
     assert.equal(html.match(/<i data-kind="(cacheRead|cacheWrite|output)" style="--g:/g)?.length, 3);
     assert.doesNotMatch(html, /<i data-kind="input"/);

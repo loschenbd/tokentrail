@@ -1,8 +1,13 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderVelocityChart, roundStep, velocityMarks, velocityTicks } from '../src/dashboard/render/velocity.js';
+import { parseTip, type ChartTip } from '../src/dashboard/ui/chart-tip.js';
 
 const day = (n: number, total: number) => ({ date: `2026-06-${String(n).padStart(2, '0')}`, total });
+/** An attribute value as the browser hands it back. */
+const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const tipsOf = (html: string, cls: string): ChartTip[] =>
+  [...html.matchAll(new RegExp(`class="${cls}" data-tip="([^"]*)"`, 'g'))].map((m) => parseTip(unescape(m[1]!))!);
 
 describe('the y scale', () => {
   test('round steps are 1, 2 or 5 × 10ⁿ, the smallest at or above', () => {
@@ -46,10 +51,20 @@ describe('renderVelocityChart', () => {
   test('a bar per day with spend, in a stretched drawing that opens at the first day with spend', () => {
     const html = renderVelocityChart({ days: [day(1, 0), day(2, 0), day(3, 50), day(4, 0), day(5, 20)], color: '#4a7fb5' });
     assert.match(html, /<svg class="vel-svg" viewBox="0 0 30 100" preserveAspectRatio="none" aria-hidden="true">/);
-    assert.equal((html.match(/<rect\b/g) ?? []).length, 2);
-    assert.match(html, /<rect x="1\.5" y="0\.00" width="7" height="100\.00" fill="#4a7fb5" data-lift="fill"><title>Jun 3: \$50<\/title><\/rect>/);
-    assert.match(html, /<title>Jun 5: \$20<\/title>/);
+    assert.equal((html.match(/<rect class="vel-bar"/g) ?? []).length, 2);
+    assert.match(html, /<rect class="vel-bar" x="1\.5" y="0\.00" width="7" height="100\.00" fill="#4a7fb5" data-lift="fill"\/>/);
     assert.doesNotMatch(html, /Jun 1|Jun 2/);
+  });
+
+  test('each bar tells its day and its spend on hover, tap or the arrow keys; no browser title tooltips', () => {
+    const html = renderVelocityChart({ days: [day(1, 0), day(2, 0), day(3, 50), day(4, 0), day(5, 20)], color: '#4a7fb5' });
+    assert.deepEqual(tipsOf(html, 'vel-day'), [
+      { h: 'Wed, Jun 3', rows: [['$50', 'spent']] },
+      { h: 'Fri, Jun 5', rows: [['$20', 'spent']] },
+    ]);
+    assert.doesNotMatch(html, /<title>|title="/);
+    // The pointer only has to be over the day: a hit area the plot's height, the slot's width.
+    assert.match(html, /<g class="vel-day" data-tip="[^"]*"><rect class="vel-hit" x="20" y="0" width="10" height="100"\/><rect class="vel-bar" x="21\.5"/);
   });
 
   test('the labels are HTML, so they keep their size at any width', () => {
@@ -66,11 +81,11 @@ describe('renderVelocityChart', () => {
     const html = renderVelocityChart({ days: [day(1, 100), day(2, 200)], color: '#4a7fb5', peakDate: '2026-06-02' });
     const fills = [...html.matchAll(/<rect[^>]*fill="([^"]+)"/g)].map((m) => m[1]);
     assert.deepEqual(fills, ['#4a7fb5', '#3f6c9a']);
-    assert.match(html, /<title>Jun 2: \$200, the most in a day<\/title>/);
+    assert.deepEqual(tipsOf(html, 'vel-day')[1], { h: 'Tue, Jun 2', rows: [['$200', 'spent']], note: 'The most in a day' });
   });
 
-  test('a screen reader hears what it shows', () => {
+  test('a chart the keyboard can reach: a labelled group, one tab stop, named for what it shows', () => {
     const html = renderVelocityChart({ days: [day(1, 100), day(2, 200)], color: '#4a7fb5', label: 'Daily cost, last 2 days' });
-    assert.match(html, /^<div class="vel" role="img" aria-label="Daily cost, last 2 days; the most in a day \$200">/);
+    assert.match(html, /^<div class="vel" data-chart role="group" aria-label="Daily cost, last 2 days; the most in a day \$200">/);
   });
 });

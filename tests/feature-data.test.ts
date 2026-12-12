@@ -157,3 +157,30 @@ test('a Copilot session with no sessions row still gets its row in the list', ()
   assert.equal(copilot.cost, 10);
   assert.equal(vm.sessions.find((s) => s.sessionId === 's1')!.copilot, false);
 });
+
+test('the entity page: its project, its open PRs, its commit lines, and the period before', () => {
+  const db = makeDb();
+  const d = today(db);
+  const daysAgo = (n: number) => (db.prepare(`SELECT date('now','-${n} days','localtime') AS d`).get() as { d: string }).d;
+  seedRollup(db, { date: d, sessionIds: 's1', cost: 100 });
+  // The 30 days before: one day with spend, one with a row but none.
+  seedRollup(db, { date: daysAgo(35), sessionIds: 's0', cost: 40 });
+  seedRollup(db, { date: daysAgo(36), sessionIds: 's9', cost: 0 });
+  seedSession(db, 's1', 'do the thing', `${d}T10:00:00Z`);
+  seedUsage(db, 'e1', 's1', 100);
+  seedCommit(db, 's1', 'aaa1111', 'feat: alpha', '2026-08-01T10:00:00Z');
+  seedCommit(db, 's1', 'aaa2222', 'feat: alpha (#5)', '2026-08-01T10:05:00Z');
+  seedCommit(db, 's1', 'aaa3333', 'docs: notes', '2026-08-01T10:10:00Z');
+  seedCommit(db, 's1', 'aaa4444', 'release: v1.0.0', '2026-08-01T10:15:00Z');
+  seedPr(db, 's1', 5, 'Alpha', 'merged', '2026-08-01T10:06:00Z');
+  seedPr(db, 's1', 6, 'Beta', 'open', null);
+
+  const vm = buildFeatureDetail(db, { featureKey: 'feat-x', days: 30 })!;
+  assert.deepEqual(vm.project, { projectKey: 'repo:o/r', projectName: 'r' });
+  assert.equal(vm.openPrCount, 1);
+  assert.deepEqual(vm.commits.map((l) => (l.kind === 'pr' ? `#${l.pr.prNumber} ×${l.commits}` : l.kind === 'commit' ? l.subject : l.version)), ['v1.0.0', 'docs: notes', '#5 ×2']);
+  // The lines other than releases are the Commits figure.
+  assert.equal(vm.commits.filter((l) => l.kind !== 'release').length, vm.commitCount);
+  assert.equal(vm.priorUsd, 40);
+  assert.equal(vm.priorActiveDays, 1);
+});

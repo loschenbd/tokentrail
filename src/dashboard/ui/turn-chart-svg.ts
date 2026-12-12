@@ -390,3 +390,15 @@ function total(n: number): string {
 function tok(n: number): string {
   return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 }
+
+/** The Turns sheet's rows for one turn: its own row and the subagent rows
+ *  (Workflow, Task, …) drawn under it, so a focus marks them together. */
+export type RowLike = { nextElementSibling: RowLike | null; classList: { contains(c: string): boolean } };
+export function turnRows<T extends RowLike>(row: T | null): T[] {
+  const out: T[] = [];
+  for (let r: RowLike | null = row; r; r = r.nextElementSibling) {
+    if (r !== row && !r.classList.contains('sp-agent')) break;
+    out.push(r as T);
+  }
+  return out;
+}

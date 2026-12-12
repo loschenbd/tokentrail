@@ -194,6 +194,62 @@ export function dedupeCommits(commits: CommitInput[], knownPrs: KnownPrInput[] =
   };
 }
 
+export type CommitLine =
+  // A shipped PR, once: its squash commit, the raw twin and the commits on its
+  // branch are folded into it. `sha` is the squash commit's, when there is one.
+  | { kind: 'pr'; at: string | null; pr: ShippedPr; sha: string | null; commits: number }
+  | { kind: 'commit'; at: string | null; sha: string; subject: string; repo: string | null }
+  | { kind: 'release'; at: string | null; sha: string; version: string; repo: string | null };
+
+/**
+ * The work a list of commits records, newest first and each piece once: a
+ * PR's squash on main and the commits that made it are one line, a release
+ * is a line of its own, and stash commits are left out. A commit seen in
+ * several sessions is listed once. Its lines other than releases number
+ * dedupeCommits' workItemCount, the count the feature page shows.
+ */
+export function commitList(commits: readonly CommitInput[], knownPrs: KnownPrInput[] = []): CommitLine[] {
+  const seen = new Set<string>();
+  const live = commits.filter((c) => !isStashCommit(c.subject) && !seen.has(c.sha) && Boolean(seen.add(c.sha)));
+  const { byCommit, shipped } = assignCommitsToPrs(live, knownPrs);
+  const out: CommitLine[] = [];
+  const prs = new Map<string, Extract<CommitLine, { kind: 'pr' }>>();
+  for (const c of live) {
+    const version = parseRelease(c.subject);
+    if (version) {
+      out.push({ kind: 'release', at: c.authoredAt, sha: c.sha, version, repo: c.repo });
+      continue;
+    }
+    const key = byCommit.get(c.sha);
+    const s = key ? shipped.get(key) : undefined;
+    if (!key || !s) {
+      out.push({ kind: 'commit', at: c.authoredAt, sha: c.sha, subject: c.subject, repo: c.repo });
+      continue;
+    }
+    let line = prs.get(key);
+    if (!line) {
+      // The PR's line takes the place of its first commit; the rest fold into it.
+      line = { kind: 'pr' as const, at: s.at, pr: s.pr, sha: null, commits: 0 };
+      prs.set(key, line);
+      out.push(line);
+    }
+    line.commits++;
+    if (parseSquash(c.subject)) line.sha = c.sha;
+    // When it shipped (its squash, else its merge); failing both, its latest commit.
+    if (!s.at && c.authoredAt && (!line.at || c.authoredAt > line.at)) line.at = c.authoredAt;
+  }
+  // A PR GitHub reports merged with none of its commits here is still a line,
+  // so the lines other than releases are dedupeCommits' workItemCount.
+  for (const [key, s] of shipped) {
+    if (!prs.has(key)) out.push({ kind: 'pr', at: s.at, pr: s.pr, sha: null, commits: 0 });
+  }
+  // Newest first; a line with no time goes last, in the order it came.
+  return out
+    .map((l, i) => [l, i] as const)
+    .sort(([a, i], [b, j]) => (a.at && b.at ? b.at.localeCompare(a.at) : a.at ? -1 : b.at ? 1 : i - j) || i - j)
+    .map(([l]) => l);
+}
+
 // Walk commits and PR merges chronologically, closing a release group on each
 // "release:" commit; each shipped PR attaches to the group it shipped in (its
 // squash commit, else its merge time). Returns newest-first, with a trailing

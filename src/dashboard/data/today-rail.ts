@@ -38,12 +38,24 @@ const FRESH = new Set(['new', 'raised', 'reopened']);
  */
 export function buildRailFindings(
   db: DatabaseType.Database,
-  opts: { hidden?: string[]; now?: Date; muted?: string[]; sessionId?: string } = {}
+  opts: {
+    hidden?: string[];
+    now?: Date;
+    muted?: string[];
+    sessionId?: string;
+    // A feature's or project's page: findings on its features or its sessions.
+    within?: { featureKeys: readonly string[]; sessionIds: readonly string[] };
+  } = {}
 ): RailFindings {
   // Without showDismissed the query already leaves out dismissed, snoozed and
   // settled findings. A muted kind stays on the Findings page only. A
   // session's page keeps the findings that name it, alone or among others.
-  const here = (a: Finding) => !opts.sessionId || a.sessionId === opts.sessionId || a.sessions.includes(opts.sessionId);
+  const keys = new Set(opts.within?.featureKeys ?? []);
+  const ids = new Set(opts.within?.sessionIds ?? []);
+  const inScope = (a: Finding) =>
+    (a.featureKey !== null && keys.has(a.featureKey)) || (a.sessionId !== null && ids.has(a.sessionId)) || a.sessions.some((s) => ids.has(s));
+  const here = (a: Finding) =>
+    (!opts.sessionId || a.sessionId === opts.sessionId || a.sessions.includes(opts.sessionId)) && (!opts.within || inScope(a));
   const live = buildWorthALook(db, { showDismissed: false, hidden: opts.hidden, now: opts.now, muted: opts.muted })
     .items.filter((a) => !a.muted && here(a));
   const priced = (a: Finding) => Number((a.extraUsd ?? 0) > 0);

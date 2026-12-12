@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parseSquash,
   parseRelease,
+  commitList,
   dedupeCommits,
   deriveShipped,
   type CommitInput,
@@ -84,4 +85,40 @@ test('deriveShipped falls back to the base subject when a PR is missing from the
   );
   assert.equal(groups[0]!.prs[0]!.title, 'feat: thing');
   assert.equal(groups[0]!.prs[0]!.prNumber, 99);
+});
+
+// --- commitList: what the Commits sheets list ---------------------------------
+
+test('commitList: a squash-merged PR is one line, its twin folded in, its squash sha shown', () => {
+  const lines = commitList(fixture());
+  assert.deepEqual(
+    lines.map((l) => (l.kind === 'pr' ? `pr #${l.pr.prNumber} ${l.sha} ×${l.commits}` : l.kind === 'release' ? `release ${l.version}` : `commit ${l.sha}`)),
+    ['pr #64 a2 ×2', 'release v0.7.0', 'commit b1', 'pr #65 b3 ×2', 'release v0.8.0', 'commit c1'],
+  );
+});
+
+test('commitList: newest first when commits carry times', () => {
+  const at = (h: number) => `2026-08-01T${String(h).padStart(2, '0')}:00:00Z`;
+  const c = (sha: string, subject: string, h: number): CommitInput => ({ sha, subject, authoredAt: at(h), repo: 'o/r' });
+  const lines = commitList([c('a1', 'feat: one', 9), c('a2', 'feat: one (#7)', 10), c('r1', 'release: v1.0.0', 11), c('z1', 'docs: two', 12)]);
+  assert.deepEqual(lines.map((l) => l.sha), ['z1', 'r1', 'a2']);
+  assert.equal(lines[2]!.at, at(10));
+});
+
+test('commitList: the lines other than releases are the work-item count', () => {
+  const lines = commitList(fixture());
+  assert.equal(lines.filter((l) => l.kind !== 'release').length, dedupeCommits(fixture()).workItemCount);
+  // …a PR GitHub reports merged with none of its commits here included.
+  const known = [{ repo: 'o/r', prNumber: 90, title: 'Elsewhere', url: 'u90', headBranch: 'feat/elsewhere', mergedAt: '2026-08-02T10:00:00Z', state: 'merged' }];
+  const withKnown = commitList(fixture(), known);
+  assert.equal(withKnown.filter((l) => l.kind !== 'release').length, dedupeCommits(fixture(), known).workItemCount);
+  assert.deepEqual(withKnown.find((l) => l.kind === 'pr' && l.pr.prNumber === 90), {
+    kind: 'pr', at: '2026-08-02T10:00:00Z', pr: { repo: 'o/r', prNumber: 90, title: 'Elsewhere', url: 'u90' }, sha: null, commits: 0,
+  });
+});
+
+test('commitList: a commit seen in two sessions is listed once; stash commits are left out', () => {
+  const c = (sha: string, subject: string): CommitInput => ({ sha, subject, authoredAt: '2026-08-01T10:00:00Z', repo: 'o/r' });
+  const lines = commitList([c('x1', 'feat: shared'), c('x1', 'feat: shared'), c('s1', 'WIP on main: 1234567 feat: shared'), c('s2', 'index on main: 1234567 feat: shared')]);
+  assert.deepEqual(lines.map((l) => l.sha), ['x1']);
 });

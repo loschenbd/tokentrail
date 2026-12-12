@@ -1273,8 +1273,8 @@ The daemon is meant to go unnoticed. Its budget:
 | | Limit | Measured |
 |---|---|---|
 | CPU, nothing writing | 0.5% of one core | 0.11% |
-| CPU, a session adding a turn each minute | 2% of one core | 0.40% |
-| The same, on a year of history (378,000 calls) | 4% of one core | 1.17% |
+| CPU, a session adding a turn each minute | 2% of one core | 0.35% |
+| The same, on a year of history (378,000 calls) | 4% of one core | 0.95% |
 | Memory | 150 MB | 91 MB at most, 64 MB after five minutes; 107 MB at most on the year of history |
 | Answering the app's poll | 1 second | 92 ms at the slowest, the first after starting; 106 ms on the year of history |
 
@@ -1295,7 +1295,7 @@ The year of history has a line of its own, 4% rather than the 2% of the
 demo ledger, because the release gate runs on GitHub's Mac runners, whose
 speed varies by up to about 2.8 times this Mac's: one read 2.31% where this
 Mac read 1.12%. At 4% the gate doesn't catch a rollup that redoes every date on
-each turn, which read 2.39% here; the rollup's tests catch that.
+each turn, which read 2.26% here; the rollup's tests catch that.
 
 ```bash
 tokentrail footprint             # about seven minutes: the year of history is written first, and the daemons start 20 s apart

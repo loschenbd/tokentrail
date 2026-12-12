@@ -102,12 +102,24 @@ function headline(vm: SpendHeadVM): string {
       : vm.window.days === 1
         ? `${money(vm.totalUsd)} today.`
         : `${money(vm.totalUsd)} in the last ${vm.window.days} days.`;
+  // The budget is measured on its own count, hidden projects included, as
+  // Today and the menu bar show it. The page's own figures leave them out, so
+  // where hidden projects change a figure the sentence gives both.
+  const counted = m.budgetCount ?? { spentUsd: m.spentUsd, forecastUsd: m.forecast?.usd ?? null };
   if (m.forecast) {
-    const budget = m.budgetUsd ? budgetClause(m.spentUsd, m.forecast.usd, m.budgetUsd) : '';
-    return `${first} At your usual pace ${vm.window.kind === 'month' ? 'the month' : name} ends near ${near(m.forecast.usd)}${budget}.`;
+    const ends = `${first} At your usual pace ${vm.window.kind === 'month' ? 'the month' : name} ends near ${near(m.forecast.usd)}`;
+    if (!m.budgetUsd) return `${ends}.`;
+    if (counted.forecastUsd === null) return `${ends}. ${usedSentence(name, counted.spentUsd, m.budgetUsd, money(counted.spentUsd) !== money(m.spentUsd))}`;
+    const clause = budgetClause(counted.spentUsd, counted.forecastUsd, m.budgetUsd);
+    if (near(counted.forecastUsd) === near(m.forecast.usd)) return `${ends}${clause}.`;
+    return `${ends}, or ${near(counted.forecastUsd)} counting hidden projects${clause}.`;
   }
-  if (m.budgetUsd) return `${first} ${name} has used ${pct(m.spentUsd / m.budgetUsd)} of the ${money(m.budgetUsd)} budget.`;
+  if (m.budgetUsd) return `${first} ${usedSentence(name, counted.spentUsd, m.budgetUsd, money(counted.spentUsd) !== money(m.spentUsd))}`;
   return first;
+}
+
+function usedSentence(name: string, spent: number, budget: number, hiddenCounted: boolean): string {
+  return `${name} has used ${pct(spent / budget)} of the ${money(budget)} budget${hiddenCounted ? ', counting hidden projects' : ''}.`;
 }
 
 /**

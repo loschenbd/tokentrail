@@ -1001,8 +1001,10 @@ unaffected.
 ## Budget & burn rate
 
 Set a monthly budget and Tokentrail tracks cycle-to-date spend against it, with
-a run-rate forecast to cycle end. The budget covers **all sources you see in your
-total** — Claude Code, Copilot, and Cursor combined.
+a forecast to cycle end. The budget covers **all sources you see in your
+total** — Claude Code, Copilot, and Cursor combined — and every project,
+hidden ones too: hiding a project tidies the pages, but the bill still
+includes it.
 
 ```bash
 tokentrail budget
@@ -1013,15 +1015,14 @@ Budget — cycle 2026-08-01 → 2026-09-01 (day 15/31)
 ────────────────────────────────────────────────────────────────
   [██████████████▸░░░░░░░░░]
   Spent      $126.40 of $200.00  (63.2%)
-  Projected  $261.31 by cycle end  (130.7%) ⚠ trending over
+  Projected  $231.80 by cycle end  (115.9%) ⚠ over
+             likely $198.40 to $265.20, from your usual weekdays and weekends
   (estimated · Claude + Copilot + Cursor)
 ```
 
 The same status surfaces in the menu-bar app as a budget bar (a caret marks the
-projected month-end position; color shifts green → amber → red) and in Today's
-month figure. Spend forecasts the calendar month its own way, from the last 8
-weeks with weekdays and weekends counted apart, so its figure can differ from
-this run-rate. All figures are estimated.
+projected month-end position; color shifts green → amber → red), in Today's
+month figure, and in Spend's sentence about the month. All figures are estimated.
 
 ### Configuration
 
@@ -1035,10 +1036,13 @@ this run-rate. All figures are estimated.
 { "monthlyBudgetUsd": 200, "budgetCycleStartDay": 1 }
 ```
 
-The forecast is a linear run-rate (spend-so-far ÷ days-elapsed × days-in-cycle).
-For the first few days of a cycle that projection is too noisy to trust, so it's
-suppressed ("too early to forecast") and the status reflects actual spend alone
-until a few days of data accumulate.
+The forecast is the one Spend gives the month: spend so far, plus a usual day
+for each day left, from your last 8 weeks with weekdays and weekends counted
+apart. One heavy day counts once rather than being spread over the rest of the
+month, and the forecast works from the first day of a cycle. The likely range
+is one standard deviation either side. With less than two weeks of history (a
+new install, or a source only just begun) there's no forecast yet ("not enough
+history yet to forecast"), and the status reflects actual spend alone.
 
 ## Automation
 

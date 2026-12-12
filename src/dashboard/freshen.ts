@@ -6,7 +6,18 @@ import { getDb } from '../db/db.js';
 import { COSTS_CHANGED_KEY, ROLLUP_BUILT_KEY } from '../db/reprice.js';
 import { trailHealth, type FreshnessReadings, type LedgerReadings, type TrailHealth } from './lib/trail-health.js';
 import { ledgerReadings } from '../lib/trail-readings.js';
-import { buildStatus, statusPath, statusWriter } from '../lib/status-file.js';
+import { buildStatus, statusPath, statusWriter, type TrailStatus } from '../lib/status-file.js';
+import { createFootprintMeter, type FootprintMeter } from '../lib/footprint.js';
+
+// The daemon's own CPU and memory, for status.json: its rollup children
+// report their CPU as they exit (see the rollup command).
+export const footprint: FootprintMeter = createFootprintMeter();
+
+/** A rollup child's word on its CPU, in microseconds; anything else is no word. */
+export function childUsageUs(m: unknown): number | null {
+  const msg = m as { type?: unknown; cpuUs?: unknown } | null;
+  return msg?.type === 'usage' && typeof msg.cpuUs === 'number' && Number.isFinite(msg.cpuUs) && msg.cpuUs >= 0 ? msg.cpuUs : null;
+}
 
 // The full-history rollup allocates native SQLite scratch (a GROUP BY +
 // GROUP_CONCAT over every event) that better-sqlite3 frees but the OS
@@ -40,14 +51,20 @@ async function runRollupIsolated(): Promise<void> {
   await runRollup({ cluster: false });
 }
 
-function spawnRollup(entry: string): Promise<void> {
+/** The rollup in a child process. `meter` and `execArgv` are for tests. */
+export function spawnRollup(entry: string, meter: FootprintMeter = footprint, execArgv: string[] = []): Promise<void> {
   return new Promise((resolve, reject) => {
     // Inherit env so TRACKER_DB_PATH (set in the daemon's launchd plist)
     // points the child at the same database. WAL + busy_timeout=5000 (set
     // in migrations on every connection) make the concurrent write safe.
-    const child = spawn(process.execPath, [entry, 'rollup', '--no-cluster'], {
-      stdio: ['ignore', 'ignore', 'pipe'],
+    // The IPC channel carries one message back: the child's CPU, for the footprint.
+    const child = spawn(process.execPath, [...execArgv, entry, 'rollup', '--no-cluster'], {
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       env: process.env,
+    });
+    child.on('message', (m) => {
+      const us = childUsageUs(m);
+      if (us !== null) meter.addChild(us);
     });
     let stderr = '';
     child.stderr?.on('data', (d) => {
@@ -153,16 +170,19 @@ export function currentHealth(now: number = Date.now()): TrailHealth {
   return trailHealth(freshnessReadings(), now, ledgerNow(now));
 }
 
+/** What the status writer writes at `now`: trail health, and the footprint, sampled each tick. */
+export function statusNow(now: number, version: string | null, meter: FootprintMeter = footprint): TrailStatus {
+  meter.sample(now);
+  return buildStatus(currentHealth(now), { now, pid: process.pid, version, footprint: meter.reading(now) });
+}
+
 /**
  * Keeps status.json (lib/status-file.ts) current for the menu-bar app, the
  * statusline and `tokentrail doctor`: writes now, then checks each minute.
  * Only the daemon those readers talk to should run this.
  */
 export function startStatusWriter(o: { version: string | null; path?: string; everyMs?: number }): () => void {
-  const tick = statusWriter({
-    path: o.path ?? statusPath(),
-    build: (now) => buildStatus(currentHealth(now), { now, pid: process.pid, version: o.version }),
-  });
+  const tick = statusWriter({ path: o.path ?? statusPath(), build: (now) => statusNow(now, o.version) });
   tick(Date.now());
   const timer = setInterval(() => tick(Date.now()), o.everyMs ?? LIVE_TICK_MS);
   timer.unref();

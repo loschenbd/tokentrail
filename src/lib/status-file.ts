@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { settingsDir } from './settings.js';
 import type { TrailHealth, TrailHealthState, TrailIssue } from '../dashboard/lib/trail-health.js';
+import type { FootprintReading } from './footprint.js';
 
 // status.json, beside settings.json: what trail health says now. The daemon
 // writes it; the menu-bar app, the statusline and `tokentrail doctor` read
@@ -30,13 +31,18 @@ export type TrailStatus = {
   detail: string | null;
   /** Everything wrong, worst first; empty when up to date. */
   issues: TrailIssue[];
+  /** The daemon's own CPU and memory (lib/footprint.ts); absent from older daemons and in its first minute. */
+  footprint?: FootprintReading | null;
 };
 
 export function statusPath(dir: string = settingsDir()): string {
   return join(dir, STATUS_FILE);
 }
 
-export function buildStatus(h: TrailHealth, o: { now: number; pid: number; version: string | null }): TrailStatus {
+export function buildStatus(
+  h: TrailHealth,
+  o: { now: number; pid: number; version: string | null; footprint?: FootprintReading | null },
+): TrailStatus {
   return {
     schema: STATUS_SCHEMA,
     writtenAt: new Date(o.now).toISOString(),
@@ -46,6 +52,7 @@ export function buildStatus(h: TrailHealth, o: { now: number; pid: number; versi
     label: h.label,
     detail: h.detail ?? null,
     issues: h.issues ?? [],
+    footprint: o.footprint ?? null,
   };
 }
 
@@ -92,7 +99,9 @@ export function statusWriter(o: {
   let warned = false;
   return (now: number) => {
     const s = o.build(now);
-    const said = JSON.stringify({ ...s, writtenAt: null });
+    // The footprint moves a little every minute; it rides on the heartbeat
+    // rather than counting as news, or the file would be rewritten each minute.
+    const said = JSON.stringify({ ...s, writtenAt: null, footprint: null });
     if (said === lastSaid && now - lastAt < heartbeat) return false;
     try {
       writeStatus(o.path, s);

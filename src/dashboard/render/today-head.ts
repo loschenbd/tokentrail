@@ -184,7 +184,7 @@ export function renderTrailCard(t: DayTrail, byHour: string): SafeHtml {
       <button type="button" data-trail-view="trail" aria-pressed="true">Running total</button><button type="button" data-trail-view="hours" aria-pressed="false">By hour</button>
     </div>
   </div>
-  <div id="day-trail" class="day-trail">${raw(dayTrailSvg(payload, 780))}</div>
+  <div id="day-trail" class="day-trail" data-chart role="group" aria-label="Today’s trail">${raw(dayTrailSvg(payload, 780))}</div>
   <div id="hour-view" hidden>${raw(byHour)}</div>
   <ul class="legend">${legend}</ul>
   <details class="trail-table"><summary>Show as a table</summary>

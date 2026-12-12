@@ -2,6 +2,28 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clock, dayTrailSvg, money, niceStep, type DayTrailPayload } from '../src/dashboard/ui/day-trail-svg.js';
 import { cubics, pointAt, yAt } from './fixtures/svg-curve.js';
+import { parseCross, parseTip, type ChartTip } from '../src/dashboard/ui/chart-tip.js';
+
+/** An attribute value as the browser hands it back. */
+const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+/** Every tip on marks of one class, in drawing order. */
+const tipsOf = (svg: string, cls: string): ChartTip[] =>
+  [...svg.matchAll(new RegExp(`class="${cls}"[^>]*? data-tip="([^"]*)"`, 'g'))].map((m) => parseTip(unescape(m[1]!))!);
+/** Each label of one class as a box, from its x, y, anchor and an honest width per character. */
+const labelBoxes = (svg: string, cls: string, px: number) =>
+  [...svg.matchAll(new RegExp(`<text class="${cls}" x="([\\d.]+)" y="([\\d.]+)"(?: text-anchor="(\\w+)")?>([^<]*)<`, 'g'))].map((m) => {
+    const x = Number(m[1]);
+    const y = Number(m[2]);
+    const w = unescape(m[4]!).length * px * 0.6;
+    const l = m[3] === 'middle' ? x - w / 2 : m[3] === 'end' ? x - w : x;
+    return { l, r: l + w, t: y - px, b: y + 3, text: unescape(m[4]!) };
+  });
+const overlaps = (a: { l: number; r: number; t: number; b: number }, b: typeof a) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+const noneOverlap = (boxes: Array<{ l: number; r: number; t: number; b: number; text?: string }>) => {
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    assert.ok(!overlaps(boxes[i]!, boxes[j]!), `labels ${boxes[i]!.text} and ${boxes[j]!.text} overlap`);
+  }
+};
 
 const flat = (v: number) => Array.from({ length: 25 }, () => v);
 const ramp = (to: number) => Array.from({ length: 25 }, (_, i) => (i < 9 ? 0 : i >= 18 ? to : (to * (i - 9)) / 9));
@@ -55,29 +77,124 @@ describe('dayTrailSvg', () => {
     assert.equal(count(svg, /class="dt-line"/g), 1);
   });
 
-  test('PRs merged: a diamond and its number each; close ones lift their label', () => {
+  test('PRs merged apart: a diamond and its number each, and a tip that opens the PR', () => {
     const svg = dayTrailSvg(payload({
       merges: [
         { h: 10, usd: 40, repo: 'acme/atlas', number: 12, title: 'Cache <tiles>' },
-        { h: 10.2, usd: 40, repo: 'acme/atlas', number: 13, title: null },
+        { h: 13, usd: 120, repo: 'acme/atlas', number: 13, title: null },
       ],
     }), 780);
-    assert.equal(count(svg, /<g class="dt-merge">/g), 2);
-    assert.match(svg, /<title>#12 Cache &lt;tiles&gt;, merged at 10:00<\/title>/);
-    const ys = [...svg.matchAll(/class="dt-pr" x="[\d.]+" y="([\d.]+)"/g)].map((m) => Number(m[1]));
-    assert.equal(ys.length, 2);
-    assert.equal(ys[0]! - ys[1]!, 16, 'the second label sits a line above the first');
+    assert.equal(count(svg, /<g class="dt-merge"/g), 2);
+    assert.deepEqual(labelBoxes(svg, 'dt-pr', 13).map((b) => b.text), ['#12', '#13']);
+    const [a, b] = tipsOf(svg, 'dt-merge');
+    assert.equal(a!.h, '#12 Cache <tiles>');
+    assert.deepEqual(a!.rows?.[0], ['10:00', 'merged']);
+    assert.equal(a!.href, '/pr/acme/atlas/12');
+    assert.equal(b!.h, '#13');
   });
 
-  test('caches rebuilt: a ring each, the costliest three priced, none priced on a phone', () => {
-    const rebuilds = [1, 5, 3, 4, 2].map((c, i) => ({ h: 9 + i, usd: 40, costUsd: c, cause: 'idle_long' as const, sessionId: 's' }));
+  test('PRs merged close together share one diamond, and its tip lists them', () => {
+    const merges = [12, 13, 14].map((number, i) => ({ h: 10 + i * 0.1, usd: 40, repo: 'acme/atlas', number, title: number === 12 ? 'Cache tiles' : null }));
+    const svg = dayTrailSvg(payload({ merges }), 780);
+    assert.equal(count(svg, /<g class="dt-merge"/g), 1);
+    assert.deepEqual(labelBoxes(svg, 'dt-pr', 13).map((b) => b.text), ['3 PRs']);
+    const [tip] = tipsOf(svg, 'dt-merge');
+    assert.equal(tip!.h, '3 PRs merged, 10:00–10:12');
+    assert.deepEqual(tip!.rows, [['#12', 'Cache tiles'], ['#13', ''], ['#14', '']]);
+    assert.equal(tip!.href, undefined, 'a bundle has no one page to open');
+  });
+
+  test('a busy day keeps its marks on the line, its labels apart and clear of "now"', () => {
+    const merges = Array.from({ length: 9 }, (_, i) => ({ h: 9 + i * 0.6, usd: 40 + i * 9, repo: 'acme/atlas', number: 100 + i, title: null }));
+    const svg = dayTrailSvg(payload({ merges, totalUsd: 140, nowH: 14.5, line: [[0, 0], [9, 40], [14.5, 140]] }), 780);
+    assert.doesNotMatch(svg, /class="dt-lane/, 'no lanes yet');
+    const labels = labelBoxes(svg, 'dt-pr', 13);
+    assert.ok(labels.length >= 4 && labels.length <= 8, `${labels.length} labels`);
+    noneOverlap([...labels, ...labelBoxes(svg, 'dt-nowlbl', 12)]);
+    for (const b of labels) assert.ok(b.t >= 0, `label ${b.text} is above the chart`);
+  });
+
+  test('a heavy day moves its marks off the line into two lanes under the hours, and every PR is still in a tip', () => {
+    const merges = Array.from({ length: 44 }, (_, i) => ({ h: 9 + i * 0.2, usd: 40 + i * 2, repo: 'acme/atlas', number: 100 + i, title: null }));
+    const rebuilds = Array.from({ length: 30 }, (_, i) => ({ h: 8.8 + i * 0.3, usd: 40 + i * 3, costUsd: 1 + (i % 7) * 0.3, cause: 'idle_short' as const, sessionId: 's' }));
+    for (const width of [1100, 780, 340]) {
+      const H = width < 520 ? 230 : 270;
+      const svg = dayTrailSvg(payload({ merges, rebuilds, totalUsd: 140, nowH: 18.5, line: [[0, 0], [9, 40], [18.5, 140]] }), width);
+      assert.match(svg, new RegExp(`viewBox="0 0 ${width} ${H + 40}"`), 'taller by the lanes');
+      assert.equal(count(svg, /class="dt-pr"|class="dt-rb"/g), 0, 'no labels on the line');
+      const mergeYs = new Set([...svg.matchAll(/rotate\(45 [\d.]+ ([\d.]+)\)/g)].map((m) => m[1]));
+      const ringYs = new Set([...svg.matchAll(/class="dt-rebuild" cx="[\d.]+" cy="([\d.]+)"/g)].map((m) => m[1]));
+      assert.deepEqual([...mergeYs], [(H + 12).toFixed(1)], 'every diamond in the PR lane');
+      assert.deepEqual([...ringYs], [(H + 30).toFixed(1)], 'every ring in the rebuild lane');
+      assert.deepEqual(labelBoxes(svg, 'dt-lane-cap', 12).map((b) => b.text), ['44 PRs', '30 rebuilt']);
+      const named = tipsOf(svg, 'dt-merge').flatMap((t) => (t.rows ?? []).map((r) => r[0]).concat(t.h?.match(/^#\d+/) ?? []));
+      assert.deepEqual(new Set(named.filter((n) => n.startsWith('#'))), new Set(merges.map((m) => `#${m.number}`)), `at ${width}px`);
+      const rebuilt = tipsOf(svg, 'dt-rebuild').reduce((n, t) => n + (t.rows?.length ?? 0), 0);
+      assert.equal(rebuilt, 30, `every rebuild in a tip at ${width}px`);
+    }
+  });
+
+  test('caches rebuilt apart: a ring each, the costliest three priced, none priced on a phone', () => {
+    const rebuilds = [1, 5, 3, 4, 2].map((c, i) => ({ h: 9 + i * 1.3, usd: 40, costUsd: c, cause: 'idle_long' as const, sessionId: 'abc' }));
     const wide = dayTrailSvg(payload({ rebuilds }), 780);
     assert.equal(count(wide, /<circle class="dt-rebuild"/g), 5);
-    assert.deepEqual([...wide.matchAll(/class="dt-rb"[^>]*>([^<]+)</g)].map((m) => m[1]), ['$5.00', '$3.00', '$4.00']);
-    assert.match(wide, /<title>Cache rebuilt at 09:00, after over an hour idle, or a resume: \$1\.00<\/title>/);
+    assert.deepEqual(labelBoxes(wide, 'dt-rb', 12).map((b) => b.text), ['$5.00', '$3.00', '$4.00']);
+    const [first] = tipsOf(wide, 'dt-rebuild');
+    assert.equal(first!.h, 'Cache rebuilt at 09:00');
+    assert.deepEqual(first!.rows, [['$1.00', 'after over an hour idle, or a resume']]);
+    assert.equal(first!.href, '/session/abc');
     const phone = dayTrailSvg(payload({ rebuilds }), 340);
     assert.equal(count(phone, /<circle class="dt-rebuild"/g), 5);
     assert.equal(count(phone, /class="dt-rb"/g), 0);
+  });
+
+  test('rebuilds close together share one ring, priced as their sum, and prices never collide', () => {
+    const close = [1.2, 0.4, 0.9].map((c, i) => ({ h: 10 + i * 0.05, usd: 40, costUsd: c, cause: 'idle_short' as const, sessionId: `s${i}` }));
+    const svg = dayTrailSvg(payload({ rebuilds: close }), 780);
+    assert.equal(count(svg, /<circle class="dt-rebuild"/g), 1);
+    assert.deepEqual(labelBoxes(svg, 'dt-rb', 12).map((b) => b.text), ['$2.50 (3)']);
+    const [tip] = tipsOf(svg, 'dt-rebuild');
+    assert.equal(tip!.h, '3 caches rebuilt, 10:00–10:06');
+    assert.deepEqual(tip!.rows?.[0], ['$1.20', '10:00 · after 5 to 60 minutes idle']);
+
+    const several = Array.from({ length: 10 }, (_, i) => ({ h: 9 + i * 0.5, usd: 40 + i * 8, costUsd: 1 + (i % 7) * 0.3, cause: 'idle_short' as const, sessionId: 's' }));
+    const busy = dayTrailSvg(payload({ rebuilds: several, totalUsd: 140, nowH: 14.5, line: [[0, 0], [9, 40], [14.5, 140]] }), 780);
+    assert.doesNotMatch(busy, /class="dt-lane/, 'still on the line');
+    const prices = labelBoxes(busy, 'dt-rb', 12);
+    assert.ok(prices.length >= 1 && prices.length <= 3);
+    noneOverlap(prices);
+  });
+
+  test('no mark uses the browser’s own title tooltip', () => {
+    const svg = dayTrailSvg(payload({
+      merges: [{ h: 10, usd: 40, repo: 'acme/atlas', number: 12, title: null }],
+      rebuilds: [{ h: 11, usd: 40, costUsd: 2, cause: 'other', sessionId: 's' }],
+    }), 780);
+    assert.equal(count(svg, /<title>/g), 0);
+  });
+
+  test('the crosshair: every half hour up to now, then the projection to midnight', () => {
+    const svg = dayTrailSvg(payload({
+      merges: [10.1, 10.2].map((h, i) => ({ h, usd: 40, repo: 'acme/atlas', number: 12 + i, title: null })),
+      rebuilds: [{ h: 13.2, usd: 120, costUsd: 1.5, cause: 'trimmed', sessionId: 's' }],
+    }), 780);
+    const m = /<svg [^>]*data-cross="([^"]*)"/.exec(svg);
+    assert.ok(m, 'the svg carries its crosshair');
+    const cross = parseCross(unescape(m[1]!))!;
+    assert.equal(cross.y0, 26);
+    assert.equal(cross.y1, 270 - 28);
+    const xs = cross.pts.map((p) => p[0]);
+    assert.ok(xs.every((x, i) => i === 0 || x > xs[i - 1]!), 'left to right');
+    const byH = new Map(cross.pts.map((p) => [p[2].h, p[2]]));
+    assert.deepEqual(byH.get('09:00')?.rows?.[0], ['$40', 'so far']);
+    assert.deepEqual(byH.get('09:00')?.rows?.[1], ['$0', 'usual by then'], 'no "$0–$0"');
+    assert.deepEqual(byH.get('14:00')?.rows?.[1], ['$33–$78', 'usual by then']);
+    assert.match(byH.get('10:30')?.note ?? '', /#12, #13 merged/);
+    assert.match(byH.get('13:30')?.note ?? '', /1 cache rebuilt \(\$1\.50\)/);
+    assert.deepEqual(byH.get('now, 14:30')?.rows?.[0], ['$120', 'so far']);
+    const last = cross.pts[cross.pts.length - 1]![2];
+    assert.equal(last.h, 'midnight');
+    assert.deepEqual(last.rows, [['≈ $180', 'by midnight'], ['$150–$230', 'likely']]);
   });
 
   test('the right-hand labels never overlap and stay inside the plot', () => {

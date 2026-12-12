@@ -133,7 +133,7 @@ describe('the trail card', () => {
   test('server-drawn chart, the switch hidden until the script shows it, the bars hidden', () => {
     const c = String(renderTrailCard(trail(), '<div class="strip">bars</div>'));
     assert.match(c, /<div class="segs" role="group" aria-label="Chart" hidden>/);
-    assert.match(c, /<div id="day-trail" class="day-trail"><svg class="day-trail-chart" viewBox="0 0 780 270"/);
+    assert.match(c, /<div id="day-trail" class="day-trail" data-chart role="group" aria-label="Today’s trail"><svg class="day-trail-chart" viewBox="0 0 780 270"/);
     assert.match(c, /<div id="hour-view" hidden><div class="strip">bars<\/div><\/div>/);
   });
 

@@ -3,11 +3,14 @@
 // actions. Page-specific bundles (session-trail, settings, trail-map) load
 // after this one.
 import { escapeHtml } from '../ui/html.js';
+import { initChartTips } from './chart-tip.js';
 import { liftDomBands } from './palette.js';
 import type { FeatureActivityPayload, HourBurnPayload } from './payload-types.js';
 import { cssVar } from './theme.js';
 
 function main(): void {
+  // One tooltip for every chart's marks: hover, tap and keyboard.
+  initChartTips();
   // Keep the chosen window (?days=) when following a link to a feature or a
   // project; without it a 90-day view's links opened 30-day pages, and an
   // older feature looked missing. Rewritten at click time so links drawn

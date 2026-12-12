@@ -513,6 +513,7 @@ tokentrail uninstall   # Undo everything set up on this Mac; its data goes to th
 tokentrail doctor      # Check the install (will `brew upgrade` update Tokentrail?) and trail health.
                        # --network lists every host Tokentrail can contact, and which are on.
 tokentrail smoke       # Check this install end to end on made-up data in a temporary folder.
+tokentrail footprint   # Measure the daemon's CPU and memory on made-up data against its budget.
 tokentrail network     # Turn a network switch on or off: offline, claude-limits, rates, cursor-cloud.
 tokentrail ingest      # Load new usage events into the local ledger.
 tokentrail cursor      # Track Cursor AI usage (local lines, plus cloud account spend when it's on).
@@ -1167,8 +1168,9 @@ works in a temporary folder, offline. It reads the demo's made-up transcripts
 into an empty ledger and checks they give back exactly the calls, sessions
 and cost they were written from. Then it runs the rollup, asks the dashboard
 for Today, times a real statusline run (the limit is a second), and checks
-the app is the same version and passes its own self-test. Run it yourself
-after an upgrade:
+the app is the same version and passes its own self-test. Last, `tokentrail
+footprint` holds the daemon to its [budget](#footprint). Run the smoke
+yourself after an upgrade:
 
 ```bash
 tokentrail smoke
@@ -1235,6 +1237,41 @@ runs again. The daemon writes the same answer to `status.json` beside
 the statusline and `tokentrail doctor` read it from there. A file over 15
 minutes old means the daemon has stopped: the menu bar and the statusline
 ignore it, and `doctor` says so and checks the ledger itself.
+
+### Footprint
+
+The daemon is meant to go unnoticed. Its budget:
+
+| | Limit | Measured |
+|---|---|---|
+| CPU, nothing writing | 0.5% of one core | 0.10% |
+| CPU, a session adding a turn each minute | 2% of one core | 0.36% |
+| Memory | 150 MB | 81 MB at most, 66 MB after five minutes |
+| Answering the app's poll | 1 second | 40 ms at the slowest |
+
+`tokentrail footprint` measured these on the demo's made-up ledger, on an
+M1 Max. It starts two daemons side by side in temporary folders, offline,
+and runs each for five minutes. One has nothing writing. The other has a
+session adding a turn each minute, so it reads and rolls up as it would while
+you work. Each is asked for Today once a minute, as the menu-bar app asks.
+CPU counts the daemon's rollup children and leaves out its first 25 seconds,
+which go to starting up. The command exits 1 over budget, and a release
+reaches the tap only within it.
+
+```bash
+tokentrail footprint             # about five minutes
+tokentrail footprint --json
+```
+
+Judge it at the default five minutes. The daemon spends about a quarter of a
+second of CPU once, early on and after that 25-second mark. A shorter run
+spreads that over less time: a one-minute run read 0.74% idle, where five
+minutes read 0.10%.
+
+A ledger with years of history holds more in memory than the demo's.
+`tokentrail doctor` shows your own daemon's figures under Footprint: its memory
+now and its CPU over the last ten minutes, its rollups included. The daemon
+adds them to `status.json` as `footprint`.
 
 ### Reading the numbers
 

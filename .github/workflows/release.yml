@@ -56,6 +56,11 @@ jobs:
       - name: Smoke test against that app
         run: node dist/src/index.js smoke --app scripts/menubar-native/dist/Tokentrail.app
 
+      # The published budget (README: Footprint): two daemons on made-up
+      # data, idle and with a session writing, five minutes each, side by side.
+      - name: Footprint within budget
+        run: node dist/src/index.js footprint --minutes 5
+
   notify-tap:
     needs: gate
     if: startsWith(github.ref, 'refs/tags/v')

@@ -5,6 +5,7 @@ import { envelope } from '../lib/output-format.js';
 import { runningVersion } from './self-update.js';
 import { getDb } from '../db/db.js';
 import { isStale, readStatus, statusPath, type TrailStatus } from '../lib/status-file.js';
+import { asFootprintReading, footprintLines, type FootprintReading } from '../lib/footprint.js';
 import { ledgerReadings } from '../lib/trail-readings.js';
 import { ledgerIssues, type TrailIssue } from '../dashboard/lib/trail-health.js';
 import { ledgerVersion } from '../lib/ledger-backup.js';
@@ -263,12 +264,23 @@ function brewLines(version: string, b: BrewTrust): string[] {
   }
 }
 
-export function renderDoctor(r: { version: string; brew: BrewTrust; trail?: TrailCheck; upgrade?: UpgradeCheck | null }): string {
+export function renderDoctor(r: {
+  version: string; brew: BrewTrust; trail?: TrailCheck; upgrade?: UpgradeCheck | null;
+  /** undefined: no daemon to ask (no fresh status file); null: it hasn't measured yet. */
+  footprint?: FootprintReading | null;
+}): string {
   const trail = r.trail
     ? ['', `Trail health${r.trail.asOf !== null ? ` (as of ${clockOf(r.trail.asOf)})` : ''}`, ...r.trail.lines]
     : [];
   const upgrade = r.upgrade ? ['', 'Last upgrade', ...upgradeLines(r.upgrade)] : [];
-  return ['Tokentrail doctor', '', `Install (Tokentrail ${r.version})`, ...brewLines(r.version, r.brew), ...trail, ...upgrade, ''].join('\n');
+  const footprint = r.footprint !== undefined ? ['', 'Footprint', ...footprintLines(r.footprint)] : [];
+  return ['Tokentrail doctor', '', `Install (Tokentrail ${r.version})`, ...brewLines(r.version, r.brew), ...trail, ...upgrade, ...footprint, ''].join('\n');
+}
+
+/** The daemon's own reading, from a status file it wrote lately; undefined when there's none. */
+export function checkFootprint(now: number, status: TrailStatus | null = readStatus(statusPath())): FootprintReading | null | undefined {
+  if (!status || isStale(status, now)) return undefined;
+  return asFootprintReading(status.footprint);
 }
 
 /** The trail check against this machine: the status file, and the ledger when it's missing or stale. */
@@ -291,15 +303,17 @@ export function runDoctor(opts: { json?: boolean } = {}): void {
   const brew = checkBrewTrust();
   const trail = checkTrail(Date.now());
   const upgrade = checkUpgrade();
+  const footprint = checkFootprint(Date.now());
   if (opts.json) {
     const check: Record<string, unknown> = { id: 'brew-trust', status: brewCheckStatus(brew), result: brew };
     if (brew.kind === 'untrusted') check.fix = TRUST_FIX;
     const health = { id: 'trail-health', status: trail.status, result: trail.result };
     const checks: Array<Record<string, unknown>> = [check, health];
     if (upgrade) checks.push({ id: 'upgrade', status: upgradeCheckStatus(upgrade), result: upgrade });
+    if (footprint !== undefined) checks.push({ id: 'footprint', status: footprint ? 'ok' : 'skip', result: footprint });
     console.log(JSON.stringify(envelope('doctor', { version, checks }), null, 2));
   } else {
-    process.stdout.write(renderDoctor({ version, brew, trail, upgrade }));
+    process.stdout.write(renderDoctor({ version, brew, trail, upgrade, footprint }));
   }
   process.exitCode = doctorExitCode(brew, trail);
 }

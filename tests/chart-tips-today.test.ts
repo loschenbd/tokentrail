@@ -1,7 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tipText, type ChartTip } from '../src/dashboard/ui/chart-tip.js';
+import { parseTip, tipText, type ChartTip } from '../src/dashboard/ui/chart-tip.js';
 import { SERIES } from '../src/dashboard/tokens.js';
+import { darkFor } from '../src/dashboard/lib/feature-colors.js';
 import type { DayTrail } from '../src/dashboard/data/day-trail.js';
 import type { TodayFigures } from '../src/dashboard/data/today-figures.js';
 import type { TodayVM } from '../src/dashboard/data/today.js';
@@ -71,7 +72,7 @@ describe('By hour', () => {
     assert.doesNotMatch(html, /hour-burn-data|data-hour/);
   });
 
-  test('a busy hour names its three biggest projects and sums the rest; a hue off the palette keeps its hex', () => {
+  test('a busy hour names its three biggest projects and sums the rest; a hue off the palette follows the theme', () => {
     const tip = hourTip({
       hour: 23,
       usd: 40,
@@ -87,7 +88,9 @@ describe('By hour', () => {
     assert.equal(tip.h, '23:00–00:00');
     assert.equal(tip.rows!.length, 4, 'the total and three projects');
     assert.deepEqual(tip.rows![0], ['$40', 'this hour']);
-    assert.deepEqual(tip.rows![1], ['$20', 'far · 50%', '#7a6a55'], 'a long-tail hue has no palette variable, so the swatch is its hex');
+    const far = `light-dark(#7a6a55, ${darkFor('#7a6a55')})`;
+    assert.deepEqual(tip.rows![1], ['$20', 'far · 50%', far], 'a long-tail hue has no palette variable: the swatch is light-dark(), as its bar segment paints');
+    assert.deepEqual(parseTip(JSON.stringify(tip))!.rows![1], ['$20', 'far · 50%', far], 'the tip cleaner dropped the light-dark() swatch');
     assert.deepEqual(tip.rows![3], ['$6', 'b · 15%', 'var(--series-2)'], 'colours match whatever their case');
     assert.equal(tip.note, '+3 more: $6');
     assert.equal(hourTip({ hour: 3, usd: 0, projects: [] }), null);

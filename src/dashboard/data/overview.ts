@@ -10,8 +10,7 @@ import {
   shownAnomalyPredicate,
 } from '../lib/hidden-projects.js';
 import {
-  colorFor,
-  colorForProject,
+  projectColor,
   resolveProjectColors,
   shadeForFeature,
   OTHER_KEY,
@@ -325,7 +324,7 @@ export function buildOverview(
   const projects: OverviewVM['projects'] = top6.map((r, i) => ({
     key: r.projKey,
     name: r.projName,
-    color: projectColors[r.projKey] ?? colorForProject(r.projKey),
+    color: projectColor(projectColors, r.projKey),
     totalUsd: r.total,
     clickable: true,
     stackPosition: i,   // 0 = bottom (largest)
@@ -459,7 +458,7 @@ export function buildOverview(
       featMap.set(effectiveFeatKey, {
         name: effectiveFeatKey === '__unattributed__' ? 'Unattributed' : (r.featureName || r.featureKey),
         totalUsd: r.totalUsd,
-        color: effectiveFeatKey === '__unattributed__' ? STRIPED_SENTINEL : shadeForFeature(projectColors[projectKey] ?? colorForProject(projectKey), r.featureKey),
+        color: effectiveFeatKey === '__unattributed__' ? STRIPED_SENTINEL : shadeForFeature(projectColor(projectColors, projectKey), r.featureKey),
       });
     } else {
       existing.totalUsd = round2(existing.totalUsd + r.totalUsd);
@@ -487,7 +486,10 @@ export function buildOverview(
         return {
           key,
           name: projAgg?.projName ?? projNameMap.get(key) ?? key,
-          color: colorForProject(key),
+          // The canonical colour, as every other view gives this project
+          // (it used to take a hash of its own, so a top-five project lost
+          // its series colour here).
+          color: projectColor(projectColors, key),
           unattributedUsd: unattribUsd,
           projectTotalUsd: projAgg?.total ?? unattribUsd,
         };

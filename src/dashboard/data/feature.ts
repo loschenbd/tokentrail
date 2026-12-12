@@ -18,8 +18,9 @@ import { listSessionRows } from './session-rows.js';
 import { STALE_DAYS } from './branches.js';
 import { sessionGitStates, shippedKnowledge, type SessionGitState, type ShippedKnowledge } from './shipped-state.js';
 import { featureProvenance, type FeatureProvenance } from './feature-provenance.js';
-import { UNCATEGORIZED_KEY } from '../lib/feature-colors.js';
+import { UNCATEGORIZED_KEY, featureColor } from '../lib/feature-colors.js';
 import { bucketProject } from '../lib/project-bucket.js';
+import { canonicalProjectColors } from './overview.js';
 
 export type FeatureDetailVM = {
   featureKey: string;
@@ -35,6 +36,10 @@ export type FeatureDetailVM = {
   // The project its page files it under (bucketProject over its repos, as
   // Spend and the project page do); null for the main-line catch-all.
   project: { projectKey: string; projectName: string } | null;
+  // Its colour, light step: its shade of its project's colour, the one its
+  // bar has on the project page (featureColor); the stripe sentinel for the
+  // main-line catch-all.
+  color: string;
   sessionCount: number;
   branches: string[];
   // Computed accounting for the statement header.
@@ -316,6 +321,7 @@ export function buildFeatureDetail(
     priorUsd: round2(prior),
     priorActiveDays: priorRow.days,
     project,
+    color: featureColor(canonicalProjectColors(db), opts.featureKey, project?.projectKey ?? null),
     sessionCount: distinctSessionCount,
     branches: uniqueBranches,
     mergedPrCount,

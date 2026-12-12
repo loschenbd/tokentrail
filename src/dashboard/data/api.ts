@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import type DatabaseType from 'better-sqlite3';
 import { buildOverview, bucketProject } from './overview.js';
-import { colorForProject } from '../lib/feature-colors.js';
+import { projectColor } from '../lib/feature-colors.js';
 import { currentAnomalyPredicate, hiddenFeatureKeys, rollupVisiblePredicate } from '../lib/hidden-projects.js';
 import { buildSources, type SourcesResponse } from './sources.js';
 import { buildBudget, type BudgetReport } from './budget.js';
@@ -228,9 +228,8 @@ function buildMenubarTrend(db: DatabaseType.Database, hidden: string[]): Menubar
       key: p.key,
       name: p.name,
       totalUsd: p.totalUsd,
-      // projectColors spans the burn-paths top 12; deeper tail projects
-      // get the same hash-picked hue the dashboard would give them solo.
-      color: overview.projectColors[p.key] ?? colorForProject(p.key),
+      // The canonical colour every view gives the project (projectColor).
+      color: projectColor(overview.projectColors, p.key),
     })),
   };
 }

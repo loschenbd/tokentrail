@@ -1,7 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
 import { buildBranchGraph, STALE_DAYS, type BranchGraphVM } from './branches.js';
 import { canonicalProjectColors } from './overview.js';
-import { colorForProject, UNCATEGORIZED_KEY } from '../lib/feature-colors.js';
+import { projectColor, UNCATEGORIZED_KEY } from '../lib/feature-colors.js';
 import { bucketProject } from '../lib/project-bucket.js';
 import { shownAnomalyPredicate } from '../lib/hidden-projects.js';
 import { attribute } from '../../lib/attribution.js';
@@ -546,7 +546,7 @@ export function buildProjectDetail(
   return {
     projectKey: opts.projectKey,
     projectName,
-    color: canonicalProjectColors(db)[opts.projectKey] ?? colorForProject(opts.projectKey),
+    color: projectColor(canonicalProjectColors(db), opts.projectKey),
     totalUsd: round2(head.totalUsd),
     priorUsd: round2(prior),
     priorActiveDays: priorRow.days,

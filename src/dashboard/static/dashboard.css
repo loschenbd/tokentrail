@@ -1636,7 +1636,7 @@ a.rail-aside { color: var(--color-sage-ink); }
 .b-share { display: flex; align-items: center; gap: 8px; }
 .b-track { flex: 1; min-width: 40px; height: 6px; border-radius: 3px; background: var(--color-fill-track); overflow: hidden; }
 .b-track .b-fill { display: block; height: 100%; border-radius: 3px; }
-.b-track .swatch.b-fill { display: block; height: 100%; border-radius: 3px; }   /* a project hue: liftDomBands finds it by .swatch */
+.b-track .swatch.b-fill { display: block; height: 100%; border-radius: 3px; }   /* a project hue, painted inline (lib/feature-colors.ts paint) */
 .b-fill-neutral { background: var(--color-accent); }
 .b-pct { min-width: 4ch; text-align: right; font-size: var(--size-caption); color: var(--color-ink-muted); }
 .b-mini { display: flex; gap: 2px; height: 8px; min-width: 80px; border-radius: 2px; overflow: hidden; }

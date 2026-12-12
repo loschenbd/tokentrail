@@ -10,7 +10,7 @@ import { renderRailFindings, renderShippedToday } from './today-rail.js';
 import { renderWhatItBuilt } from './what-it-built.js';
 import { tipAttr, type ChartTip } from '../ui/chart-tip.js';
 import { money } from '../ui/day-trail-svg.js';
-import { SERIES } from '../tokens.js';
+import { paint, themed } from '../lib/feature-colors.js';
 
 /** The right-hand rail: Running now (already rendered, as /fragment/running
  *  serves it), the findings worth a look, and each merged PR's cost. */
@@ -67,15 +67,12 @@ type Hour = TodayVM['hourly'][number];
 /** Rows a by-hour tip lists projects in, after the hour's total. */
 const HOUR_TIP_PROJECTS = 3;
 
-/** A project hue as a tip's swatch: its palette variable, so the tip follows
- *  the theme, or for a long-tail hue its hex, which the tip lifts for dark mode
- *  as the bar's inline colour is. */
+/** A project hue as a tip's swatch, in the theme-following form its bar
+ *  segment paints (themed): a palette variable, or light-dark() for a
+ *  long-tail hue. Nothing for a colour that isn't one. */
 function tipSwatch(hex: string): string | undefined {
-  const h = hex.toLowerCase();
-  const i = SERIES.light.findIndex((s) => s.toLowerCase() === h);
-  if (i >= 0) return `var(--series-${i + 1})`;
-  if (h === SERIES.otherLight.toLowerCase()) return 'var(--series-other)';
-  return /^#(?:[0-9a-f]{3}){1,2}$/.test(h) ? hex : undefined;
+  const t = themed(hex);
+  return /^(var|light-dark)\(/.test(t) ? t : undefined;
 }
 
 const hourCost = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : money(n));
@@ -113,7 +110,7 @@ export function renderHourBars(hourly: readonly Hour[]): string {
       const segs =
         h.usd > 0 && h.projects.length > 0
           ? h.projects
-              .map((p) => `<span class="hour-seg" style="flex:${p.usd};background:${p.color}"></span>`)
+              .map((p) => `<span class="hour-seg" style="flex:${p.usd};${paint('background', p.color)}"></span>`)
               .join('')
           : '';
       const tip = hourTip(h);

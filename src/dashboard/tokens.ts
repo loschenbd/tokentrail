@@ -217,6 +217,12 @@ function colorVars(source: Record<string, string>, mode: 'light' | 'dark'): stri
 // prefers-color-scheme: dark UNLESS the user has forced light, and (b) always
 // apply when data-theme="dark" is set explicitly. This is the standard
 // system-default-with-manual-override pattern.
+//
+// Each block also sets the root's color-scheme, so light-dark() (the inline
+// project and feature hues, lib/feature-colors.ts paint) and the browser's
+// own controls pick the same theme as these tokens. The page's
+// <meta name="color-scheme"> follows the OS alone, so without this a forced
+// theme would get the other theme's hues.
 export function tokensCss(): string {
   const nonColor = `    --font-serif: ${TOKENS.font.serif};
     --font-sans: ${TOKENS.font.sans};
@@ -240,15 +246,18 @@ export function tokensCss(): string {
   const dark = colorVars(DARK_COLORS as Record<string, string>, 'dark');
 
   return `:root {
+    color-scheme: light;
 ${light}
 ${nonColor}
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
+    color-scheme: dark;
 ${dark}
     }
   }
   :root[data-theme="dark"] {
+    color-scheme: dark;
 ${dark}
   }`;
 }

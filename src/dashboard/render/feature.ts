@@ -2,7 +2,7 @@ import type { FeatureDetailVM } from '../data/feature.js';
 import { COST_PER_PR_CAVEAT, type CostPerPr } from '../data/pr-receipts.js';
 import type { RailFindings } from '../data/today-rail.js';
 import type { PrStanding } from '../../lib/attribution.js';
-import { colorFor, STRIPED_SENTINEL } from '../lib/feature-colors.js';
+import { paint, STRIPED_SENTINEL } from '../lib/feature-colors.js';
 import { sessionCommitsUnknown } from '../data/shipped-state.js';
 import { money } from '../ui/day-trail-svg.js';
 import { featureChartLabel, featureChartSvg, featureDaysHtml, featureLegendHtml, isFeatureChart, type FeatureActivityPayload } from '../ui/feature-activity-svg.js';
@@ -74,10 +74,10 @@ function tabHref(opts: FeatureView, tab: FeatureTab, extra: Record<string, strin
 // --- Masthead --------------------------------------------------------------------
 
 function mast(vm: FeatureDetailVM, opts: FeatureView): SafeHtml {
-  const color = colorFor(vm.featureKey);
-  const swatch = color === STRIPED_SENTINEL
+  // Its shade of its project's colour, as its bar on the project page.
+  const swatch = vm.color === STRIPED_SENTINEL
     ? html`<span class="swatch swatch--striped ent-swatch" aria-hidden="true"></span>`
-    : html`<span class="swatch ent-swatch" style="${`background:${color}`}" aria-hidden="true"></span>`;
+    : html`<span class="swatch ent-swatch" style="${paint('background', vm.color)}" aria-hidden="true"></span>`;
   const st = FEATURE_STATUS[vm.status];
   const p = vm.provenance;
   const name = p?.inferred ? raw(inferred(escapeText(vm.featureName), p.how)) : html`${vm.featureName}`;

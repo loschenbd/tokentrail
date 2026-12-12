@@ -15,6 +15,7 @@ function baseVm(over: Partial<FeatureDetailVM> = {}): FeatureDetailVM {
     priorUsd: 0,
     priorActiveDays: 0,
     project: { projectKey: 'repo:o/r', projectName: 'r' },
+    color: '#3f80d8',
     sessionCount: 1,
     branches: ['feat/x'],
     mergedPrCount: 8,
@@ -89,6 +90,9 @@ describe('feature page: masthead and figures', () => {
     assert.match(html, /^<div class="ent-page">/);
     assert.match(html, /<p class="meta">Feature · r · last 30 days <span class="est">estimated<\/span><\/p>/);
     assert.match(html, /<h1><span class="swatch ent-swatch"[^>]*><\/span>Feature X <span class="fp-status fp-status-closed" title="closed" aria-label="closed">✓<\/span><\/h1>/);
+    // Its own colour (its shade of its project's, data/feature.ts), following the theme.
+    assert.match(html, /<span class="swatch ent-swatch" style="background:#3f80d8;background:light-dark\(#3f80d8, #[0-9a-f]{6}\)" aria-hidden="true">/);
+    assert.match(renderFeature(baseVm({ color: '#4f8ee1' }), { days: 30 }), /<span class="swatch ent-swatch" style="background:var\(--series-1\)"/);
     assert.match(html, /<ol class="track" aria-label="What it led to">/);
     assert.match(html, /<section class="figs ent-figs" style="--n:5" aria-label="Feature figures">/);
     const order = ['class="mast ent-mast"', 'class="figs ent-figs"', 'class="layout"', 'class="ent-folder" id="detail"', 'class="side-col"'];

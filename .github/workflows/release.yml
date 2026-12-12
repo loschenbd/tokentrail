@@ -1,11 +1,64 @@
 name: Release
 
+# A release reaches users only through the tap: every account's daemon moves
+# onto a new version within a minute of `brew upgrade`. So the tap hears of a
+# tag only after the gate passes on a clean Mac: the tests, the install steps
+# the formula runs, and `tokentrail smoke` against the app that install built.
+# A failed gate means no tap bump, and nobody gets the release.
+#
+# Run it by hand on any branch (Actions → Release → Run workflow) to try a
+# release before tagging it; a manual run never notifies the tap.
+
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
+  gate:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      HOMEBREW_NO_ANALYTICS: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      # The formula's Node (depends_on "node@24").
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: The tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          want="v$(node -p "require('./package.json').version")"
+          [ "$want" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME but package.json says $want"; exit 1; }
+
+      # The formula's install steps, in its order.
+      - name: Install, as the formula does
+        run: npm install --no-audit --no-fund --include=dev
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build, as the formula does
+        run: npm run build
+
+      - name: Tests
+        run: npm test
+
+      - name: Build the menu-bar app, as the formula does
+        run: bash scripts/menubar-native/build.sh
+
+      - name: Smoke test against that app
+        run: node dist/src/index.js smoke --app scripts/menubar-native/dist/Tokentrail.app
+
   notify-tap:
+    needs: gate
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - name: Notify homebrew-tokentrail tap

@@ -513,7 +513,7 @@ tokentrail welcome     # That first run again.
 tokentrail setup       # Each change to this Mac, one at a time: what it writes, why, and the undo.
 tokentrail init        # Every set-up step at once: daemon, Claude skills, hook, menu-bar app.
 tokentrail uninstall   # Undo everything set up on this Mac; its data goes to the Trash (--dry-run, --keep-data).
-tokentrail doctor      # Check the install (will `brew upgrade` update Tokentrail?) and trail health.
+tokentrail doctor      # Check the install (will `brew upgrade` update Tokentrail?), trail health, and that the menu-bar app runs.
                        # --network lists every host Tokentrail can contact, and which are on.
 tokentrail smoke       # Check this install end to end on made-up data in a temporary folder.
 tokentrail footprint   # Measure the daemon's CPU and memory on made-up data against its budget.
@@ -1165,8 +1165,11 @@ under another name, list that name in `TOKENTRAIL_ALLOWED_HOSTS`
 
 Upgrades reach every account. After `brew upgrade` (run from any account),
 each account's daemon restarts onto the new version within a minute and
-replaces that account's copy of the menu-bar app. An account that's logged
-out catches up at its next login.
+replaces that account's copy of the menu-bar app. If the app was running, the
+daemon opens the new copy and checks that it started. If it didn't, the
+daemon's log says so, and `tokentrail doctor` shows the app as not running,
+with the command that opens it. An account that's logged out catches up at
+its next login.
 
 Since an upgrade reaches everyone within a minute, a release reaches the tap
 only after it passes on a clean Mac: the tests, the formula's install steps,

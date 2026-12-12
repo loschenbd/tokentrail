@@ -41,17 +41,23 @@ function fixture(installed: string | null, packaged: string | null, agent = true
   return { home, app, packagedApp };
 }
 
-/** Fake pgrep/pkill/open: the app "runs" until pkill. */
-function fakeProcs(running: boolean) {
+/**
+ * Fake pgrep/pkill/open: the app "runs" until pkill. Like LaunchServices
+ * just after the app exits, plain `open` only "activates" the copy that's
+ * gone and starts nothing; `open -n` starts one, unless `starts` is false.
+ * `stubborn`: the app ignores SIGTERM and only SIGKILL stops it.
+ */
+function fakeProcs(running: boolean, o: { starts?: boolean; stubborn?: boolean } = {}) {
   const calls: string[] = [];
   let alive = running;
   const run: Runner = (file, args) => {
     calls.push(`${file.split('/').pop()} ${args.join(' ')}`);
     if (file.endsWith('pgrep')) return alive;
-    if (file.endsWith('pkill')) alive = false;
+    if (file.endsWith('pkill') && (!o.stubborn || args.includes('-KILL'))) alive = false;
+    if (file.endsWith('open') && args[0] === '-n' && o.starts !== false) alive = true;
     return true;
   };
-  return { run, calls };
+  return { run, calls, alive: () => alive };
 }
 
 describe('isLaunchdDaemon', () => {
@@ -139,8 +145,30 @@ describe('refreshMenubarApp', () => {
     const binary = join(f.app, 'Contents', 'MacOS', 'Tokentrail');
     // Scoped to this account's uid and this exact binary, never another user's app.
     assert.ok(p.calls.includes(`pkill -U 503 -f ${binary}`), p.calls.join('\n'));
-    assert.equal(p.calls.at(-1), `open ${f.app}`);
     assert.equal(existsSync(`${f.app}.updating-${process.pid}`), false);
+    // A new copy, and checked: plain `open` can activate the copy that just quit and start nothing.
+    assert.ok(p.calls.includes(`open -n ${f.app}`), p.calls.join('\n'));
+    assert.ok(!p.calls.includes(`open ${f.app}`), p.calls.join('\n'));
+    assert.equal(p.alive(), true);
+    assert.equal(p.calls.at(-1), `pgrep -U 503 -f ${binary}`);
+  });
+
+  test('tries the reopen three times, then says it did not come back', async () => {
+    const f = fixture('0.24.1', '0.25.0');
+    const p = fakeProcs(true, { starts: false });
+    assert.equal(await refreshMenubarApp({ home: f.home, packagedApp: f.packagedApp, uid: 501, run: p.run, pauseMs: 0 }), 'not-reopened');
+    assert.equal(bundleVersion(f.app), '0.25.0', 'the files were still swapped');
+    assert.equal(p.calls.filter((c) => c === `open -n ${f.app}`).length, 3);
+  });
+
+  test('stops a copy that ignores SIGTERM before it starts the new one', async () => {
+    const f = fixture('0.24.1', '0.25.0');
+    const p = fakeProcs(true, { stubborn: true });
+    assert.equal(await refreshMenubarApp({ home: f.home, packagedApp: f.packagedApp, uid: 501, run: p.run, pauseMs: 0 }), 'updated');
+    const binary = join(f.app, 'Contents', 'MacOS', 'Tokentrail');
+    const kill = p.calls.indexOf(`pkill -KILL -U 501 -f ${binary}`);
+    assert.ok(kill > 0, p.calls.join('\n'));
+    assert.ok(kill < p.calls.indexOf(`open -n ${f.app}`), 'killed before the new copy starts, so there are never two');
   });
 
   test('swaps the files but leaves a quit app quit', async () => {
@@ -207,5 +235,22 @@ describe('daemon start: skill links', () => {
       watch: (() => { order.push('watch'); return { check: () => false, stop: () => {} }; }) as never,
     });
     assert.deepEqual(order, ['app', 'relink', 'smoke', 'watch']);
+  });
+  test("followInstalledVersion says so when the app didn't reopen", async () => {
+    const lines: string[] = [];
+    const [log, error] = [console.log, console.error];
+    console.log = (s: string) => { lines.push(s); };
+    console.error = (s: string) => { lines.push(s); };
+    try {
+      await followInstalledVersion(async () => {}, {
+        refreshApp: async () => 'not-reopened',
+        relink: () => 0,
+        smoke: () => {},
+        watch: (() => ({ check: () => false, stop: () => {} })) as never,
+      });
+    } finally {
+      [console.log, console.error] = [log, error];
+    }
+    assert.deepEqual(lines, ['[daemon] menu-bar app updated to the installed version, but it did not reopen. Open ~/Applications/Tokentrail.app.']);
   });
 });

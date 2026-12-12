@@ -224,7 +224,7 @@ export async function runSmoke(opts: SmokeOptions = {}): Promise<SmokeResult & {
   try {
     const Database = (await import('better-sqlite3')).default;
     const { runMigrations } = await import('../db/migrations.js');
-    const { TRANSCRIPT_DAYS, seedDemoLedger, writeDemoTranscripts } = await import('../demo/ledger.js');
+    const { demoTranscriptTotals, seedDemoLedger, writeDemoTranscripts } = await import('../demo/ledger.js');
     const { runIngest } = await import('./ingest.js');
     const { runRollup } = await import('./rollup.js');
     const { writeFileSync } = await import('node:fs');
@@ -239,7 +239,9 @@ export async function runSmoke(opts: SmokeOptions = {}): Promise<SmokeResult & {
       runMigrations(seed);
       seedDemoLedger(seed, { now });
       files = writeDemoTranscripts(seed, claudeDir, { now });
-      expected = totals(seed, new Date(now.getTime() - TRANSCRIPT_DAYS * 86_400_000).toISOString(), 'jsonl');
+      // What was written, whole sessions: not the calls of the last 30 days,
+      // which leave out the start of one that runs across the window's edge.
+      expected = demoTranscriptTotals(seed, now);
     } finally {
       seed.close();
     }

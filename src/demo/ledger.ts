@@ -672,6 +672,26 @@ export function demoLimits(db: DatabaseType.Database, nowMs: number = Date.now()
   return withWeeklyForecast(db, limits, nowMs);
 }
 
+// The calls the demo's transcripts hold: every call of each session last seen
+// in the past TRANSCRIPT_DAYS. A session that began before that comes whole,
+// so its first calls are older than the window.
+const TRANSCRIPT_CALLS = `FROM usage_events e JOIN sessions s ON s.session_id = e.session_id
+        WHERE e.source = 'jsonl' AND s.last_seen_at >= ?`;
+
+function transcriptSince(now: Date): string {
+  return new Date(now.getTime() - TRANSCRIPT_DAYS * 86_400_000).toISOString();
+}
+
+/** The calls, cost and sessions writeDemoTranscripts writes at `now`: what reading them back must give. */
+export function demoTranscriptTotals(db: DatabaseType.Database, now: Date = new Date()): { calls: number; usd: number; sessions: number } {
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS calls, COALESCE(SUM(e.estimated_cost_usd), 0) AS usd, COUNT(DISTINCT e.session_id) AS sessions
+         ${TRANSCRIPT_CALLS}`
+    )
+    .get(transcriptSince(now)) as { calls: number; usd: number; sessions: number };
+}
+
 /**
  * Claude Code transcripts for the demo's recent sessions, under
  * `<claudeDir>/projects`, the way Claude Code lays them out. Older sessions
@@ -683,18 +703,16 @@ export function writeDemoTranscripts(
   opts: { now?: Date; mtimes?: boolean } = {}
 ): number {
   const now = opts.now ?? new Date();
-  const since = new Date(now.getTime() - TRANSCRIPT_DAYS * 86_400_000).toISOString();
   const rows = db
     .prepare(
       `SELECT e.id, e.session_id AS sessionId, e.timestamp, e.model, e.input_tokens AS input, e.output_tokens AS output,
               e.cache_write_tokens AS write, e.cache_write_1h_tokens AS write1h, e.cache_read_tokens AS read,
               e.agent_id AS agentId, e.workflow_id AS workflowId, e.branch, e.project_dir AS dir, s.title,
               e.speed, e.web_search_requests AS searches
-         FROM usage_events e JOIN sessions s ON s.session_id = e.session_id
-        WHERE e.source = 'jsonl' AND s.last_seen_at >= ?
+         ${TRANSCRIPT_CALLS}
         ORDER BY e.timestamp`
     )
-    .all(since) as Array<{
+    .all(transcriptSince(now)) as Array<{
     id: string; sessionId: string; timestamp: string; model: string; input: number; output: number; write: number;
     write1h: number; read: number; agentId: string | null; workflowId: string | null; branch: string | null; dir: string;
     title: string | null; speed: string | null; searches: number;

@@ -26,6 +26,19 @@ describe('tokensCss', () => {
     assert.match(css, /:root\[data-theme="dark"\]/);
   });
 
+  test('outcome colours and the tab back come out for both themes', () => {
+    const [light, ...dark] = css.split('@media (prefers-color-scheme: dark)');
+    assert.match(light!, /--outcome-shipped:\s*#23602c;/);
+    assert.match(light!, /--outcome-in-flight:\s*#89c88e;/);
+    assert.match(light!, /--outcome-exploring:\s*#b36e46;/);
+    assert.match(light!, /--color-tab-back:\s*#e9e6de;/);
+    const d = dark.join('');
+    assert.match(d, /--outcome-shipped:\s*#69ae78;/);
+    assert.match(d, /--outcome-in-flight:\s*#2b703e;/);
+    assert.match(d, /--outcome-exploring:\s*#c57133;/);
+    assert.match(d, /--color-tab-back:\s*#2a2926;/);
+  });
+
   test('dark overrides match benjaminloschen.com canonical .dark values', () => {
     // These are the site's exact .dark hexes (app/globals.css) — the port must
     // stay pixel-identical, so assert the specific values, not just presence.

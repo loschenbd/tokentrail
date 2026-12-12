@@ -1791,3 +1791,119 @@ a.rail-aside { color: var(--color-sage-ink); }
 .ship-list .basis .hv { text-decoration: underline dotted; text-decoration-color: var(--color-ink-subtle); text-underline-offset: 0.2em; }
 .ship-list .ship-commit { display: block; font-size: var(--size-small); padding: 4px 0; border-top: 0; }
 .hv-note { color: var(--color-ink-muted); text-decoration: underline dotted; text-decoration-color: var(--color-ink-subtle); text-underline-offset: 0.2em; }
+
+/* ── What it built: the outcome bar, folder tabs and their sheet ───────────── */
+.built { display: flex; flex-direction: column; min-width: 0; }
+.built-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.built-head .label { margin: 0; }
+.built-aside { font-size: var(--size-caption); color: var(--color-ink-muted); }
+
+/* Outcome colours: shipped and in flight are two steps of one sage, exploring
+   is clay, main & unplaced wears the unattributed stripe. tokens.ts OUTCOME. */
+.built [data-outcome="shipped"] { --oc: var(--outcome-shipped); }
+.built [data-outcome="in-flight"] { --oc: var(--outcome-in-flight); }
+.built [data-outcome="exploring"] { --oc: var(--outcome-exploring); }
+.built [data-outcome="main"] { --oc: var(--color-stripe-fg); }
+.flow-seg, .flow-key, .b-mini i { background: var(--oc); }
+.flow-seg[data-outcome="main"], .flow-key[data-outcome="main"], .b-mini i[data-outcome="main"] {
+  background: repeating-linear-gradient(45deg, var(--color-stripe-fg) 0 4px, var(--color-stripe-hi) 4px 6px);
+}
+
+/* The bar and the labels under it grow by the same shares across the same
+   2px gaps, so each label sits under its own segment. */
+.flow { display: flex; gap: 2px; height: 30px; border-radius: 4px; overflow: hidden; }
+.flow-seg { display: block; flex: var(--g) 1 0; min-width: 6px; }
+.flow-labels { display: flex; gap: 2px; margin-top: 8px; }
+.flow-label { flex: var(--g) 1 0; min-width: 0; padding-right: 8px; }
+.flow-label b { display: block; font-family: var(--font-serif); font-size: 17px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.flow-name, .flow-detail { display: block; font-size: var(--size-caption); line-height: 1.4; }
+.flow-name { color: var(--color-ink); }
+.flow-detail { color: var(--color-ink-muted); }
+.flow-key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.flow-def { text-decoration: underline dotted; text-decoration-color: var(--color-ink-subtle); text-underline-offset: 0.2em; }
+/* A slice too thin to say itself in place says itself on the line below. Its
+   label keeps its width (flex-grow sets it) but none of its height: hidden
+   text would still wrap a word to a line in a sliver and stretch the card. */
+@media (min-width: 601px) {
+  .flow-label.is-small > * { display: none; }
+}
+.flow-more { margin: 8px 0 0; font-size: var(--size-caption); color: var(--color-ink-muted); }
+.flow-more b { font-weight: 500; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+
+/* Folder tabs. The row doesn't scroll and carries the sheet's top edge as an
+   inset line; the strip inside it scrolls when the tabs don't fit; the open
+   tab wears the sheet's paper and covers the line, so tab and sheet read as
+   one piece. */
+.ftabs { display: flex; align-items: flex-end; gap: 12px; height: 54px; margin-top: 14px; box-shadow: inset 0 -1px 0 var(--color-card-border); }
+.ftabs-strip { display: flex; align-items: flex-end; gap: 4px; height: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.ftabs-strip::-webkit-scrollbar { display: none; }
+.ftab {
+  position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px;
+  border-radius: 8px 8px 0 0; background: var(--color-tab-back); box-shadow: inset 0 0 0 1px var(--color-card-border);
+  color: var(--color-ink-muted); text-decoration: none; font-family: var(--font-serif); font-size: 15px; white-space: nowrap;
+}
+.ftab::after { content: ""; position: absolute; inset: -6px 0 0; }   /* a taller target, still inside the row */
+.ftab:hover { color: var(--color-ink); }
+.ftab:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -3px; }
+.ftab[aria-current="page"] {
+  height: 48px; color: var(--color-ink); background: var(--color-card-bg);
+  box-shadow: inset 0 3px 0 var(--color-accent), inset 1px 0 0 var(--color-card-border), inset -1px 0 0 var(--color-card-border);
+}
+.ftab .n { font-family: var(--font-sans); font-size: var(--size-caption); line-height: 18px; padding: 0 6px; border-radius: 999px; background: var(--color-fill-muted); color: var(--color-ink); }
+.ftabs-note { margin-left: auto; align-self: center; font-size: var(--size-caption); color: var(--color-ink-muted); white-space: nowrap; }
+.fsheet {
+  background: var(--color-card-bg); border: 1px solid var(--color-card-border); border-top: 0; border-radius: 0 0 2px 2px;
+  box-shadow: var(--color-shadow-card); padding: 14px var(--space-m) var(--space-m); min-width: 0;
+}
+
+.b-ledger { width: 100%; border-collapse: collapse; font-size: var(--size-meta); font-variant-numeric: tabular-nums; }
+.b-ledger th { font-family: var(--font-serif); font-weight: 400; color: var(--color-ink-muted); text-align: left; padding: 0 10px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+.b-ledger td { padding: 10px; border-bottom: 1px solid var(--color-hairline); vertical-align: middle; }
+.b-ledger tr:last-child td { border-bottom: 0; }
+.b-ledger th:first-child, .b-ledger td:first-child { padding-left: 0; }
+.b-ledger th:last-child, .b-ledger td:last-child { padding-right: 0; }
+.b-ledger .r { text-align: right; white-space: nowrap; }
+.b-ledger tbody tr:hover { background: var(--color-hover-bg); }
+.b-name { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.b-name a { color: var(--color-ink); }
+.b-name .swatch.b-dot { flex: none; width: 10px; height: 10px; margin-top: 5px; }
+.b-sub { display: block; margin-top: 1px; font-size: var(--size-caption); color: var(--color-ink-muted); overflow-wrap: anywhere; }
+.b-kind { line-height: 1.4; }
+.b-model { font-family: var(--font-mono); font-size: var(--size-meta); }
+.b-share-cell { width: 24%; }
+.b-share { display: flex; align-items: center; gap: 8px; }
+.b-track { flex: 1; min-width: 40px; height: 6px; border-radius: 3px; background: var(--color-fill-track); overflow: hidden; }
+.b-track .b-fill { display: block; height: 100%; border-radius: 3px; }
+.b-track .swatch.b-fill { display: block; height: 100%; border-radius: 3px; }   /* a project hue: liftDomBands finds it by .swatch */
+.b-fill-neutral { background: var(--color-accent); }
+.b-pct { min-width: 4ch; text-align: right; font-size: var(--size-caption); color: var(--color-ink-muted); }
+.b-mini { display: flex; gap: 2px; height: 8px; min-width: 80px; border-radius: 2px; overflow: hidden; }
+.b-mini i { display: block; flex: var(--g) 1 0; min-width: 3px; }
+.b-pill::before { background: var(--oc); }
+.b-pill[data-outcome="exploring"] { background: var(--color-warn-wash); }
+.b-pill[data-outcome="main"] { background: var(--color-fill-muted); }
+.b-pill[data-outcome="main"]::before { background: var(--color-ink-subtle); }
+a.b-pill { text-decoration: none; }
+a.b-pill:hover { text-decoration: underline; }
+.b-fold { display: flex; justify-content: space-between; gap: 16px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--color-border); font-size: var(--size-caption); color: var(--color-ink-muted); }
+.b-fold .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.b-note { margin: 10px 0 0; font-size: var(--size-caption); color: var(--color-ink-muted); }
+
+@media (max-width: 600px) {
+  /* The labels become a list: every slice says itself, the thin ones too. */
+  .flow-labels { display: grid; gap: 8px; margin-top: 12px; }
+  .flow-label { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 0; }
+  .flow-label b { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .flow-name, .flow-detail { grid-column: 1; }
+  .flow-more { display: none; }
+  .ftabs-note { display: none; }
+  .fsheet { padding: 12px 12px 14px; }
+  .b-wide { display: none; }
+  /* The outcome moves under the name, so the name gets the width. Only one
+     copy is ever displayed, so a screen reader meets it once. */
+  .b-desk { display: none; }
+  .b-pill-phone { display: block; margin-top: 6px; }
+}
+@media (min-width: 601px) {
+  .b-pill-phone { display: none; }
+}

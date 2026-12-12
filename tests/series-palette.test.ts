@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DARK_COLORS, SERIES, TOKENS } from '../src/dashboard/tokens.js';
+import { DARK_COLORS, OUTCOME, SERIES, TOKENS } from '../src/dashboard/tokens.js';
 
 // The chart palette's promises, recomputed from the hexes so a "small tweak"
 // to one colour can't quietly break them. A series keeps its slot while the
@@ -101,5 +101,49 @@ describe('series palette, across modes', () => {
       const d = Math.abs(hue(l) - hue(SERIES.dark[i]!));
       assert.ok(Math.min(d, 360 - d) <= 15, `slot ${i + 1}: ${l} and ${SERIES.dark[i]} differ by ${d.toFixed(0)} degrees`);
     });
+  });
+});
+
+// What it built: shipped, in flight and exploring (main & unplaced is the
+// stripe texture, not a hue). An outcome with no spend drops out of the bar,
+// so any two can touch: all pairs again. Dark mode's lightness band leaves
+// CVD separation at 7.7, inside the 6-8 floor that's allowed only with
+// secondary encoding; the bar has it (gaps, and a named, swatched label per
+// segment), so dark holds at 7.5 and light at the full 8.
+describe('outcome palette', () => {
+  const MODES = { light: { cvd: 8 }, dark: { cvd: 7.5 } } as const;
+  for (const mode of ['light', 'dark'] as const) {
+    const o = OUTCOME[mode];
+    const all = [o.shipped, o.inFlight, o.exploring];
+
+    test(`${mode}: every pair apart under normal vision (dE >= 15) and protan/deutan (>= ${MODES[mode].cvd})`, () => {
+      for (const [a, b] of pairs(all)) {
+        const n = deltaE(a, b);
+        assert.ok(n >= 15, `${a} and ${b} are only dE ${n.toFixed(1)} apart`);
+        for (const kind of ['protan', 'deutan'] as const) {
+          const d = deltaE(a, b, kind);
+          assert.ok(d >= MODES[mode].cvd, `${a} and ${b} collapse to dE ${d.toFixed(1)} under ${kind}`);
+        }
+      }
+    });
+
+    test(`${mode}: each reads as a colour, and shipped and exploring clear 3:1 on the card`, () => {
+      for (const hex of all) assert.ok(chroma(hex) >= 0.1, `${hex} chroma ${chroma(hex).toFixed(3)} reads as grey`);
+      for (const hex of [o.shipped, o.exploring]) {
+        const c = contrast(hex, CARD[mode]);
+        assert.ok(c >= 3, `${hex} is ${c.toFixed(2)}:1 on ${CARD[mode]}`);
+      }
+    });
+  }
+
+  test('each outcome keeps its hue from light to dark, and shipped and in flight share one', () => {
+    const hue = (hex: string) => { const [, a, b] = oklab(linear(hex)); return (Math.atan2(b, a) * 180) / Math.PI; };
+    const apart = (x: string, y: string) => { const d = Math.abs(hue(x) - hue(y)); return Math.min(d, 360 - d); };
+    for (const k of ['shipped', 'inFlight', 'exploring'] as const) {
+      assert.ok(apart(OUTCOME.light[k], OUTCOME.dark[k]) <= 15, `${k} shifts hue between modes`);
+    }
+    for (const mode of ['light', 'dark'] as const) {
+      assert.ok(apart(OUTCOME[mode].shipped, OUTCOME[mode].inFlight) <= 10, `${mode}: in flight is not a step of shipped's sage`);
+    }
   });
 });

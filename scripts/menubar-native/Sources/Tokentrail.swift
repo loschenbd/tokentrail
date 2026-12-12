@@ -627,9 +627,20 @@ final class Store: ObservableObject {
     /// How many times the panel has opened: the footprint drill reports it.
     private(set) var panelOpenings = 0
 
+    /// Whether the panel is showing. Its one-second clock runs only then: a
+    /// TimelineView in a closed MenuBarExtra panel keeps ticking (and redoing
+    /// the panel's layout) at its full rate.
+    @Published private(set) var panelOpen = false
+
+    /// The panel closed: its clock stops.
+    func panelClosed() {
+        panelOpen = false
+    }
+
     /// The panel opened: current figures, unless the last fetch was moments ago.
     func panelOpened() {
         panelOpenings += 1
+        panelOpen = true
         guard timer != nil else { return start() }
         if Poll.due(lastFetch: lastFetchAt, now: Date()) { Task { await refresh() } }
     }
@@ -1585,7 +1596,8 @@ struct PanelView: View {
 
     // Live Claude Code sessions: cost so far, the last hour, and how long the
     // prompt cache has left. One TimelineView ticks every row each second
-    // while the panel is open; the list itself refreshes with each fetch.
+    // while the panel is open, and only then (store.panelOpen); the list
+    // itself refreshes with each fetch.
     private func runningNow(_ list: [RunningSession]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -1594,11 +1606,17 @@ struct PanelView: View {
                 Spacer()
                 Text("estimated").font(.system(size: 10)).foregroundStyle(.tertiary)
             }
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(list.prefix(4)) { s in runningRow(s, now: ctx.date) }
-                }
+            if store.panelOpen {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in runningRows(list, now: ctx.date) }
+            } else {
+                runningRows(list, now: Date())
             }
+        }
+    }
+
+    private func runningRows(_ list: [RunningSession], now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(list.prefix(4)) { s in runningRow(s, now: now) }
         }
     }
 
@@ -1882,6 +1900,7 @@ struct TokentrailApp: App {
         MenuBarExtra {
             PanelView(store: store)
                 .onAppear { store.panelOpened() }
+                .onDisappear { store.panelClosed() }
         } label: {
             // Today's number in the menu bar, with a flame when it's an
             // unusual burn day (hot wins over the panel's live dot). An
@@ -2129,6 +2148,11 @@ enum Main {
         store.panelOpened()
         check(running() == 1 && store.timers.count == 1, "started four times, one timer")
         check(store.panelOpenings == 2, "each opening counted, for the footprint drill (got \(store.panelOpenings))")
+        check(store.panelOpen, "open: the running rows' clock ticks")
+        store.panelClosed()
+        check(!store.panelOpen, "closed: the running rows' clock stops")
+        store.panelOpened()
+        check(store.panelOpen, "opened again: it ticks again")
         check(store.pollEvery == 60, "once a minute")
         spin(0.5)
         check(calls.n == 1, "no more fetches for the starts and openings right after it (got \(calls.n))")

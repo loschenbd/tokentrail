@@ -13,8 +13,14 @@
 export const FOOTPRINT_BUDGET = {
   /** Average CPU, rollup children and start-up included, with nothing writing. */
   idleCpuPct: 0.5,
-  /** The same while a session adds a turn each minute. */
+  /** The same while a session adds a turn each minute, on the demo ledger. */
   activeCpuPct: 2,
+  /**
+   * The same on the large history. A line of its own because the release
+   * gate's runners vary in speed by up to about 2.8× a Mac's, and this run
+   * reads 1.12% on a Mac: the active line left it no room.
+   */
+  largeCpuPct: 4,
   /** The daemon's resident memory at its largest. */
   rssMb: 150,
   /** Slowest answer to the menu bar's poll. */
@@ -25,7 +31,22 @@ export const FOOTPRINT_BUDGET = {
   appRssMb: 150,
 } as const;
 
-export type FootprintPhase = 'idle' | 'active';
+/**
+ * idle: the demo ledger, nothing writing. active: the demo ledger, a turn
+ * each minute. large: a year of heavy use (LARGE_HISTORY, 378,000 calls), a
+ * turn each minute, held to its own line.
+ */
+export type FootprintPhase = 'idle' | 'active' | 'large';
+
+/**
+ * When a run's polls and turns came, in seconds from the first daemon's
+ * start: one clock for every run, so a red run shows what met what.
+ */
+export type FootprintTimeline = {
+  startedAtS: number;
+  polls: Array<{ atS: number; ms: number; ok: boolean }>;
+  turnsAtS: number[];
+};
 
 export type FootprintRun = {
   phase: FootprintPhase;
@@ -43,6 +64,7 @@ export type FootprintRun = {
   polls: { ok: number; failed: number; slowestMs: number };
   /** Turns appended to a transcript during the run: none when idle. */
   turns: number;
+  timeline: FootprintTimeline;
 };
 
 export type FootprintCheck = {
@@ -55,11 +77,25 @@ export type FootprintCheck = {
 
 const pct = (v: number) => `${v.toFixed(2)}%`;
 const mb = (v: number) => `${Math.round(v)} MB`;
+const secs = (s: number) => `${Math.round(s)} s`;
+
+/** The poll check's words: the slowest poll's time, and when it's slow, every poll and turn. */
+function pollDetail(r: FootprintRun, limitMs: number): string {
+  const t = r.timeline;
+  const slowest = t.polls.find((p) => p.ms === r.polls.slowestMs);
+  const head = `${r.polls.ok === 1 ? '1 poll' : `${r.polls.ok} polls`} answered, the slowest in ${r.polls.slowestMs} ms`
+    + `${slowest ? ` at ${secs(slowest.atS)}` : ''} (limit ${limitMs.toLocaleString('en-US')} ms)`;
+  if (r.polls.slowestMs <= limitMs || !t.polls.length) return head;
+  // Only answered polls get here: one unanswered fails the check with its own words.
+  const polls = t.polls.map((p) => `${p.ms} ms at ${secs(p.atS)}`).join(', ');
+  const turns = t.turnsAtS.length ? `turns at ${t.turnsAtS.map(secs).join(', ')}` : 'no turns';
+  return `${head}. Polls: ${polls}; ${turns}; this daemon started at ${secs(t.startedAtS)}, and seconds count from the first one's start`;
+}
 
 /** Each run against the budget: CPU, memory, and the polls it answered. */
 export function judgeFootprint(r: FootprintRun, budget: typeof FOOTPRINT_BUDGET = FOOTPRINT_BUDGET): FootprintCheck[] {
   const cpuPct = r.wallS > 0 ? (100 * r.cpuS) / r.wallS : Number.POSITIVE_INFINITY;
-  const cpuLimit = r.phase === 'idle' ? budget.idleCpuPct : budget.activeCpuPct;
+  const cpuLimit = r.phase === 'idle' ? budget.idleCpuPct : r.phase === 'large' ? budget.largeCpuPct : budget.activeCpuPct;
   const answered = r.polls.ok > 0 && r.polls.failed === 0;
   return [
     {
@@ -74,7 +110,7 @@ export function judgeFootprint(r: FootprintRun, budget: typeof FOOTPRINT_BUDGET 
       id: `${r.phase}-polls`, status: answered && r.polls.slowestMs <= budget.pollMs ? 'ok' : 'fail',
       value: r.polls.slowestMs, limit: budget.pollMs,
       detail: answered
-        ? `${r.polls.ok === 1 ? '1 poll' : `${r.polls.ok} polls`} answered, the slowest in ${r.polls.slowestMs} ms (limit ${budget.pollMs.toLocaleString('en-US')} ms)`
+        ? pollDetail(r, budget.pollMs)
         : r.polls.ok + r.polls.failed === 0
           ? 'no poll was made'
           : `${r.polls.failed} of ${r.polls.ok + r.polls.failed} polls went unanswered`,

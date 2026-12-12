@@ -1,9 +1,8 @@
 import { spawn } from 'node:child_process';
 import { runIngest, type IngestSummary } from '../commands/ingest.js';
 import { activeTranscripts } from '../services/active-transcripts.js';
-import { runRollup } from '../commands/rollup.js';
+import { rollupPending, runRollup } from '../commands/rollup.js';
 import { getDb } from '../db/db.js';
-import { COSTS_CHANGED_KEY, ROLLUP_BUILT_KEY } from '../db/reprice.js';
 import { trailHealth, type FreshnessReadings, type LedgerReadings, type TrailHealth } from './lib/trail-health.js';
 import { ledgerReadings } from '../lib/trail-readings.js';
 import { buildStatus, statusPath, statusWriter, type TrailStatus } from '../lib/status-file.js';
@@ -232,10 +231,10 @@ export function startLiveIngest(everyMs = LIVE_TICK_MS): () => void {
 // take a second or two. The SwiftBar plugin gives up after 2s, so
 // awaiting here makes the menubar look broken.
 //
-// runRollup deliberately recomputes ALL history (~60ms at 35k events):
-// hook backfills and work-unit refreshes inside ingest can reattribute
-// events on old dates, so scoping the rollup to "dates with new events"
-// would leave stale rows behind.
+// runRollup redoes only the dates that writes touched since the last one:
+// triggers mark the hour of every change it reads (new events, and the
+// hook backfills and work-unit refreshes that reattribute old ones), and
+// it still rebuilds every date at least hourly (see commands/rollup.ts).
 //
 // Tradeoff: the first request after a long quiet period sees the
 // previous freshen's data (potentially one menubar tick stale). The
@@ -339,24 +338,10 @@ function spawnBackfill(entry: string, args: string[], onDone: (code: number | nu
   }
 }
 
-// Stale when events arrived after the newest rollup, or when repricing
-// moved stored costs after the last rollup run (no new events then, so
-// the first check can't see it).
+// Stale when a write the rollup depends on has been marked since the last
+// one (an event, a label, a work unit, a commit), or when repricing moved
+// stored costs after it. A lookup in the marks table, where the old check
+// (events created after the newest rollup row) read every event.
 function isRollupBehindEvents(): boolean {
-  const db = getDb();
-  const row = db
-    .prepare(
-      `SELECT EXISTS (
-         SELECT 1 FROM usage_events
-         WHERE created_at > COALESCE(
-           (SELECT MAX(updated_at) FROM feature_rollups),
-           '1970-01-01'
-         )
-       )
-       OR COALESCE((SELECT value FROM app_meta WHERE key = '${COSTS_CHANGED_KEY}'), '')
-          > COALESCE((SELECT value FROM app_meta WHERE key = '${ROLLUP_BUILT_KEY}'), '')
-       AS stale`
-    )
-    .get() as { stale: number };
-  return row.stale === 1;
+  return rollupPending(getDb());
 }

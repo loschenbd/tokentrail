@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { SCHEMA_STATEMENTS } from './schema.js';
 import { healLocalRepoIdentities } from './repo-heal.js';
 import { repriceUsageEvents } from './reprice.js';
+import { ROLLUP_MARK_STATEMENTS } from './rollup-marks.js';
 import { backfillLimitWeeks } from '../services/limit-readings.js';
 
 export function runMigrations(db: Database.Database): void {
@@ -143,6 +144,9 @@ export function runMigrations(db: Database.Database): void {
          OR subject GLOB 'untracked files on *: ${sha7}*'
          OR subject GLOB 'WIP on *: ${sha7}*'
     `);
+    // Marks for the rollup's changed dates (see rollup-marks.ts). Last, so
+    // every column the triggers name exists.
+    for (const stmt of ROLLUP_MARK_STATEMENTS) db.exec(stmt);
   });
   tx();
   try {

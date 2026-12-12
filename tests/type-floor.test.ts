@@ -85,4 +85,53 @@ describe('type floor', () => {
     const dash = SHEETS.find((s) => s.name === 'dashboard.css')!.css;
     assert.match(dash, /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*animation-duration/);
   });
+
+  // Each sheet holds still on its own: a page may load one without the
+  // other's global rule, and a new animation shouldn't need someone to
+  // remember the media query.
+  for (const { name, css } of SHEETS) {
+    test(`${name}: every animation and transition stops under prefers-reduced-motion`, () => {
+      const reduce = reducedMotionBlocks(css);
+      assert.ok(reduce.length > 0, `${name} has no prefers-reduced-motion: reduce block`);
+      const still = reduce.join('\n');
+      // A universal rule that settles everything covers the whole sheet.
+      if (/\*[^{]*\{[^}]*animation-duration:\s*0\.01ms[^}]*transition-duration:\s*0\.01ms/.test(still)) return;
+      const stopped = new Map<string, string>();
+      for (const r of rulesIn(still)) for (const sel of r.selectors) stopped.set(sel, (stopped.get(sel) ?? '') + r.body);
+      const outside = reduce.reduce((rest, block) => rest.replace(block, ''), css.replace(/\/\*[\s\S]*?\*\//g, ''));
+      const moving = rulesIn(outside).flatMap((r) => (['animation', 'transition'] as const)
+        .filter((p) => new RegExp(`(^|;|\\s)${p}:\\s*(?!none\\b)[^\\s;]`).test(r.body))
+        .flatMap((p) => r.selectors.map((sel) => ({ sel, p }))));
+      assert.ok(moving.length > 0, `${name}: expected something that moves`);
+      for (const { sel, p } of moving) {
+        assert.match(stopped.get(sel) ?? '', new RegExp(`${p}:\\s*none`), `${name}: ${sel} keeps its ${p} under reduced motion`);
+      }
+    });
+  }
 });
+
+/** The bodies of every `@media (prefers-reduced-motion: reduce)` block, comments out. */
+function reducedMotionBlocks(css: string): string[] {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const out: string[] = [];
+  for (const m of stripped.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{/g)) {
+    let depth = 1;
+    let i = m.index! + m[0].length;
+    const start = i;
+    while (i < stripped.length && depth > 0) {
+      if (stripped[i] === '{') depth++;
+      else if (stripped[i] === '}') depth--;
+      i++;
+    }
+    out.push(stripped.slice(start, i - 1));
+  }
+  return out;
+}
+
+/** Plain rules (no nesting), each selector of a list on its own. */
+function rulesIn(css: string): Array<{ selectors: string[]; body: string }> {
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selectors: m[1]!.split(',').map((s) => s.trim()).filter(Boolean),
+    body: m[2]!,
+  }));
+}

@@ -1277,13 +1277,14 @@ A ledger with years of history holds more in memory than the demo's.
 now and its CPU over the last ten minutes, its rollups included. The daemon
 adds them to `status.json` as `footprint`.
 
-The menu-bar app has its own lines in the budget:
+The menu-bar app has its own lines in the budget, measured on the release
+gate's macOS runner:
 
 | | Limit | Measured |
 |---|---|---|
-| CPU, after its panel has opened and closed five times | 0.5% of one core | APP_CPU |
-| Memory | 150 MB | APP_MEM |
-| Asking for Today | once a minute, plus once at launch, once per opening, and one spare | APP_POLLS |
+| CPU, after its panel has opened and closed five times | 0.5% of one core | 0.18% |
+| Memory | 150 MB | 90 MB at most, 85 MB at the end |
+| Asking for Today | once a minute, plus once at launch, once per opening, and one spare | 9 times in five minutes, of 11 allowed |
 
 `tokentrail footprint --app` measures them, beside the idle daemon. It copies
 the app this install built, or the one you name, into the temporary folder and

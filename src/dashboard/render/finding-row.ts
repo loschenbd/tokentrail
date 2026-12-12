@@ -37,13 +37,17 @@ export const glyphOf = (kind: string): string => FINDING_GLYPH[kind] ?? '◇';
 /** The figure beside a finding: what a fix would have saved, or how far
  *  past the usual it ran. Nothing when it has neither. */
 export function findingValue(f: { extraUsd: number | null; multiplier: number }): string {
-  if (f.extraUsd !== null && f.extraUsd > 0) {
-    return `<span class="v num" title="Estimated: what a mechanical fix would have saved">${usd(f.extraUsd)}</span>`;
-  }
-  if (f.multiplier > 1 && f.multiplier < NO_BASELINE_MULT) {
-    return `<span class="v num" title="Against the usual">${f.multiplier.toFixed(1)}×</span>`;
-  }
-  return '';
+  const v = findingFigure(f);
+  if (!v) return '';
+  const title = v.priced ? 'Estimated: what a mechanical fix would have saved' : 'Against the usual';
+  return `<span class="v num" title="${title}">${v.text}</span>`;
+}
+
+/** The figure as text ("$9.80", "3.2×"), and whether it's dollars; null when there's none. */
+export function findingFigure(f: { extraUsd: number | null; multiplier: number }): { text: string; priced: boolean } | null {
+  if (f.extraUsd !== null && f.extraUsd > 0) return { text: usd(f.extraUsd), priced: true };
+  if (f.multiplier > 1 && f.multiplier < NO_BASELINE_MULT) return { text: `${f.multiplier.toFixed(1)}×`, priced: false };
+  return null;
 }
 
 const SNOOZE_TITLE = 'Hide it for 7 days; it comes back on its own';

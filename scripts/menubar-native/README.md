@@ -1,9 +1,13 @@
 # Tokentrail — native menu-bar app (prototype)
 
 A SwiftUI `MenuBarExtra` client for the Tokentrail dashboard. Polls
-`GET /api/today` on this user's `127.0.0.1` port (4920 for the first account) every 60s and renders today's spend, a
-native **Swift Charts** stacked-area trend, anomalies, and top projects — in
-one persistent process, with no SwiftBar dependency and no per-poll Node spawn.
+`GET /api/today` on this user's `127.0.0.1` port (4920 for the first account)
+every 60s and draws a glance: today's figure with where it's heading and a
+sparkline, the limit gauges, Running now's cache countdowns, and the one
+finding Today leads with. The daemon writes the glance's words and numbers
+(`glance` in the payload, from `src/dashboard/data/glance.ts`), so they match
+Today and Limits; the app only draws them. One persistent process, with no
+SwiftBar dependency and no per-poll Node spawn.
 
 ## Why this exists
 
@@ -25,15 +29,13 @@ not for memory.
 
 Requires the Xcode toolchain (Swift 6+) and macOS 13+ (`MenuBarExtra`).
 The app is `LSUIElement` (no Dock icon) and ad-hoc signed for local use.
-`TT_FOCUS="<project name>" ./build.sh preview` seeds a focused project so the
-headless render can capture the chart's focus state (inert in normal use).
+For the headless render, `TT_DASHBOARD_URL` points it at another daemon (a
+`tokentrail demo`, say), `TOKENTRAIL_SETTINGS_DIR` at another settings folder,
+and `TT_APPEARANCE=dark` renders it dark.
 
 ## Status
 
-Shipped locally; has replaced the SwiftBar plugin. Working: live polling,
-stacked-area chart with server-resolved project colors, hot-day flame in the
-menu-bar title, live dot, offline state, a 30-day project breakdown (expandable
-tail, clickable rows → project pages), anomaly detail linking to /worth-a-look,
-and interactive chart focus — hovering the chart or a breakdown row dims the
-other bands and redraws the focused project un-stacked from the baseline on top.
-Not yet done: distribution/signing (still ad-hoc, local-only).
+Shipped; has replaced the SwiftBar plugin. Working: live polling, the glance,
+the title's two figures (each can be switched off in the panel's ⋯ menu),
+offline state, trail-health issues, and the budget, limit and finding
+notifications. Not yet done: distribution/signing (still ad-hoc, local-only).

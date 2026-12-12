@@ -1473,28 +1473,30 @@ running across logins. Source and a standalone build script live in
 If the app didn't build during install, add the Swift toolchain with
 `xcode-select --install` and re-run `tokentrail init`.
 
-The menu-bar title shows today's spend (`~$X.XX`), with a flame on unusual
-burn days. Click it for:
+The menu-bar title shows today's spend and how much of your weekly limit
+is used (`~$184 · 41%`; the tilde means estimated). The panel's ⋯ menu
+switches either one off; with both off, the title is a small mark. Click
+it for a glance:
 
-- A native, interactive Swift Charts trend — hover the chart or a
-  breakdown row to focus a project (every other band dims; the focused one
-  is redrawn from the baseline with a day/value tooltip).
-- Today / Yesterday / Last 7d / Last 30d totals, a 30-day per-project
-  breakdown with an expandable tail, and a `⚠ Worth a look` row that opens
-  Findings when there are current findings (see [Anomalies](#anomalies)).
-- **Running now**: the live Claude Code sessions, with their cost so far,
-  the last hour, and each prompt cache's countdown and rebuild cost (see
-  [Running now](#running-now)).
-- Today's top projects (features nested underneath), each clickable
-  through to its dashboard page.
-- On a Claude subscription, your 5-hour and weekly limits, read from
-  Claude Code's own login. Ultra has no 5-hour window, so it shows the week
-  alone. A line under the weekly ring says where the week is heading. If
-  either pace would use up the limit before the reset, the line turns amber
-  and says when. The two paces are the average since the window opened and
-  the last day's. Below that: each product's share of the week (Claude Code,
-  Chats, Cowork), and this month's usage-credit spend against its cap when
-  credits are on or have been used.
+- Today's figure, a sentence on where the day is heading against a usual
+  same weekday, and a sparkline of today's running total over that usual
+  day's middle half, dashed out to where today ends if the rest of it goes
+  the usual way.
+- On a Claude subscription, your weekly and 5-hour limits as gauges, read
+  from Claude Code's own login. The tick is where a steady pace would be
+  now; the hatching runs to where this week's pace ends the week. If it
+  would run out before the reset, a line under the week says when. Ultra
+  has no 5-hour window, so it shows the week alone. With no limits read, a
+  monthly budget takes their place.
+- **Running now**: the live Claude Code sessions, with their cost so far
+  and each prompt cache's countdown and rebuild cost, the soonest to lapse
+  first (see [Running now](#running-now)).
+- The finding Today leads with, linked to where to look (see
+  [Anomalies](#anomalies)).
+
+The trend, breakdowns, projects and sources are on the dashboard: **Open
+Tokentrail** (⌘O). Limits has the per-model caps, each product's share of
+the week, and usage credits.
 
 **Limit alerts.** The menu-bar app notifies you when a window would run
 out before it resets at your current pace: the week (at the last day's

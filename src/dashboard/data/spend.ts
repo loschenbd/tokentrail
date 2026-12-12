@@ -173,15 +173,28 @@ export type MonthForecast = {
   historyDays: number;
 };
 
-/**
- * Where the month containing `today` is heading. Each day left counts at the
- * mean of the same kind of day (weekday, or Saturday and Sunday) over the
- * last FORECAST_WEEKS weeks, and today at least at its usual, so a quiet
- * morning isn't read as a quiet day. The range is one standard deviation of
- * that sum, the days taken as independent. Days before the ledger's first
- * spend aren't history: a new install has none, so it gets no forecast.
- */
+/** Where the calendar month containing `today` is heading: forecastCycle over the month. */
 export function forecastMonth(daily: ReadonlyMap<string, number>, today: string, firstDate: string | null): MonthForecast | null {
+  const month = today.slice(0, 7);
+  return forecastCycle(daily, today, firstDate, { start: `${month}-01`, end: `${monthOffset(month, 1)}-01` });
+}
+
+/**
+ * Where the cycle containing `today` is heading: a calendar month, or a
+ * budget's month from its reset day (`end` is the next cycle's first day).
+ * Each day left counts at the mean of the same kind of day (weekday, or
+ * Saturday and Sunday) over the last FORECAST_WEEKS weeks, and today at
+ * least at its usual, so a quiet morning isn't read as a quiet day. The range
+ * is one standard deviation of that sum, the days taken as independent. Days
+ * before the ledger's first spend aren't history: a new install has none, so
+ * it gets no forecast.
+ */
+export function forecastCycle(
+  daily: ReadonlyMap<string, number>,
+  today: string,
+  firstDate: string | null,
+  cycle: { start: string; end: string }
+): MonthForecast | null {
   if (!firstDate) return null;
   const kinds = { weekday: [] as number[], weekend: [] as number[] };
   for (let i = 1; i <= FORECAST_WEEKS * 7; i++) {
@@ -198,14 +211,12 @@ export function forecastMonth(daily: ReadonlyMap<string, number>, today: string,
   const usual = { weekday: stats(kinds.weekday), weekend: stats(kinds.weekend) };
   const kindOf = (d: string) => usual[weekdayOf(d) < 5 ? 'weekday' : 'weekend'];
 
-  const month = today.slice(0, 7);
   let spent = 0;
-  for (let d = `${month}-01`; d <= today; d = addDays(d, 1)) spent += daily.get(d) ?? 0;
+  for (let d = cycle.start; d <= today; d = addDays(d, 1)) spent += daily.get(d) ?? 0;
   const restOfToday = Math.max(0, kindOf(today).mean - (daily.get(today) ?? 0));
   let ahead = 0;
   let variance = 0;
-  const last = `${month}-${String(daysInMonth(month)).padStart(2, '0')}`;
-  for (let d = addDays(today, 1); d <= last; d = addDays(d, 1)) {
+  for (let d = addDays(today, 1); d < cycle.end; d = addDays(d, 1)) {
     ahead += kindOf(d).mean;
     variance += kindOf(d).variance;
   }
@@ -244,6 +255,12 @@ export type SpendHeadVM = {
     forecast: MonthForecast | null;
     /** A monthly budget, when the budget's cycle is the calendar month. */
     budgetUsd: number | null;
+    /**
+     * The budget's own count of the month, with it: every project, hidden
+     * ones too, since the bill includes them. The page's figures leave hidden
+     * projects out, so the two differ by what they spent.
+     */
+    budgetCount?: { spentUsd: number; forecastUsd: number | null } | null;
   };
 };
 
@@ -256,6 +273,8 @@ export function buildSpendHead(
     hidden?: string[];
     scope?: SourceScope;
     budgetUsd?: number | null;
+    /** The budget's status for the month, from buildBudget: its spend and forecast count hidden projects. */
+    budget?: { spentUsd: number; projectedUsd: number; projectionReliable: boolean } | null;
     /** The window's projects, most spent first, as the rows below list them. */
     projects?: ReadonlyArray<{ key: string; name: string; totalUsd: number }>;
   }
@@ -279,6 +298,7 @@ export function buildSpendHead(
   let merged = 0;
   for (const n of mergesByDay(db, hidden, from, to).values()) merged += n;
   const firstDate = read.firstDate();
+  const budgetUsd = o.budgetUsd && o.budgetUsd > 0 ? o.budgetUsd : null;
   return {
     window: o.window,
     from,
@@ -290,7 +310,13 @@ export function buildSpendHead(
     totalUsd: round2(totalUsd),
     top: lead && totalUsd > 0 ? { key: lead.key, name: lead.name, share: Math.min(1, lead.totalUsd / totalUsd) } : null,
     merged,
-    month: { month, spentUsd: round2(spentUsd), forecast: forecastMonth(daily, today, firstDate), budgetUsd: o.budgetUsd && o.budgetUsd > 0 ? o.budgetUsd : null },
+    month: {
+      month,
+      spentUsd: round2(spentUsd),
+      forecast: forecastMonth(daily, today, firstDate),
+      budgetUsd: budgetUsd,
+      budgetCount: budgetUsd && o.budget ? { spentUsd: o.budget.spentUsd, forecastUsd: o.budget.projectionReliable ? o.budget.projectedUsd : null } : null,
+    },
   };
 }
 

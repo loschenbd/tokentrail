@@ -113,10 +113,19 @@ describe('the figures', () => {
 
   test('a budget: spend against it, a steady pace, and the forecast hatched past it', () => {
     const f = String(renderFigures(trail(), figures({
-      month: { label: 'December', usd: 497, lastMonth: null, budget: { usd: 600, projectedUsd: 1401, gauge: { pct: 82.8, pace: 32, forecast: 233.5 } } },
+      month: { label: 'December', usd: 497, lastMonth: null, budget: { usd: 600, forecast: { usd: 938.4, lowUsd: 785.1, highUsd: 1091.7 }, gauge: { pct: 82.8, pace: 32, forecast: 156.4 } } },
     }), NOW));
     assert.match(f, /<b class="num">\$497<small> of \$600<\/small><\/b><div class="gauge hot" style="--p:82\.8%;--pace:32%;--f:100%"/);
-    assert.match(f, /<i><\/i><s><\/s><u><\/u><\/div><em>heading for about \$1,401<\/em>/);
+    // Rounded like Spend's forecast, so the two pages name the same figure.
+    assert.match(f, /<i><\/i><s><\/s><u><\/u><\/div><em>heading for about \$940, likely \$790–1,100<\/em>/);
+  });
+
+  test('a budget without enough history to forecast says so', () => {
+    const f = String(renderFigures(trail(), figures({
+      month: { label: 'December', usd: 120, lastMonth: null, budget: { usd: 600, forecast: null, gauge: { pct: 20, pace: 32, forecast: null } } },
+    }), NOW));
+    assert.match(f, /<em>not enough history yet to forecast<\/em>/);
+    assert.doesNotMatch(f, /too early/);
   });
 });
 

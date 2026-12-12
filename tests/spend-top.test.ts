@@ -301,6 +301,8 @@ function head(over: Partial<SpendHeadVM> = {}, month: Partial<SpendHeadVM['month
     to: '2026-12-11',
     scope: 'all',
     hasData: true,
+    firstDate: '2026-10-15',
+    today: '2026-12-11',
     totalUsd: 1979,
     top: { key: 'fernwood/atlas', name: 'atlas', share: 0.56 },
     merged: 9,
@@ -368,9 +370,12 @@ describe('renderSpendHead', () => {
   });
 });
 
+/** The filter row's days around a window: the window's own, with today and the ledger's first day. */
+const DAYS = { from: '2026-12-01', to: '2026-12-11', today: '2026-12-11', firstDate: '2026-10-15' };
+
 describe('renderSpendFilters', () => {
   test('window and source as links; the current one marked; each keeps the other and the month', () => {
-    const out = renderSpendFilters({ window: { kind: 'month' }, scope: 'claude', scopes: ['all', 'claude', 'copilot'], month: '2026-11' }).value;
+    const out = renderSpendFilters({ window: { kind: 'month' }, scope: 'claude', scopes: ['all', 'claude', 'copilot'], month: '2026-11', ...DAYS }).value;
     assert.match(out, /<a href="\/spend\?days=7&amp;source=claude&amp;month=2026-11">7 days<\/a>/);
     assert.match(out, /<a href="\/spend\?days=month&amp;source=claude&amp;month=2026-11" aria-current="true">This month<\/a>/);
     assert.match(out, /<a href="\/spend\?days=month&amp;month=2026-11">All<\/a>/);
@@ -380,7 +385,7 @@ describe('renderSpendFilters', () => {
   });
 
   test('a window the row does not offer shows as its own, selected', () => {
-    const out = renderSpendFilters({ window: { kind: 'days', days: 14 }, scope: 'all', scopes: ['all'] }).value;
+    const out = renderSpendFilters({ window: { kind: 'days', days: 14 }, scope: 'all', scopes: ['all'], ...DAYS }).value;
     assert.match(out, /<a href="\/spend\?days=14" aria-current="true">14 days<\/a>/);
     assert.doesNotMatch(out, /Source/, 'one source: nothing to pick');
   });
@@ -456,7 +461,8 @@ describe('renderCalendar', () => {
       render('2026-11'),
       renderSpendHead(head({ scope: 'claude' }), 11).value,
       renderSpendHead(head({}, { forecast: null }), 11).value,
-      renderSpendFilters({ window: { kind: 'days', days: 14 }, scope: 'all', scopes: ['all', 'claude'] }).value,
+      renderSpendFilters({ window: { kind: 'days', days: 14 }, scope: 'all', scopes: ['all', 'claude'], ...DAYS }).value,
+      renderSpendFilters({ window: { kind: 'range', from: '2026-09-01', to: '2026-09-30' }, scope: 'claude', scopes: ['all', 'claude'], by: 'models', ...DAYS }).value,
     ].join('');
     const classes = new Set([...html.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)));
     // A day of another month is an empty cell: nothing to style.

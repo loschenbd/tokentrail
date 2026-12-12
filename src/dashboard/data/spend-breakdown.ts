@@ -4,7 +4,7 @@ import { bucketProject } from '../lib/project-bucket.js';
 import { SERIES } from '../tokens.js';
 import { canonicalProjectColors } from './overview.js';
 import type { SourceScope } from './scoped-rollup.js';
-import { addDays, type SpendWindow } from './spend.js';
+import { addDays, daysBetween, localYmd, type SpendWindow } from './spend.js';
 import { buildWhatItBuilt, type WhatItBuilt } from './what-it-built.js';
 
 // The foot of Spend: the window's spend cut five ways (projects, features,
@@ -28,6 +28,8 @@ export type SpendBreakdownVM = {
   days: string[];
   /** The last day with spend to count: the window's end. Days after it are still to come. */
   today: string;
+  /** The year it is, so a custom range in another year is named with it. */
+  thisYear: string;
   /** Null under Cursor, which reports one figure a day and nothing to cut it by. */
   built: WhatItBuilt | null;
   /** The same span just before the window, by project; null under Cursor, or when the ledger starts after it. */
@@ -43,7 +45,7 @@ export type SpendBreakdownVM = {
   slots: Record<string, number>;
 };
 
-/** The span just before a window. "This month" so far compares with the same days of last month. */
+/** The span just before a window. "This month" so far compares with the same days of last month; N days, or a custom range of N days, with the N days just before. */
 export function priorRange(window: SpendWindow, from: string, to: string): { from: string; to: string } {
   if (window.kind === 'month') {
     const [y, m] = from.split('-').map(Number) as [number, number];
@@ -54,7 +56,7 @@ export function priorRange(window: SpendWindow, from: string, to: string): { fro
     const p = `${prevY}-${String(prevM).padStart(2, '0')}`;
     return { from: `${p}-01`, to: `${p}-${String(day).padStart(2, '0')}` };
   }
-  const span = window.days;
+  const span = daysBetween(from, to) + 1;
   return { from: addDays(from, -span), to: addDays(from, -1) };
 }
 
@@ -74,7 +76,8 @@ export function buildSpendBreakdown(
     if (i >= 0) slots[key] = i + 1;
   }
 
-  if (o.scope === 'cursor') return { from: o.from, to: o.to, days, today: o.to, built: null, prior: null, colors, slots };
+  const thisYear = localYmd(o.now ?? new Date()).slice(0, 4);
+  if (o.scope === 'cursor') return { from: o.from, to: o.to, days, today: o.to, thisYear, built: null, prior: null, colors, slots };
 
   const built = buildWhatItBuilt(db, {
     now: o.now,
@@ -84,7 +87,7 @@ export function buildSpendBreakdown(
     source: o.scope === 'all' ? undefined : o.scope,
   });
 
-  return { from: o.from, to: o.to, days, today: o.to, built, prior: priorByProject(db, o.rollupTable, priorRange(o.window, o.from, o.to), hidden), colors, slots };
+  return { from: o.from, to: o.to, days, today: o.to, thisYear, built, prior: priorByProject(db, o.rollupTable, priorRange(o.window, o.from, o.to), hidden), colors, slots };
 }
 
 function priorByProject(
@@ -126,10 +129,6 @@ function priorByProject(
 
 /** A ledger that starts this far into the span before says so under the comparison. */
 export const PART_SHARE = 0.2;
-
-function daysBetween(a: string, b: string): number {
-  return Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
-}
 
 function monthEnd(ymd: string): string {
   const [y, m] = ymd.split('-').map(Number) as [number, number];

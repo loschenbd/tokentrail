@@ -7,16 +7,48 @@ import type { SourceScope } from './scoped-rollup.js';
 // the rest of the page (every source, or one) with hidden projects left out,
 // so its figures agree with the charts and rows below.
 
-export type SpendWindow = { kind: 'days'; days: number } | { kind: 'month' };
+/**
+ * A window of days. `days` and `month` end today and move with it; a `range`
+ * is fixed dates (Custom…), so a link to one shows the same days tomorrow.
+ */
+export type SpendWindow = { kind: 'days'; days: number } | { kind: 'month' } | { kind: 'range'; from: string; to: string };
 
 /** The windows the filter row offers, besides "This month". */
 export const WINDOW_PRESETS = [7, 30, 90, 365] as const;
+
+/** The longest window, in days: two years. */
+export const MAX_WINDOW_DAYS = 730;
 
 /** `?days=` → a window: a number of days up to 730, or `month`. */
 export function parseSpendWindow(raw: unknown, fallbackDays: number): SpendWindow {
   if (raw === 'month') return { kind: 'month' };
   const n = typeof raw === 'string' ? Number.parseInt(raw, 10) : Number.NaN;
-  return { kind: 'days', days: Number.isFinite(n) && n > 0 && n <= 730 ? n : fallbackDays };
+  return { kind: 'days', days: Number.isFinite(n) && n > 0 && n <= MAX_WINDOW_DAYS ? n : fallbackDays };
+}
+
+/**
+ * `?from=YYYY-MM-DD&to=YYYY-MM-DD` → a fixed range, or null when either day
+ * isn't a real date or the range starts after today. A pair given backwards
+ * is turned round, days after today are cut to today, and a range longer
+ * than two years keeps its last 730 days.
+ */
+export function parseSpendRange(fromRaw: unknown, toRaw: unknown, now: Date): SpendWindow | null {
+  const a = realYmd(fromRaw);
+  const b = realYmd(toRaw);
+  if (!a || !b) return null;
+  const today = localYmd(now);
+  const from = a <= b ? a : b;
+  let to = a <= b ? b : a;
+  if (from > today) return null;
+  if (to > today) to = today;
+  return { kind: 'range', from: daysBetween(from, to) >= MAX_WINDOW_DAYS ? addDays(to, -(MAX_WINDOW_DAYS - 1)) : from, to };
+}
+
+function realYmd(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const [y, m, d] = parts(raw);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return y >= 2000 && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? raw : null;
 }
 
 /** `?month=YYYY-MM` → that month, if it's a real one and not after `now`'s. */
@@ -43,6 +75,13 @@ export function addDays(ymd: string, n: number): string {
   return t.toISOString().slice(0, 10);
 }
 
+/** Whole days from `a` to `b`: 0 for the same day, negative when `b` is earlier. */
+export function daysBetween(a: string, b: string): number {
+  const [ay, am, ad] = parts(a);
+  const [by, bm, bd] = parts(b);
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
+}
+
 /** 0 for Monday through 6 for Sunday. */
 export function weekdayOf(ymd: string): number {
   const [y, m, d] = parts(ymd);
@@ -61,9 +100,22 @@ function monthOffset(month: string, n: number): string {
 
 /** The first and last day a window covers, and how many days that is. */
 export function windowRange(w: SpendWindow, now: Date): { from: string; to: string; days: number } {
+  if (w.kind === 'range') return { from: w.from, to: w.to, days: daysBetween(w.from, w.to) + 1 };
   const to = localYmd(now);
   if (w.kind === 'month') return { from: `${to.slice(0, 7)}-01`, to, days: Number(to.slice(8, 10)) };
   return { from: addDays(to, -(w.days - 1)), to, days: w.days };
+}
+
+/**
+ * How pages that only take a number of days ending today (a project, a
+ * receipt) can show a window. `reach` is the days back to the window's
+ * start, so a link covers it; `exact` is set only when the window ends
+ * today, so those days are exactly the window's.
+ */
+export function windowDays(w: SpendWindow, now: Date): { reach: number; exact: number | null } {
+  const { from, to, days } = windowRange(w, now);
+  const today = localYmd(now);
+  return { reach: Math.min(MAX_WINDOW_DAYS, daysBetween(from, today) + 1), exact: to === today ? days : null };
 }
 
 // --- Reading the rollup --------------------------------------------------------
@@ -176,6 +228,10 @@ export type SpendHeadVM = {
   scope: SourceScope;
   /** False until the ledger holds any visible spend, in any window. */
   hasData: boolean;
+  /** The ledger's first day with visible spend, for the range picker's earliest day. */
+  firstDate: string | null;
+  /** Today, where this server is. A custom range can end before it. */
+  today: string;
   totalUsd: number;
   /** The project that took the most of the window, and its share. Buckets that aren't projects don't count. */
   top: { key: string; name: string; share: number } | null;
@@ -207,13 +263,16 @@ export function buildSpendHead(
   const hidden = o.hidden ?? [];
   const read = reader({ db, rollupTable: o.rollupTable ?? 'feature_rollups', hidden });
   const { from, to } = windowRange(o.window, o.now);
-  const month = to.slice(0, 7);
-  const historyFrom = addDays(to, -FORECAST_WEEKS * 7);
-  const daily = read.daily(historyFrom < from ? historyFrom : from, to);
+  // The month and its forecast are always this month's, even when a custom
+  // range ends earlier, so read from the earlier of the two starts to today.
+  const today = localYmd(o.now);
+  const month = today.slice(0, 7);
+  const historyFrom = addDays(today, -FORECAST_WEEKS * 7);
+  const daily = read.daily(historyFrom < from ? historyFrom : from, today);
   let totalUsd = 0;
   let spentUsd = 0;
   for (const [d, usd] of daily) {
-    if (d >= from) totalUsd += usd;
+    if (d >= from && d <= to) totalUsd += usd;
     if (d >= `${month}-01`) spentUsd += usd;
   }
   const lead = (o.projects ?? []).find((p) => !p.key.startsWith('__') && p.totalUsd > 0);
@@ -226,10 +285,12 @@ export function buildSpendHead(
     to,
     scope: o.scope ?? 'all',
     hasData: firstDate !== null,
+    firstDate,
+    today,
     totalUsd: round2(totalUsd),
     top: lead && totalUsd > 0 ? { key: lead.key, name: lead.name, share: Math.min(1, lead.totalUsd / totalUsd) } : null,
     merged,
-    month: { month, spentUsd: round2(spentUsd), forecast: forecastMonth(daily, to, firstDate), budgetUsd: o.budgetUsd && o.budgetUsd > 0 ? o.budgetUsd : null },
+    month: { month, spentUsd: round2(spentUsd), forecast: forecastMonth(daily, today, firstDate), budgetUsd: o.budgetUsd && o.budgetUsd > 0 ? o.budgetUsd : null },
   };
 }
 

@@ -30,7 +30,8 @@ const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satur
 
 /** A Spend address: its window, its source, and the calendar's month when it isn't the current one. */
 export function spendHref(o: { window: SpendWindow; scope?: SourceScope; month?: string | null; by?: SpendTab | null }): string {
-  const q = new URLSearchParams({ days: o.window.kind === 'month' ? 'month' : String(o.window.days) });
+  const w = o.window;
+  const q = new URLSearchParams(w.kind === 'range' ? { from: w.from, to: w.to } : { days: w.kind === 'month' ? 'month' : String(w.days) });
   if (o.scope && o.scope !== 'all') q.set('source', o.scope);
   if (o.month) q.set('month', o.month);
   // The breakdown's first tab is the default, so its address leaves it out.
@@ -42,13 +43,39 @@ function monthName(month: string, withYear = false): string {
   return new Date(`${month}-01T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 }
 
-/** "1–11 December", "12 November – 11 December", "12 December 2025 – 11 December 2026". */
-export function rangeLabel(from: string, to: string): string {
+/**
+ * "1–11 December", "12 November – 11 December", "12 December 2025 – 11
+ * December 2026". Given `thisYear`, a range in another year names it:
+ * "1–30 September 2025".
+ */
+export function rangeLabel(from: string, to: string, thisYear?: string): string {
   const day = (d: string) => Number(d.slice(8));
-  if (from === to) return `${day(to)} ${monthName(to.slice(0, 7))}`;
-  if (from.slice(0, 7) === to.slice(0, 7)) return `${day(from)}–${day(to)} ${monthName(to.slice(0, 7))}`;
+  const past = thisYear !== undefined && to.slice(0, 4) !== thisYear;
+  if (from === to) return `${day(to)} ${monthName(to.slice(0, 7), past)}`;
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${day(from)}–${day(to)} ${monthName(to.slice(0, 7), past)}`;
   const withYear = from.slice(0, 4) !== to.slice(0, 4);
-  return `${day(from)} ${monthName(from.slice(0, 7), withYear)} – ${day(to)} ${monthName(to.slice(0, 7), withYear)}`;
+  return `${day(from)} ${monthName(from.slice(0, 7), withYear)} – ${day(to)} ${monthName(to.slice(0, 7), withYear || past)}`;
+}
+
+/** A custom range in a segment's room: "12 Nov – 3 Dec", "1–30 Sept", "3 Dec"; years only for another year than `thisYear`. */
+export function shortRange(from: string, to: string, thisYear: string): string {
+  const fmt = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
+  const crossYear = from.slice(0, 4) !== to.slice(0, 4);
+  const year = (show: boolean): Intl.DateTimeFormatOptions => (show ? { year: 'numeric' } : {});
+  const end = fmt(to, { day: 'numeric', month: 'short', ...year(crossYear || to.slice(0, 4) !== thisYear) });
+  if (from === to) return end;
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${Number(from.slice(8))}–${end}`;
+  return `${fmt(from, { day: 'numeric', month: 'short', ...year(crossYear) })} – ${end}`;
+}
+
+/** A custom range in a sentence: "on 3 December", "from 1 to 30 September 2025", "from 12 November to today". */
+export function rangeWords(from: string, to: string, today: string): string {
+  const year = today.slice(0, 4);
+  const crossYear = from.slice(0, 4) !== to.slice(0, 4);
+  const end = to === today ? 'today' : `${Number(to.slice(8))} ${monthName(to.slice(0, 7), crossYear || to.slice(0, 4) !== year)}`;
+  if (from === to) return to === today ? 'today' : `on ${end}`;
+  if (to !== today && from.slice(0, 7) === to.slice(0, 7)) return `from ${Number(from.slice(8))} to ${end}`;
+  return `from ${Number(from.slice(8))} ${monthName(from.slice(0, 7), crossYear)} to ${end}`;
 }
 
 function pct(share: number): string {
@@ -70,6 +97,8 @@ function headline(vm: SpendHeadVM): string {
   const first =
     vm.window.kind === 'month'
       ? `${money(vm.totalUsd)} in ${name} so far.`
+      : vm.window.kind === 'range'
+      ? `${money(vm.totalUsd)} ${rangeWords(vm.from, vm.to, vm.today)}.`
       : vm.window.days === 1
         ? `${money(vm.totalUsd)} today.`
         : `${money(vm.totalUsd)} in the last ${vm.window.days} days.`;
@@ -116,11 +145,11 @@ function deck(vm: SpendHeadVM, projectDays: number, perPr?: CostPerPr | null): S
   return html`${parts.map((p, i) => html`${i > 0 ? ' ' : ''}${p}`)}`;
 }
 
-/** The masthead. `projectDays` is the window in days, for the project link; `perPr` the window's cost per PR. */
+/** The masthead. `projectDays` reaches back to the window's start, for the project link; `perPr` the window's cost per PR. */
 export function renderSpendHead(vm: SpendHeadVM, projectDays: number, perPr?: CostPerPr | null): SafeHtml {
   const scope = vm.scope === 'all' ? null : html` · ${SOURCE_NAMES[vm.scope]}`;
   return html`<div class="mast spend-mast">
-  <p class="meta">${rangeLabel(vm.from, vm.to)}${scope} <span class="est">estimated</span></p>
+  <p class="meta">${rangeLabel(vm.from, vm.to, vm.today.slice(0, 4))}${scope} <span class="est">estimated</span></p>
   <h1>${headline(vm)}</h1>
   <p class="deck">${deck(vm, projectDays, perPr)}</p>
 </div>`;
@@ -128,35 +157,90 @@ export function renderSpendHead(vm: SpendHeadVM, projectDays: number, perPr?: Co
 
 // --- The filter row --------------------------------------------------------------
 
-function segment(label: string, id: string, items: Array<{ text: string; href: string; on: boolean }>): SafeHtml {
-  return html`<div class="seg-group" role="group" aria-labelledby="${id}"><span class="seg-label" id="${id}">${label}</span><span class="seg">${items.map(
+function segment(label: string, id: string, items: Array<{ text: string; href: string; on: boolean }>, extra?: SafeHtml, cls?: string): SafeHtml {
+  return html`<div class="${`seg-group${cls ? ` ${cls}` : ''}`}" role="group" aria-labelledby="${id}"><span class="seg-label" id="${id}">${label}</span><span class="seg">${items.map(
     (i) => html`<a href="${i.href}"${raw(i.on ? ' aria-current="true"' : '')}>${i.text}</a>`
-  )}</span></div>`;
+  )}${extra ?? null}</span></div>`;
 }
 
-function windowText(w: SpendWindow): string {
+function windowText(w: Exclude<SpendWindow, { kind: 'range' }>): string {
   return w.kind === 'month' ? 'This month' : w.days === 1 ? '1 day' : `${w.days} days`;
 }
+
+/** The custom range form's id: the Custom… button opens it as a popover. */
+export const RANGE_FORM_ID = 'spend-range';
+
+/** "15 October", or "15 October 2025" in another year. */
+function dayWords(ymd: string, thisYear: string): string {
+  return `${Number(ymd.slice(8))} ${monthName(ymd.slice(0, 7), ymd.slice(0, 4) !== thisYear)}`;
+}
+
+/**
+ * Custom…: two days in a popover (no script: the button's popovertarget
+ * opens it, and Escape or a click outside closes it). It starts on the
+ * window shown, and keeps the source and the breakdown's tab; the calendar
+ * goes to the range's last month, so the month isn't kept.
+ */
+function rangeForm(o: FilterOptions): SafeHtml {
+  const thisYear = o.today.slice(0, 4);
+  const keep = [
+    o.scope !== 'all' ? html`<input type="hidden" name="source" value="${o.scope}">` : null,
+    o.by && o.by !== SPEND_TABS[0] ? html`<input type="hidden" name="by" value="${o.by}">` : null,
+  ];
+  const start = o.firstDate ? html` The ledger starts on ${dayWords(o.firstDate, thisYear)}.` : null;
+  return html`<div class="range-pop" id="${RANGE_FORM_ID}" popover role="dialog" aria-labelledby="spend-range-h">
+  <form method="get" action="/spend">
+    <p class="range-h" id="spend-range-h">Custom range</p>
+    <div class="range-fields">
+      <label class="range-field"><span>From</span><input type="date" name="from" value="${o.from}" max="${o.today}" required autofocus></label>
+      <label class="range-field"><span>To</span><input type="date" name="to" value="${o.to}" max="${o.today}" required></label>
+    </div>${keep}
+    <p class="range-note">Fixed dates: a link to them shows the same days tomorrow. Up to two years at a time.${start}</p>
+    <div class="range-actions"><button type="button" class="range-cancel" popovertarget="${RANGE_FORM_ID}" popovertargetaction="hide">Cancel</button><button type="submit" class="range-go">Show these days</button></div>
+  </form>
+</div>`;
+}
+
+type FilterOptions = {
+  window: SpendWindow;
+  scope: SourceScope;
+  scopes: readonly SourceScope[];
+  month?: string | null;
+  by?: SpendTab | null;
+  /** The window's first and last day, for the custom range to start on. */
+  from: string;
+  to: string;
+  today: string;
+  /** The ledger's first day, named under the range's days. */
+  firstDate: string | null;
+};
 
 /**
  * Window and source, as one row of links above what they change. A window
  * the row doesn't offer (an old ?days=14 link) shows as its own, selected.
+ * Custom… opens a form for any two days; while a custom range is shown, the
+ * button names it and is the one selected.
  */
-export function renderSpendFilters(o: { window: SpendWindow; scope: SourceScope; scopes: readonly SourceScope[]; month?: string | null; by?: SpendTab | null }): SafeHtml {
+export function renderSpendFilters(o: FilterOptions): SafeHtml {
   const w = o.window;
-  const windows: SpendWindow[] = [{ kind: 'days', days: 7 }, { kind: 'days', days: 30 }, { kind: 'month' }, { kind: 'days', days: 90 }, { kind: 'days', days: 365 }];
+  const windows: Array<Exclude<SpendWindow, { kind: 'range' }>> = [{ kind: 'days', days: 7 }, { kind: 'days', days: 30 }, { kind: 'month' }, { kind: 'days', days: 90 }, { kind: 'days', days: 365 }];
   if (w.kind === 'days' && !(WINDOW_PRESETS as readonly number[]).includes(w.days)) windows.push(w);
-  const same = (a: SpendWindow) => (a.kind === 'month' ? w.kind === 'month' : w.kind === 'days' && w.days === a.days);
+  const same = (a: SpendWindow) => (a.kind === 'month' ? w.kind === 'month' : a.kind === 'days' && w.kind === 'days' && w.days === a.days);
+  const custom = html`<button type="button" class="seg-custom" popovertarget="${RANGE_FORM_ID}"${raw(w.kind === 'range' ? ' aria-current="true"' : '')}>${
+    w.kind === 'range' ? html`<span class="sr-only">Custom range, </span>${shortRange(w.from, w.to, o.today.slice(0, 4))}` : 'Custom…'
+  }</button>`;
   const window = segment(
     'Window',
     'spend-window',
-    windows.map((x) => ({ text: windowText(x), href: spendHref({ window: x, scope: o.scope, month: o.month, by: o.by }), on: same(x) }))
+    windows.map((x) => ({ text: windowText(x), href: spendHref({ window: x, scope: o.scope, month: o.month, by: o.by }), on: same(x) })),
+    custom,
+    'seg-window'
   );
   const source =
     o.scopes.length > 1
       ? segment('Source', 'spend-source', o.scopes.map((s) => ({ text: SOURCE_NAMES[s], href: spendHref({ window: w, scope: s, month: o.month, by: o.by }), on: s === o.scope })))
       : null;
-  return html`<div class="spend-filters">${window}${source}</div>`;
+  return html`<div class="spend-filters">${window}${source}</div>${rangeForm(o)}`;
 }
 
 // --- The calendar ledger ---------------------------------------------------------
@@ -222,21 +306,21 @@ export function renderSpendTop(o: {
   scopes: readonly SourceScope[];
   /** The calendar's month when it was asked for, so the filters keep it. */
   month: string | null;
-  /** The window in days, for links to pages that take a number of days. */
+  /** Days back from today to the window's start, for links to pages that take a number of days ending today. */
   days: number;
   /** The breakdown's tab, so the filters and the calendar keep it. */
   by?: SpendTab | null;
 }): SafeHtml {
   const { head, calendar } = o;
-  const thisYear = head.to.slice(0, 4);
+  const thisYear = head.today.slice(0, 4);
   const cal = renderCalendar(calendar, { window: head.window, scope: head.scope, thisYear, by: o.by });
   const row = o.trail
     ? html`<div class="spend-row">${cal}${renderMonthTrail(o.trail, { thisYear, budgetNote: o.budgetNote ?? null })}</div>`
     : cal;
   return html`${renderSpendHead(head, o.days, o.prs?.cost)}
-${renderSpendFilters({ window: head.window, scope: head.scope, scopes: o.scopes, month: o.month, by: o.by })}
+${renderSpendFilters({ window: head.window, scope: head.scope, scopes: o.scopes, month: o.month, by: o.by, from: head.from, to: head.to, today: head.today, firstDate: head.firstDate })}
 ${row}
-${o.prs ? renderPrStrip(o.prs, { scope: head.scope }) : null}`;
+${o.prs ? renderPrStrip(o.prs, { scope: head.scope, thisYear }) : null}`;
 }
 
 // --- The month's trail -------------------------------------------------------------
@@ -343,9 +427,9 @@ export function stripScale(values: readonly number[]): { pos: (v: number) => num
 const LANES = [0, -11, 11, -22, 22];
 const LANE_GAP = 0.025;
 
-export function renderPrStrip(s: PrStripVM, o: { scope: SourceScope }): SafeHtml | null {
+export function renderPrStrip(s: PrStripVM, o: { scope: SourceScope; thisYear?: string }): SafeHtml | null {
   if (!s.anyPrs) return null;
-  const range = rangeLabel(s.from, s.to);
+  const range = rangeLabel(s.from, s.to, o.thisYear);
   const head = html`<div class="cal-head"><h2 class="label" id="prs-h">What each PR cost</h2><span class="cal-key">PRs merged ${range}, estimated</span></div>`;
   if (s.prs.length === 0) {
     return html`<section class="card prs-card" id="prs" aria-labelledby="prs-h">${head}<p class="muted">No PRs merged ${range}.</p></section>`;
@@ -416,15 +500,15 @@ export function renderPrStrip(s: PrStripVM, o: { scope: SourceScope }): SafeHtml
   }
 
   parts.push(html`<details class="trail-table"><summary>Show as a table</summary>
-    ${prTable(s)}
+    ${prTable(s, undefined, o.thisYear)}
   </details>`);
 
   return html`<section class="card prs-card" id="prs" aria-labelledby="prs-h">${head}${parts}</section>`;
 }
 
 /** Every PR merged in the window, dearest first: the strip as a table, and Spend's PRs tab. */
-export function prTable(s: PrStripVM, cls?: string): SafeHtml {
-  const range = rangeLabel(s.from, s.to);
+export function prTable(s: PrStripVM, cls?: string, thisYear?: string): SafeHtml {
+  const range = rangeLabel(s.from, s.to, thisYear);
   return html`<table${cls ? html` class="${cls}"` : null}><caption class="sr-only">PRs merged ${range}, what each cost to make, estimated, and whether the cost per PR counts it</caption>
       <thead><tr><th scope="col">PR</th><th scope="col">Merged</th><th scope="col" class="r">Cost</th><th scope="col">In the cost per PR</th></tr></thead>
       <tbody>${s.prs.map(

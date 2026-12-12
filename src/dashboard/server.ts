@@ -7,7 +7,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { getDb } from '../db/db.js';
 import { materializeScopedRollup, presentScopes, isSourceScope, type SourceScope } from './data/scoped-rollup.js';
 import { renderLedgerEmpty } from './render/ledger-empty.js';
-import { buildCalendar, buildSpendHead, localYmd, monthTrail, parseCalendarMonth, parseSpendWindow, windowRange } from './data/spend.js';
+import { buildCalendar, buildSpendHead, monthTrail, parseCalendarMonth, parseSpendRange, parseSpendWindow, windowDays, windowRange } from './data/spend.js';
 import { buildSpendBreakdown, spendTab } from './data/spend-breakdown.js';
 import { buildPrStrip } from './data/spend-prs.js';
 import { renderSpendTop } from './render/spend.js';
@@ -205,11 +205,15 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 
   // Spend: any window of the ledger. The masthead, filters, calendar and PR
   // strip sit on top; below them, the window broken down five ways (?by=).
+  // ?from=&to= is a custom range of fixed dates, and wins over ?days=.
   app.get('/spend', async (req, reply) => {
     const query = (typeof req.query === 'object' && req.query !== null ? req.query : {}) as Record<string, unknown>;
     const now = new Date();
-    const window = parseSpendWindow(query.days, opts.defaultDays);
-    const days = windowRange(window, now).days;
+    const window = parseSpendRange(query.from, query.to, now) ?? parseSpendWindow(query.days, opts.defaultDays);
+    // Project pages and receipts take a number of days ending today: links
+    // reach back to the window's start, and receipts open only when the
+    // window ends today, so their figures are the window's.
+    const { reach: days, exact: receiptDays } = windowDays(window, now);
     const db = getDb();
     const scopes = presentScopes(db);
     // Requested harness scope, falling back to 'all' if absent/unknown or the
@@ -231,7 +235,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const projects = breakdown.built?.projects.map((p) => ({ key: p.key, name: p.name, totalUsd: p.usd }));
     const head = buildSpendHead(db, { window, now, rollupTable, hidden, scope, budgetUsd, projects });
     const month = parseCalendarMonth(query.month, now);
-    const calendar = buildCalendar(db, { month: month ?? localYmd(now).slice(0, 7), now, rollupTable, hidden });
+    // The calendar opens on the month the window ends in: this month, or a custom range's last.
+    const calendar = buildCalendar(db, { month: month ?? range.to.slice(0, 7), now, rollupTable, hidden });
     const trail = monthTrail(calendar, { forecast: head.month.forecast, budgetUsd });
     const setBudget = scope === 'all' ? cfg.monthlyBudgetUsd : cfg.sourceBudgets[scope];
     const budgetNote =
@@ -242,7 +247,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const prs = buildPrStrip(db, { from: head.from, to: head.to, hidden, now });
     // An empty ledger gets the onboarding; a quiet window is just quiet.
     const body = head.hasData
-      ? `${renderSpendTop({ head, calendar, trail, prs, budgetNote, scopes, month, days, by }).value}\n${renderSpendBreakdown({ vm: breakdown, by, window, scope, month, days, prs }).value}`
+      ? `${renderSpendTop({ head, calendar, trail, prs, budgetNote, scopes, month, days, by }).value}\n${renderSpendBreakdown({ vm: breakdown, by, window, scope, month, receiptDays, prs }).value}`
       : renderLedgerEmpty();
     reply.type('text/html; charset=utf-8');
     return shell({ title: 'Spend · Tokentrail', activeTab: 'spend', days }, body);

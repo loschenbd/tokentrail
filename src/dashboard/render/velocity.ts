@@ -2,6 +2,7 @@ import { tipAttr } from '../ui/chart-tip.js';
 import { isoDayLong } from '../ui/day-label.js';
 import { money } from '../ui/day-trail-svg.js';
 import { escapeHtml } from '../ui/html.js';
+import { paint } from '../lib/feature-colors.js';
 
 // A project's daily cost as bars, on a y scale of round steps (1, 2 or 5
 // × 10ⁿ) up to the first step at or above the tallest day. The bars and grid
@@ -76,13 +77,11 @@ export function renderVelocityChart(opts: {
       if (d.total <= 0) return '';
       const h = Math.max(0.6, (d.total / top) * 100);
       const peak = opts.peakDate === d.date;
-      // data-lift="fill": these bars carry the project hue, and a fill
-      // attribute has no backgroundColor for liftDomBands to rewrite. Each
-      // rect keeps its own base, so the peak keeps its darker step across
-      // theme flips.
+      // The bars carry the project hue, as a fill that follows the theme
+      // (paint). The peak's darker step gets its own dark colour.
       const tip = tipAttr({ h: isoDayLong(d.date), rows: [[money(d.total), 'spent']], ...(peak ? { note: 'The most in a day' } : {}) });
       return `<g class="vel-day"${tip}><rect class="vel-hit" x="${i * SLOT}" y="0" width="${SLOT}" height="100"/>`
-        + `<rect class="vel-bar" x="${i * SLOT + (SLOT - BAR) / 2}" y="${(100 - h).toFixed(2)}" width="${BAR}" height="${h.toFixed(2)}" fill="${escapeHtml(peak ? peakFill : opts.color)}" data-lift="fill"/></g>`;
+        + `<rect class="vel-bar" x="${i * SLOT + (SLOT - BAR) / 2}" y="${(100 - h).toFixed(2)}" width="${BAR}" height="${h.toFixed(2)}" style="${escapeHtml(paint('fill', peak ? peakFill : opts.color))}"/></g>`;
     })
     .join('');
 

@@ -19,8 +19,6 @@
 // Text goes in with textContent only, and links stay on this dashboard
 // (parseTip drops anything else).
 import { go as goTo } from './page.js';
-import { darkFor } from './palette.js';
-import { isDark } from './theme.js';
 import {
   nearestBox,
   nearestX,
@@ -67,14 +65,16 @@ function crossOf(svg: SVGSVGElement): ChartCross | null {
 }
 
 /**
- * A swatch's colour now. Palette variables follow the theme themselves; a hex
- * is lifted for dark mode as palette.ts lifts the chart's own inline colours,
- * so the swatch matches its bar. The tip is outside that lift (.chart-tooltip).
+ * Paint a tip's swatch. The server sends the colour in the form its mark
+ * paints (lib/feature-colors.ts themed): a palette variable, or light-dark()
+ * for any other hue, so it follows the theme by itself, as the mark does. A
+ * browser without light-dark() refuses that value and gets the light colour.
  */
-function swatchColor(sw: string): string {
-  if (sw[0] !== '#') return sw;
-  const hex = (sw.length === 4 ? `#${sw[1]}${sw[1]}${sw[2]}${sw[2]}${sw[3]}${sw[3]}` : sw).toLowerCase();
-  return isDark() ? darkFor(hex) : hex;
+function paintSwatch(el: HTMLElement, sw: string): void {
+  el.style.background = sw;
+  if (el.style.background) return;
+  const light = /^light-dark\((#[0-9a-f]{6}),/i.exec(sw)?.[1];
+  if (light) el.style.background = light;
 }
 
 /** A point in the SVG's own units, on the screen. */
@@ -242,7 +242,7 @@ export function initChartTips(): void {
     if (t.h) add('div', 'ct-h', t.h);
     for (const row of t.rows ?? []) {
       const r = add('div', 'ct-row', '');
-      if (row[2]) add('span', 'ct-sw', '', r).style.background = swatchColor(row[2]);
+      if (row[2]) paintSwatch(add('span', 'ct-sw', '', r), row[2]);
       add('b', 'ct-v', row[0], r);
       if (row[1]) add('span', 'ct-l', row[1], r);
     }

@@ -1,25 +1,29 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
-import { DARK_COLORS, SERIES } from '../src/dashboard/tokens.js';
-import { PALETTE, resolveProjectColors, shadeForFeature } from '../src/dashboard/lib/feature-colors.js';
-import { darkFor, liftForDark } from '../src/dashboard/client/palette.js';
+import { DARK_COLORS, SERIES, tokensCss } from '../src/dashboard/tokens.js';
+import {
+  PALETTE,
+  darkFor,
+  liftForDark,
+  paint,
+  resolveProjectColors,
+  shadeForFeature,
+  themed,
+} from '../src/dashboard/lib/feature-colors.js';
 import { renderVelocityChart } from '../src/dashboard/render/velocity.js';
 
-// The server paints series colours with their LIGHT hex; the client swaps in
-// the dark one at paint time (client/palette.ts darkFor: the validated dark
-// step for a palette colour, else liftForDark's computed lift). That split
-// only works if two things hold, and both are easy to break silently:
+// Every project and feature colour is worked out on the server, light and
+// dark together (lib/feature-colors.ts). Pages paint it in a form the browser
+// resolves per theme on its own: a palette colour as its --series-N variable,
+// any other hue as light-dark(light, darkFor(light)). That only works if
+// three things hold:
 //
 //   1. the dark colours actually read on the dark ground.
-//   2. every element painting a project hue is REACHABLE by liftDomBands.
-//
-// (2) is the one that rots: a new coloured element renders fine in light mode
-// and nobody notices it stayed cream-tuned on dark.
-
-const PALETTE_TS = new URL('../src/dashboard/client/palette.ts', import.meta.url);
-const js = readFileSync(PALETTE_TS, 'utf8');
+//   2. every page paints its hues in that form (tests/navigation.test.ts
+//      walks every page for a bare hex).
+//   3. light-dark() picks the theme the tokens picked: the root's
+//      color-scheme has to follow the Settings toggle as well as the OS.
 
 // WCAG relative luminance against the dark paper (--color-paper in .dark).
 const DARK_PAPER = DARK_COLORS.paper;
@@ -104,41 +108,70 @@ describe('dark-mode series colors', () => {
     assert.equal(liftForDark('var(--color-stripe-fg)'), 'var(--color-stripe-fg)');
     assert.equal(liftForDark(''), '');
   });
+});
 
-  test('liftDomBands reaches every class that paints a project hue', () => {
-    // querySelectorAll<T>('…'): the type argument is optional.
-    const selector = /querySelectorAll(?:<[^>]*>)?\('([^']*\.swatch[^']*)'\)/.exec(js)?.[1];
-    assert.ok(selector, 'could not find the liftDomBands background selector');
-    // Each of these renders a project/feature hue as an inline background.
-    for (const cls of ['.swatch', '.pfeat-fill', '.hour-seg']) {
-      assert.ok(
-        selector!.includes(cls),
-        `${cls} paints a project hue but liftDomBands does not select it`,
-      );
+describe('painting a hue that follows the theme', () => {
+  test('a palette colour paints as its series variable, whose dark step tokens.css holds', () => {
+    PALETTE.forEach((hex, i) => {
+      assert.equal(themed(hex), `var(--series-${i + 1})`);
+      assert.equal(themed(hex.toUpperCase()), `var(--series-${i + 1})`);
+    });
+    assert.equal(themed(SERIES.otherLight), 'var(--series-other)');
+    const css = tokensCss();
+    SERIES.dark.forEach((hex, i) => assert.ok(css.includes(`--series-${i + 1}: ${hex};`), `--series-${i + 1} has no dark step ${hex}`));
+  });
+
+  test('any other hue paints as light-dark of its light colour and its dark step', () => {
+    const shade = shadeForFeature(PALETTE[0]!, 'feature-1');
+    const later = resolveProjectColors(Array.from({ length: 8 }, (_, i) => `project-${i}`))['project-7']!;
+    for (const hex of [shade, later].filter((h) => !PALETTE.includes(h))) {
+      assert.equal(themed(hex), `light-dark(${hex.toLowerCase()}, ${darkFor(hex)})`);
+    }
+    assert.equal(themed('var(--color-stripe-fg)'), 'var(--color-stripe-fg)');
+  });
+
+  test('paint puts the plain light colour first, for a browser without light-dark()', () => {
+    assert.equal(paint('background', PALETTE[1]!), 'background:var(--series-2)');
+    const hex = '#3a5572';
+    assert.equal(paint('fill', hex), `fill:${hex};fill:light-dark(${hex}, ${darkFor(hex)})`);
+  });
+
+  // light-dark() resolves against the root's color-scheme. The page's
+  // <meta name="color-scheme" content="light dark"> follows the OS alone, so
+  // each token block sets its own: a forced theme must win over the OS here
+  // exactly as it does for the tokens.
+  test('each token block sets the color-scheme of its own theme', () => {
+    const css = tokensCss();
+    const blocks: Array<[string, string]> = [
+      [':root {', 'light'],
+      [':root:not([data-theme="light"]) {', 'dark'],
+      [':root[data-theme="dark"] {', 'dark'],
+    ];
+    for (const [head, scheme] of blocks) {
+      const at = css.indexOf(head);
+      assert.ok(at >= 0, `no ${head} block`);
+      const body = css.slice(at, css.indexOf('}', at));
+      assert.match(body, new RegExp(`color-scheme: ${scheme};`), `${head} sets no color-scheme: ${scheme}`);
     }
   });
 
-  test('liftDomBands has an SVG pass for fill/stroke carriers', () => {
-    assert.match(
-      js,
-      /querySelectorAll(?:<[^>]*>)?\('\[data-lift\]'\)/,
-      'the data-lift pass is gone; SVG fills will not be re-tinted',
-    );
-  });
-
-  test('velocity bars are marked data-lift so the SVG pass finds them', () => {
+  test('velocity bars paint the project hue as a fill that follows the theme', () => {
+    const color = '#3a5572';
     const svg = renderVelocityChart({
       days: [
         { date: '2026-08-01', total: 4 },
         { date: '2026-08-02', total: 9 },
       ],
       peakDate: '2026-08-02',
-      color: '#3a5572',
+      color,
     });
-    const rects = svg.match(/<rect\b[^>]*fill="#[0-9a-f]{6}"[^>]*>/gi) ?? [];
-    assert.ok(rects.length >= 2, 'expected coloured velocity bars to assert on');
-    for (const r of rects) {
-      assert.match(r, /data-lift="fill"/, `velocity bar not liftable: ${r}`);
+    const bars = svg.match(/<rect class="vel-bar"[^>]*>/g) ?? [];
+    assert.equal(bars.length, 2, 'expected two coloured velocity bars to assert on');
+    for (const r of bars) {
+      assert.doesNotMatch(r, /\sfill="/, `velocity bar keeps a fill attribute: ${r}`);
+      assert.match(r, /style="fill:#[0-9a-f]{6};fill:light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)"/, `velocity bar fill does not follow the theme: ${r}`);
     }
+    assert.ok(bars[0]!.includes(`fill:${color};`), 'the ordinary day takes the project colour');
+    assert.ok(!bars[1]!.includes(`fill:${color};`), 'the peak day takes its darker step');
   });
 });

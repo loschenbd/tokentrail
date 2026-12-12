@@ -8,7 +8,7 @@ import {
   type TokenKind,
   type WhatItBuilt,
 } from '../data/what-it-built.js';
-import { colorForProject } from '../lib/feature-colors.js';
+import { paint, projectColor } from '../lib/feature-colors.js';
 import { money } from '../ui/day-trail-svg.js';
 import { tipAttr, type ChartTip } from '../ui/chart-tip.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
@@ -210,13 +210,12 @@ function renderSheet(v: BuiltView, by: BuiltTab): SafeHtml {
 type SheetInput = Pick<BuiltView, 'built' | 'colors'>;
 
 function colorOf(v: SheetInput, projectKey: string): string {
-  return v.colors[projectKey] ?? colorForProject(projectKey);
+  return projectColor(v.colors, projectKey);
 }
 
-/** A project hue as a dot or a share fill. `swatch` is what the dark-mode
- *  lift (client/palette.ts liftDomBands) looks for. */
+/** A project hue as a dot or a share fill, in a colour that follows the theme (paint). */
 function hue(color: string, cls: string, width?: string): SafeHtml {
-  return html`<i class="swatch ${cls}" style="${`background:${color}${width ? `;width:${width}` : ''}`}" aria-hidden="true"></i>`;
+  return html`<i class="swatch ${cls}" style="${`${paint('background', color)}${width ? `;width:${width}` : ''}`}" aria-hidden="true"></i>`;
 }
 
 export function featuresSheet(v: SheetInput, p: SheetPeriod = TODAY_PERIOD): SafeHtml {

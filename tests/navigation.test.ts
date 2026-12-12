@@ -136,6 +136,45 @@ describe('dashboard navigation over the demo ledger', () => {
     assert.equal(shells.size, 1, `pages name different shells: ${[...shells].join(', ')}`);
   });
 
+  // Project and feature hues are worked out once (lib/feature-colors.ts) and
+  // painted in a form that follows the theme by itself: a series variable, or
+  // a light hex followed at once by its light-dark() pair. Nothing repaints a
+  // page when the theme changes, so a bare hex keeps its light colour on the
+  // dark ground.
+  test('every inline hue on every page follows the theme', () => {
+    const bare: string[] = [];
+    for (const [path, page] of html) {
+      for (const m of page.matchAll(/style="([^"]*)"/g)) {
+        const decls = m[1]!.split(';').map((d) => d.trim());
+        decls.forEach((d, i) => {
+          const hex = /^(background|background-color|fill|stroke)\s*:\s*(#[0-9a-f]{3,8})$/i.exec(d);
+          if (hex && !(decls[i + 1] ?? '').startsWith(`${hex[1]}:light-dark(${hex[2]!.toLowerCase()}, #`)) {
+            bare.push(`${path}: style="${m[1]}"`);
+          }
+        });
+      }
+      for (const m of page.matchAll(/<[a-z]+\b[^>]*\s(?:fill|stroke)="#[0-9a-f]{3,8}"[^>]*>/gi)) {
+        bare.push(`${path}: ${m[0]}`);
+      }
+    }
+    assert.deepEqual(bare.slice(0, 5), [], `${bare.length} hues that stay light on dark`);
+  });
+
+  test('a feature wears one colour: its bar on its project page is its swatch on its own page', () => {
+    let compared = 0;
+    for (const [path, page] of html) {
+      if (!path.startsWith('/project/')) continue;
+      for (const m of page.matchAll(/<a class="pfeat-row" href="(\/feature\/[^"?]+)[^"]*"[\s\S]*?class="pfeat-fill" style="width:[\d.]+%;([^"]*)"/g)) {
+        const feature = html.get(m[1]!);
+        if (!feature) continue;
+        const swatch = /class="swatch ent-swatch" style="([^"]*)"/.exec(feature)?.[1];
+        assert.equal(swatch, m[2], `${m[1]}: its swatch differs from its bar on ${path}`);
+        compared++;
+      }
+    }
+    assert.ok(compared >= 3, `only ${compared} features compared`);
+  });
+
   test('deeper pages carry a breadcrumb from Spend to themselves', () => {
     const deep = [...html].filter(([path]) => DEEP.test(path));
     assert.ok(deep.length > 10);

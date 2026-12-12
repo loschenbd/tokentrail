@@ -1,7 +1,7 @@
 import type { ProjectDetailVM } from '../data/project.js';
 import type { BranchLifecycle } from '../data/branches.js';
 import type { RailFindings } from '../data/today-rail.js';
-import { shadeForFeature } from '../lib/feature-colors.js';
+import { paint, shadeForFeature } from '../lib/feature-colors.js';
 import { isoDayLong } from '../ui/day-label.js';
 import { money } from '../ui/day-trail-svg.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
@@ -228,7 +228,7 @@ function featuresSheet(vm: ProjectDetailVM): SafeHtml {
   <span class="pfeat-name"><span class="${`pfeat-status pfeat-status-${f.status}`}" title="${st.label}" aria-label="${st.label}">${st.glyph}</span>${f.provenance?.inferred ? raw(inferred(escapeText(name), f.provenance.how, { inLink: true })) : name}</span>
   <span class="pfeat-meta">${f.sessionCount} sess · last ${monthDay(f.lastActive)}</span>
   <span class="pfeat-barline">
-    <span class="pfeat-track"><span class="pfeat-fill" style="${`width:${barPct.toFixed(1)}%;background:${shade}`}"></span></span>
+    <span class="pfeat-track"><span class="pfeat-fill" style="${`width:${barPct.toFixed(1)}%;${paint('background', shade)}`}"></span></span>
     <span class="pfeat-amt">${raw(receiptLink(`/receipt/feature/${encodeURIComponent(f.featureKey)}?days=${windowDays(vm)}`, `<b>${escapeText(money(f.totalUsd))}</b>`, { nested: true }))} · ${share}%</span>
   </span>
 </a>`;

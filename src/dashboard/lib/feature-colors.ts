@@ -1,15 +1,18 @@
 import { SERIES } from '../tokens.js';
 
-// Series colours come from the validated chart palette in tokens.ts: five hues
-// in a fixed order plus a grey for Other. These are the LIGHT steps; the
-// server can't know the theme (it resolves in the client), so dashboard.js
-// swaps each one for its validated dark step at paint time (seriesDarkFor
-// below). Anything off the palette (a long-tail project hue, a feature shade)
-// falls back to liftForDark's computed lift.
+// Every project and feature colour is worked out here, light and dark
+// together, and nowhere else.
 //
-// A colour-bearing element only gets swapped if liftDomBands can see it.
-// Anything painting one of these hues must either carry a class in that
-// selector or be marked data-lift; see the note there.
+// Series colours come from the validated chart palette in tokens.ts: five hues
+// in a fixed order plus a grey for Other. The values below are the LIGHT steps,
+// the ones the data and the JSON APIs carry. A page never paints one raw:
+// renderers go through themed() or paint(), which hand the browser a colour
+// that follows the theme by itself, so no script repaints anything when the
+// theme changes. A palette colour becomes its variable (--series-N, whose dark
+// step tokens.css sets); any other hex (a long-tail project hue, a feature's
+// shade) becomes light-dark(light, dark) with the dark step from darkFor().
+// light-dark() follows the root's color-scheme, which tokens.css sets for an
+// explicit theme as well as for the OS one.
 export const PALETTE: readonly string[] = SERIES.light;
 
 export const OTHER_KEY = '__other__' as const;
@@ -30,6 +33,7 @@ export function seriesDarkFor(hex: string): string | undefined {
   return DARK_BY_LIGHT.get(hex.toLowerCase());
 }
 
+// Picks a feature's shade step (shadeForFeature).
 function hash(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) {
@@ -45,26 +49,28 @@ function hashProject(s: string): number {
   for (let i = 0; i < s.length; i++) {
     h = ((h << 5) - h + s.charCodeAt(i)) | 0;
   }
-  // Same finalizer as colorFor to preserve distribution quality.
+  // Same finalizer as hash() to preserve distribution quality.
   h = Math.imul(h ^ (h >>> 15), 0x9E3779B1);
   // XOR with a non-zero constant so a same-slug project and feature don't
   // necessarily land on the same colour. Independent keyspace, per spec.
   return Math.abs((h ^ 0xC0FFEE) >>> 0);
 }
 
-export function colorFor(featureKey: string): string {
-  if (featureKey === OTHER_KEY) return OTHER_COLOR;
-  if (featureKey === UNCATEGORIZED_KEY) return STRIPED_SENTINEL;
-  return PALETTE[hash(featureKey) % PALETTE.length]!;
+// A project's colour from the canonical map (data/overview.ts
+// canonicalProjectColors, which every view builds the same way). A key the map
+// lacks has no spend in the rollups at all; it takes Other's grey, the same on
+// every page, rather than a hue of its own that no other page would agree with.
+export function projectColor(colors: Readonly<Record<string, string>>, projectKey: string): string {
+  return colors[projectKey] ?? OTHER_COLOR;
 }
 
-// Single-project picker (used when caller doesn't have the sibling set).
-// Prefer resolveProjectColors when you have the full visible list — it
-// guarantees no collisions across siblings.
-export function colorForProject(projectKey: string): string {
-  if (projectKey === OTHER_KEY) return OTHER_COLOR;
-  const hue = hashProject(projectKey) % 360;
-  return hslToHex(hue, PROJECT_SAT, PROJECT_LIGHT);
+// A feature's colour: its shade of its project's colour, as the project page
+// draws its bar. Unattributed main-line work is striped; a feature with no
+// project takes Other's grey.
+export function featureColor(colors: Readonly<Record<string, string>>, featureKey: string, projectKey: string | null): string {
+  if (featureKey === UNCATEGORIZED_KEY) return STRIPED_SENTINEL;
+  if (featureKey === OTHER_KEY || projectKey === null) return OTHER_COLOR;
+  return shadeForFeature(projectColor(colors, projectKey), featureKey);
 }
 
 // Muted "color dot" chroma for hashed project hues — matches the Midori
@@ -115,8 +121,8 @@ export function resolveProjectColors(projectKeys: readonly string[]): Record<str
 
 // Lightness steps (HSL %) a feature shade takes from its project's colour.
 // Tight spread: segments must still read as the project's color, so the
-// subbar visibly matches the project's swatch/legend dot at a glance. The
-// client's dark mode reads these to rebuild a shade from the dark step.
+// subbar visibly matches the project's swatch/legend dot at a glance.
+// darkShadeOfSeries reads these to rebuild a shade from the dark step.
 export const SHADE_SHIFTS: readonly number[] = [-10, -5, 0, 5, 10];
 
 export function shadeForFeature(baseHex: string, featureKey: string): string {
@@ -162,4 +168,92 @@ export function hslToHex(h: number, s: number, l: number): string {
   else { r = c; b = x; }
   const to = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
   return `#${to(r)}${to(g)}${to(b)}`;
+}
+
+// ── Dark mode ───────────────────────────────────────────────────────────────
+
+const HEX6 = /^#[0-9a-f]{6}$/i;
+
+// Raise HSL lightness (and a touch of saturation) so a cream-tuned hue reads
+// on the dark ground; the ~+0.23 lift benjaminloschen.com uses for its Midori
+// palette. Non-#rrggbb inputs (stripes, rgba, var(...)) pass through untouched.
+// Its own HSL arithmetic, not hexToHsl/hslToHex: those round differently in
+// the last bit, and this keeps every dark colour the bytes it has always been.
+export function liftForDark(hex: string): string {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+  if (!m) return hex;
+  const r = parseInt(m[1]!, 16) / 255, g = parseInt(m[2]!, 16) / 255, b = parseInt(m[3]!, 16) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  let h = 0, s = 0;
+  const l = (mx + mn) / 2;
+  if (mx !== mn) {
+    const d = mx - mn;
+    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  const L = Math.min(0.74, l + 0.24);
+  const S = Math.min(0.5, s * 1.05);
+  const c = (1 - Math.abs(2 * L - 1)) * S;
+  const x = c * (1 - Math.abs(((h * 6) % 2) - 1));
+  const mm = L - c / 2;
+  let rr = 0, gg = 0, bb = 0;
+  const hh = h * 6;
+  if (hh < 1) { rr = c; gg = x; } else if (hh < 2) { rr = x; gg = c; }
+  else if (hh < 3) { gg = c; bb = x; } else if (hh < 4) { gg = x; bb = c; }
+  else if (hh < 5) { rr = x; bb = c; } else { rr = c; bb = x; }
+  const to = (v: number) => Math.round((v + mm) * 255).toString(16).padStart(2, '0');
+  return `#${to(rr)}${to(gg)}${to(bb)}`;
+}
+
+// A feature's shade of a series colour (shadeForFeature: same hue and
+// saturation, lightness moved by one SHADE_SHIFTS step), rebuilt from that
+// colour's validated dark step. The generic lift can't do this: it caps
+// lightness, and the bright series colours all hit the cap, so every shade
+// of a project collapsed into one. Dark shades fan UPWARD from the step
+// (0, +5, +10, then the darker light shades at +15, +20), so each stays
+// distinct and none drops under the step's own 3:1 on the dark card.
+export function darkShadeOfSeries(hex: string): string | undefined {
+  if (!HEX6.test(hex || '')) return undefined;
+  const [h, s, l] = hexToHsl(hex);
+  for (let i = 0; i < SERIES.light.length; i++) {
+    const [bh, bs, bl] = hexToHsl(SERIES.light[i]!);
+    const hueGap = Math.abs(((h - bh + 540) % 360) - 180);
+    if (hueGap > 2 || Math.abs(s - bs) > 2) continue;
+    const step = SHADE_SHIFTS.find((st) => Math.abs(l - bl - st) < 1.5);
+    if (step === undefined) continue;
+    const [dh, ds, dl] = hexToHsl(SERIES.dark[i]!);
+    const up = step >= 0 ? step : 10 - step;
+    return hslToHex(dh, ds, Math.min(88, dl + up));
+  }
+  return undefined;
+}
+
+// The dark-mode colour for a light series colour: its validated dark step
+// when it's on the palette, the matching dark shade for a feature shade of
+// one, else the computed lift.
+export function darkFor(hex: string): string {
+  return seriesDarkFor(hex) ?? darkShadeOfSeries(hex) ?? liftForDark(hex);
+}
+
+// A light series colour as CSS that follows the theme: a palette colour as its
+// variable, any other #rrggbb as light-dark(light, dark). Anything else (a
+// var(...), the striped sentinel) passes through for the caller to handle.
+export function themed(hex: string): string {
+  const h = (hex || '').toLowerCase();
+  const i = SERIES.light.findIndex((s) => s.toLowerCase() === h);
+  if (i >= 0) return `var(--series-${i + 1})`;
+  if (h === SERIES.otherLight.toLowerCase()) return 'var(--series-other)';
+  if (!HEX6.test(h)) return hex;
+  return `light-dark(${h}, ${darkFor(h)})`;
+}
+
+// `prop:<colour>` for an inline style, through themed(). A light-dark() value
+// comes after the plain light hex, so a browser without light-dark() keeps the
+// light colour instead of none.
+export function paint(prop: string, hex: string): string {
+  const t = themed(hex);
+  return t.startsWith('light-dark(') ? `${prop}:${hex.toLowerCase()};${prop}:${t}` : `${prop}:${t}`;
 }

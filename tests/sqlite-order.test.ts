@@ -11,7 +11,7 @@ function rng(seed: number): () => number {
 
 // Characters whose JS order differs from SQLite's: U+E000–U+FFFF sort before
 // a character past U+FFFF in UTF-8 (SQLite) but after it in UTF-16 (JS `<`).
-const ALPHABET = ['a', 'b', 'B', '0', '-', 'é', '', '￿', '\u{1F600}', '\u{10000}'];
+const ALPHABET = ['a', 'b', 'B', '0', '-', 'é', '\u{E000}', '\u{FFFF}', '\u{1F600}', '\u{10000}'];
 
 describe('compareText', () => {
   test("sorts as SQLite's BINARY collation does, past U+FFFF too", () => {
@@ -25,8 +25,8 @@ describe('compareText', () => {
     const sqlite = db.prepare('SELECT s FROM t ORDER BY s').pluck().all() as string[];
     assert.deepEqual([...words].sort(compareText), sqlite);
     // The case plain `<` gets wrong.
-    assert.ok(compareText('￿', '\u{1F600}') < 0);
-    assert.ok('￿' > '\u{1F600}');
+    assert.ok(compareText('\u{FFFF}', '\u{1F600}') < 0);
+    assert.ok('\u{FFFF}' > '\u{1F600}');
     db.close();
   });
 });

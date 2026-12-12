@@ -1520,8 +1520,9 @@ it for a glance:
   [Anomalies](#anomalies)).
 
 The trend, breakdowns, projects and sources are on the dashboard: **Open
-Tokentrail** (⌘O). Limits has the per-model caps, each product's share of
-the week, and usage credits.
+Tokentrail** (⌘O). **Jump to…** (⌘K) opens it with its search open, to go
+straight to a project, feature, PR, session or day. Limits has the
+per-model caps, each product's share of the week, and usage credits.
 
 **Limit alerts.** The menu-bar app notifies you when a window would run
 out before it resets at your current pace: the week (at the last day's

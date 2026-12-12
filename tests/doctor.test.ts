@@ -16,6 +16,9 @@ import {
   checkBrewTrust,
   renderDoctor,
   doctorExitCode,
+  appCheck,
+  checkApp,
+  type AppReading,
   type BrewRun,
 } from '../src/commands/doctor.js';
 
@@ -135,9 +138,11 @@ describe('renderDoctor', () => {
 describe('tokentrail doctor (CLI)', () => {
   // Its own settings folder and ledger: doctor reads the status file there,
   // and the ledger when the file is missing, never this machine's.
+  // Its own home too, so the menu-bar app check never looks at this account's app.
   const isolated = () => {
     const dir = mkdtempSync(join(tmpdir(), 'tt-doctor-'));
-    return { ...process.env, TOKENTRAIL_SETTINGS_DIR: join(dir, 'settings'), TRACKER_DB_PATH: join(dir, 'tracker.db') };
+    mkdirSync(join(dir, 'home'));
+    return { ...process.env, HOME: join(dir, 'home'), TOKENTRAIL_SETTINGS_DIR: join(dir, 'settings'), TRACKER_DB_PATH: join(dir, 'tracker.db') };
   };
 
   test('from a source checkout: --json says it is not a Homebrew install, exit 0', () => {
@@ -216,5 +221,81 @@ describe('tokentrail doctor (CLI)', () => {
     write(null);
     const none = JSON.parse(run(['--json']).stdout).checks.find((c: { id: string }) => c.id === 'footprint');
     assert.deepEqual(none, { id: 'footprint', status: 'skip', result: null }, 'its first minute');
+  });
+
+  test('the menu-bar app: installed but not running is a warning that exits 0', { skip: process.platform !== 'darwin' }, () => {
+    const env = isolated();
+    const app = join(env.HOME!, 'Applications', 'Tokentrail.app');
+    mkdirSync(join(app, 'Contents', 'MacOS'), { recursive: true });
+    writeFileSync(join(app, 'Contents', 'Info.plist'), '<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.25.0</string></dict></plist>');
+    mkdirSync(join(env.HOME!, 'Library', 'LaunchAgents'), { recursive: true });
+    writeFileSync(join(env.HOME!, 'Library', 'LaunchAgents', 'com.benjaminloschen.tokentrail.menubar.plist'), '<plist/>');
+    const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(repoRoot, 'src', 'index.ts'), 'doctor', ...args], {
+      cwd: repoRoot, encoding: 'utf8', timeout: 60_000, env,
+    });
+    const j = run(['--json']);
+    assert.equal(j.status, 0, j.stderr);
+    const check = JSON.parse(j.stdout).checks.find((c: { id: string }) => c.id === 'menubar-app');
+    assert.equal(check.status, 'warn');
+    assert.equal(check.result.running, false);
+    assert.equal(check.result.app, app);
+    assert.match(run([]).stdout, /\nMenu-bar app\n  ! Not running\. It may have been quit, or it didn't reopen after an update\.\n    Fix: open ~\/Applications\/Tokentrail\.app\n/);
+  });
+});
+
+describe('the menu-bar app check', () => {
+  const base: AppReading = { app: '/Users/x/Applications/Tokentrail.app', agent: true, bundle: true, version: '0.25.0', running: true };
+  const at = (over: Partial<AppReading>, install: string | null = '0.25.0') => appCheck({ ...base, ...over }, install, '/Users/x');
+
+  test('running at the installed version is fine', () => {
+    const c = at({});
+    assert.equal(c.status, 'ok');
+    assert.deepEqual(c.lines, ['  ✓ Running, version 0.25.0.']);
+  });
+
+  test('installed but not running: quit, or it never reopened after an update', () => {
+    const c = at({ running: false });
+    assert.equal(c.status, 'warn');
+    assert.deepEqual(c.lines, [
+      "  ! Not running. It may have been quit, or it didn't reopen after an update.",
+      '    Fix: open ~/Applications/Tokentrail.app',
+    ]);
+  });
+
+  test('its LaunchAgent with no app is a missing app', () => {
+    const c = at({ bundle: false, version: null, running: false });
+    assert.equal(c.status, 'warn');
+    assert.deepEqual(c.lines, ["  ! Its LaunchAgent is here, but ~/Applications/Tokentrail.app isn't.", '    Fix: tokentrail init']);
+  });
+
+  test('older than the install: the update never reached it', () => {
+    const c = at({ version: '0.24.1' });
+    assert.equal(c.status, 'warn');
+    assert.deepEqual(c.lines, ['  ! Running version 0.24.1, but Tokentrail is 0.25.0.', '    Fix: tokentrail init']);
+  });
+
+  test('never installed for this account: nothing to check', () => {
+    const c = at({ agent: false, bundle: false, version: null, running: false });
+    assert.equal(c.status, 'skip');
+    assert.deepEqual(c.lines, ['  - Not installed for this account; `tokentrail init` installs it.']);
+  });
+
+  test('checkApp asks pgrep for this account and this exact binary, and only on macOS', () => {
+    const home = mkdtempSync(join(tmpdir(), 'tt-doctor-app-'));
+    const app = join(home, 'Applications', 'Tokentrail.app');
+    mkdirSync(join(app, 'Contents'), { recursive: true });
+    writeFileSync(join(app, 'Contents', 'Info.plist'), '<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.25.0</string></dict></plist>');
+    const calls: string[][] = [];
+    const run = (file: string, args: string[]) => { calls.push([file, ...args]); return true; };
+    const r = checkApp({ home, uid: 501, run, platform: 'darwin' });
+    assert.deepEqual(r, { app, agent: false, bundle: true, version: '0.25.0', running: true });
+    assert.deepEqual(calls, [['/usr/bin/pgrep', '-U', '501', '-f', join(app, 'Contents', 'MacOS', 'Tokentrail')]]);
+    assert.equal(checkApp({ home, uid: 501, run, platform: 'linux' }), null);
+    assert.equal(calls.length, 1, 'no pgrep off macOS');
+  });
+
+  test('its section follows the footprint', () => {
+    const out = renderDoctor({ version: '0.25.0', brew: { kind: 'not-brew' }, app: at({ running: false }) });
+    assert.match(out, /\nMenu-bar app\n  ! Not running\./);
   });
 });

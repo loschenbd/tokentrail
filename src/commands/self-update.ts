@@ -101,7 +101,7 @@ export function bundleVersion(app: string): string | null {
 /** Runs a command; true when it exits 0 (pgrep: a process matched). */
 export type Runner = (file: string, args: string[]) => boolean;
 
-const defaultRun: Runner = (file, args) => {
+export const runQuietly: Runner = (file, args) => {
   try {
     execFileSync(file, args, { stdio: 'ignore' });
     return true;
@@ -110,7 +110,24 @@ const defaultRun: Runner = (file, args) => {
   }
 };
 
-export type AppRefresh = 'updated' | 'current' | 'not-installed' | 'no-build' | 'failed';
+/** pgrep/pkill arguments for one account's copy of the app at `app`, never another user's. */
+export function appProcessMatch(app: string, uid: number | null): string[] {
+  return [...(uid === null ? [] : ['-U', String(uid)]), '-f', join(app, 'Contents', 'MacOS', MENUBAR_APP_BINARY)];
+}
+
+/** True as soon as `ok()` is; false if it still isn't after `tries` pauses. */
+async function waitFor(ok: () => boolean, pauseMs: number, tries: number): Promise<boolean> {
+  for (let i = 0; i < tries; i++) {
+    if (ok()) return true;
+    await new Promise((r) => setTimeout(r, pauseMs));
+  }
+  return ok();
+}
+
+const REOPEN_TRIES = 3;
+
+/** 'not-reopened': the files were swapped, but the app that was running didn't come back. */
+export type AppRefresh = 'updated' | 'not-reopened' | 'current' | 'not-installed' | 'no-build' | 'failed';
 
 /**
  * Replace this account's ~/Applications copy of the menu-bar app when the
@@ -129,7 +146,8 @@ export async function refreshMenubarApp(opts: {
   const src = opts.packagedApp ?? join(pkgRoot(), MENUBAR_APP_SRC_REL);
   const dst = join(home, 'Applications', APP_NAME);
   const agent = join(home, 'Library', 'LaunchAgents', `${MENUBAR_LABEL}.plist`);
-  const run = opts.run ?? defaultRun;
+  const run = opts.run ?? runQuietly;
+  const pauseMs = opts.pauseMs ?? 150;
 
   if (!existsSync(dst) || !existsSync(agent)) return 'not-installed';
   const built = bundleVersion(src);
@@ -138,8 +156,9 @@ export async function refreshMenubarApp(opts: {
   if (have && compareVersions(have, built) >= 0) return 'current';
 
   const uid = opts.uid === undefined ? currentUid() : opts.uid;
-  const match = [...(uid === null ? [] : ['-U', String(uid)]), '-f', join(dst, 'Contents', 'MacOS', MENUBAR_APP_BINARY)];
-  const wasRunning = run('/usr/bin/pgrep', match);
+  const match = appProcessMatch(dst, uid);
+  const running = () => run('/usr/bin/pgrep', match);
+  const wasRunning = running();
   const staged = `${dst}.updating-${process.pid}`;
   try {
     // Copy beside the old bundle first, so a failed copy leaves the old app in place.
@@ -147,9 +166,10 @@ export async function refreshMenubarApp(opts: {
     cpSync(src, staged, { recursive: true });
     if (wasRunning) {
       run('/usr/bin/pkill', match);
-      // `open` would only re-activate a copy that hasn't exited yet.
-      for (let i = 0; i < 20 && run('/usr/bin/pgrep', match); i++) {
-        await new Promise((r) => setTimeout(r, opts.pauseMs ?? 150));
+      // The new copy opens with `-n` below, so the old one must be gone first, or there'd be two.
+      if (!(await waitFor(() => !running(), pauseMs, 20))) {
+        run('/usr/bin/pkill', ['-KILL', ...match]);
+        await waitFor(() => !running(), pauseMs, 20);
       }
     }
     rmSync(dst, { recursive: true, force: true });
@@ -159,10 +179,18 @@ export async function refreshMenubarApp(opts: {
     console.error('[daemon] menu-bar app update failed:', err instanceof Error ? err.message : err);
     return 'failed';
   }
+  if (!wasRunning) return 'updated';
   // `open`, not a launchd kickstart: kickstart after a bundle swap has failed
   // with OS_REASON_CODESIGNING. The LaunchAgent still starts it at login.
-  if (wasRunning) run('/usr/bin/open', [dst]);
-  return 'updated';
+  // `-n`, a new copy: just after the old one exits, LaunchServices can still
+  // list it, and plain `open` then brings that copy forward and starts nothing
+  // (2026-12-12, at 0.25.0: about 120 ms after the exit). Then check it came
+  // up, since `open` exits 0 either way.
+  for (let i = 0; i < REOPEN_TRIES; i++) {
+    run('/usr/bin/open', ['-n', dst]);
+    if (await waitFor(running, pauseMs, 33)) return 'updated';
+  }
+  return 'not-reopened';
 }
 
 /**
@@ -226,6 +254,9 @@ export async function followInstalledVersion(
 ): Promise<void> {
   const app = await (steps.refreshApp ?? refreshMenubarApp)();
   if (app === 'updated') console.log('[daemon] menu-bar app updated to the installed version.');
+  if (app === 'not-reopened') {
+    console.error('[daemon] menu-bar app updated to the installed version, but it did not reopen. Open ~/Applications/Tokentrail.app.');
+  }
   (steps.relink ?? relinkSkills)();
   (steps.smoke ?? (() => scheduleUpgradeSmoke()))();
 

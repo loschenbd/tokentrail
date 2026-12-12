@@ -2,9 +2,11 @@
 // width; this draws it again at the element's real width, so the labels stay
 // 12px on a phone, and again whenever that width changes. It also wires the
 // "Running total / By hour" switch, which stays hidden without JavaScript.
+// It starts again on each page the router swaps in (page.ts).
 import { dayTrailSvg, type DayTrailPayload } from '../ui/day-trail-svg.js';
+import { onPage } from './page.js';
 
-function main(): void {
+function main(): (() => void) | void {
   const node = document.getElementById('day-trail');
   const dataNode = document.getElementById('day-trail-data');
   if (!node || !dataNode) return;
@@ -22,16 +24,18 @@ function main(): void {
   };
   draw();
   let frame = 0;
+  const stop = new AbortController();
   window.addEventListener('resize', () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(draw);
-  });
+  }, { signal: stop.signal });
+  const cleanup = (): void => { cancelAnimationFrame(frame); stop.abort(); };
 
   const hours = document.getElementById('hour-view');
   const segs = document.querySelector<HTMLElement>('.trail-card .segs');
   // The legend names the trail's marks; the hour bars have none of them.
   const legend = document.querySelector<HTMLElement>('.trail-card .legend');
-  if (!hours || !segs) return;
+  if (!hours || !segs) return cleanup;
   const buttons = Array.from(segs.querySelectorAll<HTMLButtonElement>('[data-trail-view]'));
   segs.hidden = false;
   for (const b of buttons) {
@@ -44,6 +48,7 @@ function main(): void {
       if (view === 'trail') { drawnAt = 0; draw(); }
     });
   }
+  return cleanup;
 }
 
-main();
+onPage(main);

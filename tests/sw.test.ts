@@ -48,11 +48,11 @@ function runWorker(network: (url: string) => Promise<Response>) {
     clients: { claim: () => {} },
   };
   new Function('self', 'caches', 'fetch', serviceWorkerJs())(self, caches, (req: { url: string }) => network(req.url));
-  async function request(path: string, mode = 'navigate'): Promise<Response | undefined> {
+  async function request(path: string, mode = 'navigate', headers: Record<string, string> = {}): Promise<Response | undefined> {
     let responded: Promise<Response> | undefined;
     const waits: Promise<unknown>[] = [];
     listeners.get('fetch')!({
-      request: { url: `http://127.0.0.1:7777${path}`, method: 'GET', mode },
+      request: { url: `http://127.0.0.1:7777${path}`, method: 'GET', mode, headers: new Headers(headers) },
       respondWith: (p: Promise<Response>) => { responded = p; },
       waitUntil: (p: Promise<unknown>) => void waits.push(p),
     });
@@ -117,6 +117,19 @@ describe('the offline page', () => {
     const body = await res!.text();
     assert.match(body, /<h1 class="hero">The dashboard isn’t answering<\/h1>/);
     assert.match(body, /<link rel="stylesheet" href="\/static\/dashboard.css">/);
+  });
+
+  test('Today fetched by the router to swap it in is kept too; other fetches are not', async () => {
+    let online = true;
+    const sw = runWorker(async (url) => (online ? page(`<p>${new URL(url).pathname}${new URL(url).search}</p>`) : down()));
+    // A plain fetch of Today (not the router's) is left alone.
+    assert.equal(await sw.request('/', 'cors'), undefined);
+    assert.equal(await sw.request('/spend', 'cors', { 'x-tt-swap': '1' }), undefined, 'only Today is the worker’s');
+    const live = await sw.request('/', 'cors', { 'x-tt-swap': '1' });
+    assert.equal(await live!.text(), '<!doctype html><html><body><main id="main"><p>/</p></main></body></html>');
+    online = false;
+    const body = await (await sw.request('/'))!.text();
+    assert.match(body, /Offline: this is Today as it stood at \d\d:\d\d\..*<p>\/<\/p>/);
   });
 
   test('API calls are never answered from a cache', async () => {

@@ -65,6 +65,7 @@ import { buildBudget } from './data/budget.js';
 import { buildDayTrail } from './data/day-trail.js';
 import { buildTodayFigures } from './data/today-figures.js';
 import { serviceWorkerJs } from './sw.js';
+import { STATIC_CACHE_CONTROL, etagFor, matchesEtag } from './lib/etag.js';
 import {
   TOKEN_HEADER,
   TOKEN_QUERY,
@@ -915,9 +916,18 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     }
   });
 
-  app.get('/static/tokens.css', async (_req, reply) => {
+  // Styles and scripts: answered with a 304 when the browser already has them.
+  const sendStatic = (req: FastifyRequest, reply: FastifyReply, body: Buffer | string): FastifyReply | Buffer | string => {
+    const etag = etagFor(body);
+    reply.header('etag', etag);
+    reply.header('cache-control', STATIC_CACHE_CONTROL);
+    if (matchesEtag(req.headers['if-none-match'], etag)) return reply.code(304).send();
+    return body;
+  };
+
+  app.get('/static/tokens.css', async (req, reply) => {
     reply.type('text/css; charset=utf-8');
-    return tokensCss();
+    return sendStatic(req, reply, tokensCss());
   });
 
   app.get('/static/:name', async (req, reply) => {
@@ -937,7 +947,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     else if (name.endsWith('.js')) reply.type('application/javascript; charset=utf-8');
     else if (name.endsWith('.png')) reply.type('image/png');
     else if (name.endsWith('.svg')) reply.type('image/svg+xml');
-    return data;
+    return sendStatic(req, reply, data);
   });
 
   return app;

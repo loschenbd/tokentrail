@@ -17,8 +17,9 @@ import {
   type TurnChartPayload,
   type TurnLayout,
 } from '../ui/turn-chart-svg.js';
+import { go, onPage } from './page.js';
 
-function main(): void {
+function main(): (() => void) | void {
   const node = document.getElementById('turn-chart');
   const dataNode = document.getElementById('turn-chart-data');
   const card = document.getElementById('turn-chart-card');
@@ -132,7 +133,7 @@ function main(): void {
     const i = turnAt(lay, xOf(e));
     if (i < 0) return;
     // A tap shows the card with its link; a click goes straight to the calls.
-    if (lastPointer === 'mouse') window.location.href = hrefOf(i);
+    if (lastPointer === 'mouse') go(hrefOf(i));
     else choose(i, 'pinned');
   });
 
@@ -142,6 +143,9 @@ function main(): void {
   wrap.setAttribute('aria-describedby', 'tc-keys');
   document.querySelectorAll<HTMLElement>('.tc-js').forEach((el) => { el.hidden = false; });
 
+  // J and K work from anywhere on the page, so they listen on the document,
+  // and stop with the page.
+  const stop = new AbortController();
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target instanceof HTMLElement ? e.target : null;
@@ -152,18 +156,19 @@ function main(): void {
     else if (key === 'k' || key === 'K' || (inChart && key === 'ArrowLeft')) step(-1);
     else if (inChart && key === 'Home') { sel = -1; step(1); }
     else if (inChart && key === 'End') { sel = -1; step(-1); }
-    else if (inChart && key === 'Enter' && sel >= 0) window.location.href = hrefOf(sel);
+    else if (inChart && key === 'Enter' && sel >= 0) go(hrefOf(sel));
     else if (key === 'Escape' && sel >= 0 && (inChart || mode === 'pinned')) choose(-1, 'hover');
     else return;
     e.preventDefault();
-  });
+  }, { signal: stop.signal });
 
   draw();
   let frame = 0;
   window.addEventListener('resize', () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(draw);
-  });
+  }, { signal: stop.signal });
+  return () => { cancelAnimationFrame(frame); stop.abort(); };
 }
 
-main();
+onPage(main);

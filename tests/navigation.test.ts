@@ -117,6 +117,25 @@ describe('dashboard navigation over the demo ledger', () => {
     }
   });
 
+  // The router (client/router.ts) swaps a page in only when it names the
+  // shell on screen and runs no script of its own inside <main>: a script
+  // there would not run when swapped in, so the router loads it in full.
+  test('every page can be swapped in: it names its shell, and runs no inline script in main', () => {
+    const shells = new Set<string>();
+    for (const [path, page] of html) {
+      const shell = page.match(/<meta name="tt-shell" content="([^"]+)">/);
+      assert.ok(shell, `${path}: no tt-shell meta`);
+      shells.add(shell[1]!);
+      const main = page.slice(page.indexOf('<main id="main">'), page.indexOf('</main>'));
+      for (const s of main.matchAll(/<script\b([^>]*)>/g)) {
+        const attrs = s[1]!;
+        assert.ok(/\ssrc=/.test(attrs) || /type="application\/json"/.test(attrs), `${path}: inline script in main: <script${attrs}>`);
+      }
+      assert.doesNotMatch(page, /onchange="this\.form\.submit\(\)"/, `${path}: form.submit() skips the submit event; use requestSubmit`);
+    }
+    assert.equal(shells.size, 1, `pages name different shells: ${[...shells].join(', ')}`);
+  });
+
   test('deeper pages carry a breadcrumb from Spend to themselves', () => {
     const deep = [...html].filter(([path]) => DEEP.test(path));
     assert.ok(deep.length > 10);

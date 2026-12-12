@@ -9,11 +9,12 @@ import { html, raw, type SafeHtml } from '../ui/html.js';
 import { DELTA_FLOOR_DAYS, DELTA_FLOOR_USD } from './entity.js';
 import { receiptLink, usd } from './receipt.js';
 import { prTable, rangeLabel, spendHref } from './spend.js';
-import { featuresSheet, fold, kindsSheet, modelsSheet, outcomeMini, type SheetPeriod } from './what-it-built.js';
+import { featuresSheet, fold, kindsSheet, modelsSheet, outcomeMini, sheetSet, sheetStripAttrs, type SheetPeriod } from './what-it-built.js';
 
 // The foot of Spend: the window's spend cut five ways, as folder tabs
 // (?by=…#breakdown) so the page works without script and a cut can be
-// bookmarked. Projects are small multiples: each one's spend by day on one
+// bookmarked. Every sheet is drawn, so with script a tab switches with no
+// request. Projects are small multiples: each one's spend by day on one
 // shared scale, what it built, and how it compares with the days before.
 
 const TAB_TEXT: Record<SpendTab, string> = {
@@ -69,7 +70,7 @@ export function renderSpendBreakdown(v: BreakdownView): SafeHtml {
   return html`<section class="built spend-breakdown" id="breakdown" aria-labelledby="bd-h">
   ${head}
   ${renderTabs(v)}
-  <div class="fsheet">${renderSheet(v)}</div>
+  ${sheetSet(SPEND_TABS, v.by, (t) => renderSheet(v, t))}
 </section>`;
 }
 
@@ -86,9 +87,9 @@ function renderTabs(v: BreakdownView): SafeHtml {
     const on = t === v.by;
     const n = count[t];
     const href = `${spendHref({ window: v.window, scope: v.scope, month: v.month, by: t })}#breakdown`;
-    return html`<a class="ftab" href="${href}"${on ? raw(' aria-current="page"') : ''}>${TAB_TEXT[t]}${n !== null ? html` <span class="n">${n}</span>` : ''}</a>`;
+    return html`<a class="ftab" href="${href}" data-sheet="${t}"${on ? raw(' aria-current="page"') : ''}>${TAB_TEXT[t]}${n !== null ? html` <span class="n">${n}</span>` : ''}</a>`;
   });
-  return html`<nav class="ftabs" aria-label="Break the window's spend down by"><div class="ftabs-strip">${tabs}</div><span class="ftabs-note">Sorted by cost</span></nav>`;
+  return html`<nav class="ftabs" aria-label="Break the window's spend down by"${sheetStripAttrs('by', SPEND_TABS[0])}><div class="ftabs-strip">${tabs}</div><span class="ftabs-note">Sorted by cost</span></nav>`;
 }
 
 /** The receipt pages' query for the window's days, or null when a receipt wouldn't show the same figure. */
@@ -101,9 +102,9 @@ function period(v: BreakdownView): SheetPeriod {
   return { possessive: "The window's", noun: 'the window', receipt: receiptQuery(v), rows: FEATURE_ROWS };
 }
 
-function renderSheet(v: BreakdownView): SafeHtml {
+function renderSheet(v: BreakdownView, by: SpendTab): SafeHtml {
   const b = v.vm.built!;
-  switch (v.by) {
+  switch (by) {
     case 'projects':
       return projectsSheet(v);
     case 'features':

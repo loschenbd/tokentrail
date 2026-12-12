@@ -1,12 +1,15 @@
 // Every dashboard page: links that carry the window, receipts, the feature
 // activity chart, tooltips, Running now, the theme control and anomaly
-// actions. Page-specific bundles (session-trail, settings, trail-map) load
-// after this one.
+// actions, and the router that swaps pages in without loading them.
+// Page-specific bundles (session-trail, settings, trail-map) load after this
+// one, and start (and stop) on each page through page.ts.
 import { featureChartSvg, featureDaysHtml, featureLegendHtml, isFeatureChart } from '../ui/feature-activity-svg.js';
 import { escapeHtml } from '../ui/html.js';
 import { initChartTips } from './chart-tip.js';
+import { go, onPage, reloadPage, startPage } from './page.js';
 import { liftDomBands } from './palette.js';
 import type { FeatureActivityPayload } from './payload-types.js';
+import { followLink, startRouter } from './router.js';
 import { cacheTip, type CacheTipInput } from '../ui/cache-tip.js';
 
 function main(): void {
@@ -15,11 +18,12 @@ function main(): void {
   // Keep the chosen window (?days=) when following a link to a feature or a
   // project; without it a 90-day view's links opened 30-day pages, and an
   // older feature looked missing. Rewritten at click time so links drawn
-  // later (chart tooltips) carry it too.
-  const windowDays = new URLSearchParams(location.search).get('days');
+  // later (chart tooltips) carry it too, and read from the address then,
+  // since the router changes it without loading a page.
   function withWindow(href: string): string;
   function withWindow(href: string | null): string | null;
   function withWindow(href: string | null): string | null {
+    const windowDays = new URLSearchParams(location.search).get('days');
     if (!windowDays || !href) return href;
     let url: URL;
     try { url = new URL(href, location.origin); } catch (e) { return href; }
@@ -27,7 +31,7 @@ function main(): void {
     url.searchParams.set('days', windowDays);
     return url.pathname + url.search + url.hash;
   }
-  function carryWindow(e: MouseEvent): void {
+  function carryWindow(e: Event): void {
     const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
     if (!a) return;
     const href = a.getAttribute('href');
@@ -36,6 +40,9 @@ function main(): void {
   }
   document.addEventListener('click', carryWindow, true);
   document.addEventListener('auxclick', carryWindow, true);
+  // Before the router fetches a link ahead, so what it fetched is what the click opens.
+  document.addEventListener('mouseover', carryWindow, { capture: true, passive: true });
+  document.addEventListener('touchstart', carryWindow, { capture: true, passive: true });
 
   // Costs open their receipts. A cost inside a row that is itself a link is a
   // span (links can't nest), routed here. Either way the row's own handlers
@@ -45,13 +52,15 @@ function main(): void {
     if (!href) return;
     e.preventDefault();
     if (e.metaKey || e.ctrlKey) window.open(href, '_blank', 'noopener');
-    else window.location.href = href;
+    else go(href);
   }
   document.addEventListener('click', (e) => {
     const el = e.target instanceof Element ? e.target.closest('[data-receipt]') : null;
     if (!el) return;
     e.stopPropagation();
-    if (el.tagName !== 'A') openReceipt(e, el);
+    // The click stops here, so a cost that is a link is routed from here too.
+    if (el instanceof HTMLAnchorElement) followLink(e, el);
+    else openReceipt(e, el);
   }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -66,7 +75,7 @@ function main(): void {
   // server already drew one; the chart is drawn again at the element's real
   // width, and again whenever that width changes. Its marks carry data-tip,
   // so chart-tip.ts shows them on hover, tap and the arrow keys.
-  function renderFeatureActivity(): void {
+  function renderFeatureActivity(): (() => void) | void {
     const node = document.getElementById('feature-activity');
     const dataNode = document.getElementById('feature-activity-data');
     if (!node || !dataNode) return;
@@ -74,15 +83,15 @@ function main(): void {
     try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
     if (!payload || !Array.isArray(payload.dailySeries)) return;
     const p: FeatureActivityPayload = { ...payload, events: Array.isArray(payload.events) ? payload.events : [] };
-    if (isFeatureChart(p)) renderFeatureChart(node, p);
-    else renderFeatureDaysList(node, p);
+    if (isFeatureChart(p)) return renderFeatureChart(node, p);
+    renderFeatureDaysList(node, p);
   }
 
   function renderFeatureDaysList(node: HTMLElement, p: FeatureActivityPayload): void {
     node.innerHTML = featureDaysHtml(p);
   }
 
-  function renderFeatureChart(node: HTMLElement, p: FeatureActivityPayload): void {
+  function renderFeatureChart(node: HTMLElement, p: FeatureActivityPayload): () => void {
     let drawnAt = 0;
     const draw = () => {
       const w = Math.round(node.getBoundingClientRect().width);
@@ -92,10 +101,12 @@ function main(): void {
     };
     draw();
     let frame = 0;
+    const stop = new AbortController();
     window.addEventListener('resize', () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(draw);
-    });
+    }, { signal: stop.signal });
+    return () => { cancelAnimationFrame(frame); stop.abort(); };
   }
 
   // Position a body-appended fixed tip near its target rect: centered
@@ -161,6 +172,8 @@ function main(): void {
     if (whyOpen === el) hideWhy(); else showWhy(el);
   });
   window.addEventListener('scroll', hideWhy, { passive: true });
+  // The marker it points at is about to go with the page.
+  document.addEventListener('tt:beforeswap', hideWhy);
 
   // Text and attribute escaping (ui/html.ts); takes numbers too.
   function esc(s: unknown): string {
@@ -223,7 +236,8 @@ function main(): void {
         const s = d.summary || {};
         status.innerHTML = `Retried ${d.retriedSessions || 0}, relabeled ${s.sessionsRelabeled || 0} sessions (${s.eventsRelabeled || 0} events). Reloading…`;
         evt.close();
-        setTimeout(() => location.reload(), 800);
+        // Only if the reader is still on the page that asked.
+        setTimeout(() => { if (btn.isConnected) reloadPage(); }, 800);
       });
       // The server sends its own 'error' events with a message; a dropped or
       // refused connection fires a plain Event with no data.
@@ -251,8 +265,10 @@ function main(): void {
     wireInferMainlineCta(btn, status);
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
-    renderFeatureActivity();
+  // Each page: its folds, rows, charts and Running now. These run again for
+  // every page the router swaps in, and what they start stops with the page.
+  onPage(() => {
+    const stopChart = renderFeatureActivity();
 
     // Generic expand/collapse for any folded tail (features list, branch table).
     document.querySelectorAll('[data-tail-toggle]').forEach((btn) => {
@@ -273,13 +289,16 @@ function main(): void {
     setupRowExpanders();
     setupClusterJumps();
     wireProjectUnattCta();
-    liftDomBands();   // after all swatch/sub-bar rendering; lifts hues on dark
-    startRunningNow();
+    wireThemeControl();
+    const stopRunning = startRunningNow();
+    return () => { stopChart?.(); stopRunning?.(); };
   });
+  // After every page script has drawn: lifts the hues of swatches and sub-bars on dark.
+  onPage(liftDomBands, { last: true });
 
   // "Running now": tick each cache countdown every second, and fetch the card
   // again each minute so sessions that start or stop show up without a reload.
-  function startRunningNow(): void {
+  function startRunningNow(): (() => void) | void {
     const found = document.getElementById('running-slot');
     if (!found) return;
     const slot: HTMLElement = found;
@@ -321,8 +340,8 @@ function main(): void {
       });
     }
     tick();
-    setInterval(tick, 1000);
-    setInterval(function () {
+    const ticker = setInterval(tick, 1000);
+    const refresher = setInterval(function () {
       if (document.hidden) return;
       // A tip open on one of the bars would lose its mark to the new card:
       // wait for it to close (the ticker keeps the bars right meanwhile).
@@ -334,12 +353,14 @@ function main(): void {
           // Keep the keyboard on a bar when one had focus: the same place in the list.
           const tracks = () => Array.from(slot.querySelectorAll<HTMLElement>('.rn-track'));
           const at = tracks().findIndex((t) => t === document.activeElement);
+          if (!slot.isConnected) return;   // the page has gone meanwhile
           slot.innerHTML = html;
           tick();
           if (at >= 0) { const next = tracks(); next[Math.min(at, next.length - 1)]?.focus(); }
         })
         .catch(function () { /* keep the last card */ });
     }, 60000);
+    return () => { clearInterval(ticker); clearInterval(refresher); };
   }
 
   // Theme preference. Stored in localStorage as 'system' | 'light' | 'dark'.
@@ -359,7 +380,7 @@ function main(): void {
 
   // Wire the Settings appearance radios (present only on /settings): reflect the
   // stored preference and apply changes live.
-  (function wireThemeControl() {
+  function wireThemeControl(): void {
     const radios = document.querySelectorAll<HTMLInputElement>('input[name="theme-pref"]');
     if (!radios.length) return;
     let stored = 'system';
@@ -369,7 +390,7 @@ function main(): void {
       r.checked = r.value === stored;
       r.addEventListener('change', () => { if (r.checked) applyTheme(r.value); });
     });
-  })();
+  }
 
   // In 'system' mode a live OS light/dark flip recolors the CSS on its own, but
   // a canvas chart bakes its colours, so rebuild it when the OS theme changes.
@@ -421,7 +442,7 @@ function main(): void {
         setTimeout(function () { row.remove(); }, 200);
         return;
       }
-      location.reload();
+      reloadPage();
     } catch (err) {
       btn.disabled = false;
       // Inline ephemeral error message next to the button. Guard against a
@@ -438,6 +459,9 @@ function main(): void {
       }
     }
   });
+
+  startPage();
+  startRouter();
 }
 
 main();

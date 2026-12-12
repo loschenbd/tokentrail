@@ -19,7 +19,8 @@ import { prReceiptHref, receiptLink, tokens, usd } from './receipt.js';
 // outcome (shipped, in flight, exploring, main & unplaced), then folder tabs
 // that cut the same dollars by feature, project, model and token kind. The
 // tabs are links (?by=…#built), so the page works without script and a cut
-// can be bookmarked.
+// can be bookmarked; every sheet is drawn, so with script a tab switches
+// with no request.
 
 export type BuiltView = {
   built: WhatItBuilt;
@@ -84,8 +85,23 @@ export function renderWhatItBuilt(v: BuiltView): string {
     ${renderFlow(b, v.prs)}
   </div>
   ${renderTabs(b, v.by)}
-  <div class="fsheet">${renderSheet(v)}</div>
+  ${sheetSet(BUILT_TABS, v.by, (t) => renderSheet(v, t))}
 </section>`.value;
+}
+
+/**
+ * Every sheet of a set of folder tabs, with only the chosen one shown. The
+ * tabs stay links (?by=…), so without script each one loads its page; with
+ * it, the router shows the sheet on the spot, with no request
+ * (client/router.ts). Sheets carry no ids, so drawing them all is safe.
+ */
+export function sheetSet<T extends string>(tabs: readonly T[], on: T, draw: (t: T) => SafeHtml): SafeHtml {
+  return html`${tabs.map((t) => html`<div class="fsheet" data-sheet-for="${t}"${raw(t === on ? '' : ' hidden')}>${draw(t)}</div>`)}`;
+}
+
+/** What the router needs on a tab strip to keep the shown tab in the page's other links. */
+export function sheetStripAttrs(param: string, fallback: string): SafeHtml {
+  return raw(` data-sheet-param="${param}" data-sheet-default="${fallback}"`);
 }
 
 // --- The outcome bar --------------------------------------------------------
@@ -171,15 +187,15 @@ function renderTabs(b: WhatItBuilt, by: BuiltTab): SafeHtml {
   const tabs = BUILT_TABS.map((t) => {
     const on = t === by;
     const n = count[t];
-    return html`<a class="ftab" href="?by=${t}#built"${on ? raw(' aria-current="page"') : ''}>${TAB_TEXT[t]}${n !== null ? html` <span class="n">${n}</span>` : ''}</a>`;
+    return html`<a class="ftab" href="?by=${t}#built" data-sheet="${t}"${on ? raw(' aria-current="page"') : ''}>${TAB_TEXT[t]}${n !== null ? html` <span class="n">${n}</span>` : ''}</a>`;
   });
-  return html`<nav class="ftabs" aria-label="Break today's spend down by"><div class="ftabs-strip">${tabs}</div><span class="ftabs-note">Sorted by cost</span></nav>`;
+  return html`<nav class="ftabs" aria-label="Break today's spend down by"${sheetStripAttrs('by', BUILT_TABS[0])}><div class="ftabs-strip">${tabs}</div><span class="ftabs-note">Sorted by cost</span></nav>`;
 }
 
 // --- Sheets -----------------------------------------------------------------
 
-function renderSheet(v: BuiltView): SafeHtml {
-  switch (v.by) {
+function renderSheet(v: BuiltView, by: BuiltTab): SafeHtml {
+  switch (by) {
     case 'features':
       return featuresSheet(v);
     case 'projects':

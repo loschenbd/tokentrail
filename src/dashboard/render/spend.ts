@@ -13,9 +13,11 @@ import {
 import { SPEND_TABS, type SpendTab } from '../data/spend-breakdown.js';
 import type { PrStripVM, StripPr, StripRow } from '../data/spend-prs.js';
 import type { SourceScope } from '../data/scoped-rollup.js';
+import { tipAttr, type ChartTip } from '../ui/chart-tip.js';
 import { money } from '../ui/day-trail-svg.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
 import { monthTrailSvg, near, nearRange } from '../ui/month-trail-svg.js';
+import { STRIP_WIDTHS, axisShown, labelAnchor, labelSpan, placeRow, textPx, type Anchor, type StripFit } from '../ui/pr-strip-layout.js';
 import { DELTA_FLOOR_USD } from './entity.js';
 import { prReceiptHref } from './receipt.js';
 
@@ -262,7 +264,23 @@ function amount(usd: number): SafeHtml {
   return html`<b><span class="cal-full">${dollars(usd)}</span><span class="cal-short" aria-hidden="true">${short}</span></b>`;
 }
 
-function dayCell(d: CalendarDay | null): SafeHtml {
+type DayLinks = { scope: SourceScope; thisYear: string; by?: SpendTab | null };
+
+/** A day's tip: its date, what it cost, what merged, and Spend for that one day. */
+function dayTip(d: CalendarDay, o: DayLinks): ChartTip {
+  const date = new Date(`${d.date}T12:00:00Z`);
+  const weekday = WEEKDAYS[(date.getUTCDay() + 6) % 7]!;
+  const rows: Array<[string, string]> = [[money(d.usd ?? 0), d.today ? 'so far today' : 'spent']];
+  if (d.merged > 0) rows.push([d.merged.toLocaleString('en-US'), d.merged === 1 ? 'PR merged' : 'PRs merged']);
+  return {
+    h: `${weekday} ${d.day} ${monthName(d.date.slice(0, 7), d.date.slice(0, 4) !== o.thisYear)}${d.today ? ', today' : ''}`,
+    rows,
+    href: spendHref({ window: { kind: 'range', from: d.date, to: d.date }, scope: o.scope, by: o.by }),
+    go: 'Open the day',
+  };
+}
+
+function dayCell(d: CalendarDay | null, o: DayLinks): SafeHtml {
   if (!d) return html`<td role="cell" class="cal-out"></td>`;
   const merged = d.merged > 0 ? html`<span class="cal-m" aria-hidden="true">${marks(d.merged)}</span>` : null;
   const said = [d.merged > 0 ? `${d.merged} PR${d.merged === 1 ? '' : 's'} merged` : '', d.today ? 'today' : ''].filter(Boolean).join(', ');
@@ -270,7 +288,9 @@ function dayCell(d: CalendarDay | null): SafeHtml {
   const today = raw(d.today ? ' aria-current="date"' : '');
   if (d.usd === null) return html`<td role="cell" class="cal-day cal-ahead"${today}><span class="cal-n">${d.day}</span>${merged}${sr}</td>`;
   const spent = d.usd > 0 ? amount(d.usd) : html`<b><span aria-hidden="true">—</span><span class="sr-only">nothing spent</span></b>`;
-  return html`<td role="cell" class="cal-day" data-level="${d.level}"${today}><span class="cal-n">${d.day}</span>${merged}${spent}${sr}</td>`;
+  // The calendar is a chart: each day so far says itself when pointed at, and opens that day.
+  const tip = dayTip(d, o);
+  return html`<td role="cell" class="cal-day" data-level="${d.level}"${today}${raw(tipAttr(tip))} data-href="${tip.href}"><span class="cal-n">${d.day}</span>${merged}${spent}${sr}</td>`;
 }
 
 function weekCell(w: CalendarWeek): SafeHtml {
@@ -356,7 +376,7 @@ export function renderMonthTrail(t: MonthTrailVM, o: { thisYear: string; budgetN
   else notes.push(html`<a href="/settings#budget">Set a monthly budget</a>`);
   return html`<section class="card month-trail-card" id="month-trail" aria-labelledby="mt-h">
   <div class="cal-head"><h2 class="label" id="mt-h">${name}’s trail</h2>${aside}</div>
-  <div class="month-trail">${raw(monthTrailSvg(t, { label: monthTrailLabel(t), monthName: monthName(t.month) }))}</div>
+  <div class="month-trail" data-chart role="group" aria-label="${name}’s trail">${raw(monthTrailSvg(t, { label: monthTrailLabel(t), monthName: monthName(t.month) }))}</div>
   <p class="b-note">${notes.map((n, i) => html`${i > 0 ? ' ' : ''}${n}`)}</p>
 </section>`;
 }
@@ -423,9 +443,131 @@ export function stripScale(values: readonly number[]): { pos: (v: number) => num
   return { pos, ticks };
 }
 
-// Dots that would sit on each other step up and down a lane.
-const LANES = [0, -11, 11, -22, 22];
-const LANE_GAP = 0.025;
+/** A tip lists this many PRs of a bar, then says how many more. */
+const BAR_TIP_ROWS = 8;
+/** The tallest bar: the busiest band of cost in any row drawn as bars. */
+const BAR_MAX_PX = 56;
+
+function clip(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+}
+
+/** A PR's tip: what it is, what it cost, when it merged, how the cost per PR takes it, and its page. */
+function prTip(p: StripPr, survivalDays: number): ChartTip {
+  return {
+    h: `${prName(p)}${p.title ? ` · ${clip(p.title, 60)}` : ''}`,
+    rows: [[money(p.usd!), 'to make, estimated'], [shortDate(p.mergedOn), 'merged']],
+    note: p.row === 'counted' ? 'Counted in the cost per PR' : standingText(p, survivalDays),
+    href: prReceiptHref(p.repo, p.number),
+    go: 'Open the PR',
+  };
+}
+
+/** A bar's tip: how many PRs, the costs they span, and the dearest of them. `ps` is dearest first. */
+function barTip(ps: StripPr[], survivalDays: number): ChartTip {
+  if (ps.length === 1) return prTip(ps[0]!, survivalDays);
+  const lo = money(ps[ps.length - 1]!.usd!);
+  const hi = money(ps[0]!.usd!);
+  return {
+    h: `${ps.length} PRs, ${lo === hi ? `all ${lo}` : `${lo}–${hi}`}`,
+    rows: ps.slice(0, BAR_TIP_ROWS).map((p) => [money(p.usd!), clip(`${prName(p)}${p.title ? ` ${p.title}` : ''}`, 40)] as [string, string]),
+    ...(ps.length > BAR_TIP_ROWS ? { note: `+${ps.length - BAR_TIP_ROWS} more in the table below` } : {}),
+  };
+}
+
+type StripLabel = { text: string; p: number; anchor: Anchor; band: 'top' | 'bot' };
+
+/**
+ * The strip as one layout draws it, for tracks at least STRIP_WIDTHS[fit]
+ * wide: a row per standing, each PR a dot (or, where they crowd, counted in
+ * bars), the median and the dearest PR labelled where they fit, the axis.
+ */
+function stripFit(fit: StripFit, s: PrStripVM, priced: StripPr[], scale: ReturnType<typeof stripScale>): SafeHtml {
+  const W = STRIP_WIDTHS[fit];
+  const { pos, ticks } = scale;
+  const c = s.cost;
+  const top = priced[0]!;
+  const rows = STRIP_ROWS.map(({ row, name }) => {
+    const prs = priced.filter((p) => p.row === row).sort((a, b) => a.usd! - b.usd!);
+    return prs.length === 0 && row !== 'counted' ? null : { row, name, prs, marks: placeRow(prs.map((p) => pos(p.usd!)), W) };
+  }).filter((r) => r !== null);
+  // One height for a bar's count in every row, so rows compare.
+  const most = Math.max(1, ...rows.flatMap((r) => (r.marks.kind === 'bars' ? r.marks.bins.map((b) => b.members.length) : [])));
+  const dotted: StripPr[] = [];
+
+  const drawn = rows.map(({ row, name, prs, marks }) => {
+    const sub =
+      row === 'counted'
+        ? prs.length === 0
+          ? 'none yet'
+          : prs.length === 1
+            ? `1 PR · ${dollars(prs[0]!.usd!)}`
+            : `${prs.length} PRs · median ${dollars(c.medianUsd ?? 0)}`
+        : row === 'settling'
+          ? `${prs.length} merged in the last ${c.survivalDays} days`
+          : `${prs.length} reverted, or a revert`;
+    // Labels above the dots, or below when that's taken: the median first,
+    // then the dearest PR; each only where it fits inside the track.
+    const labels: StripLabel[] = [];
+    const place = (text: string, p: number, bands: Array<'top' | 'bot'>) => {
+      const anchor = labelAnchor(p, textPx(text), W);
+      if (!anchor) return;
+      const span = labelSpan(p, textPx(text), anchor, W);
+      const band = bands.find((b) => !labels.some((l) => {
+        const o = labelSpan(l.p, textPx(l.text), l.anchor, W);
+        return l.band === b && span.l < o.r + 6 && o.l < span.r + 6;
+      }));
+      if (band) labels.push({ text, p, anchor, band });
+    };
+    const withMedian = row === 'counted' && prs.length > 1 && c.medianUsd !== null;
+    if (withMedian) place('median', pos(c.medianUsd!), ['top']);
+    if (top.row === row) place(`${prName(top)} · ${dollars(top.usd!)}`, pos(top.usd!), ['top', 'bot']);
+
+    let markHtml: SafeHtml[];
+    if (marks.kind === 'dots') {
+      markHtml = marks.dots.map(({ i, p, dy }) => {
+        const pr = prs[i]!;
+        dotted.push(pr);
+        const href = prReceiptHref(pr.repo, pr.number);
+        return html`<i class="prs-dot"${raw(tipAttr(prTip(pr, c.survivalDays)))} data-href="${href}" style="${`--p:${p.toFixed(4)};--dy:${dy}px;--c:${colorOf(pr)}`}"></i>`;
+      });
+    } else {
+      markHtml = marks.bins.map((b) => {
+        const members = b.members.map((i) => prs[i]!).sort((x, y) => y.usd! - x.usd!);
+        const h = Math.max(2, Math.round((members.length / most) * BAR_MAX_PX * 10) / 10);
+        const href = members.length === 1 ? html` data-href="${prReceiptHref(members[0]!.repo, members[0]!.number)}"` : null;
+        return html`<i class="prs-bar"${raw(tipAttr(barTip(members, c.survivalDays)))}${href} style="${`--p:${b.p.toFixed(4)};--w:${b.w.toFixed(4)};--h:${h}px`}"></i>`;
+      });
+    }
+    const median = withMedian ? html`<i class="prs-med" style="${`--p:${pos(c.medianUsd!).toFixed(4)}`}"></i>` : null;
+    const cls = ['prs-track', prs.length === 0 ? 'prs-none' : '', labels.some((l) => l.band === 'top') ? 'has-top' : '', labels.some((l) => l.band === 'bot') ? 'has-bot' : ''].filter(Boolean).join(' ');
+    const track = html`<div class="${cls}" aria-hidden="true">${ticks.map((t) => html`<i class="prs-tick" style="${`--p:${pos(t).toFixed(4)}`}"></i>`)}${median}${markHtml}${labels.map(
+      (l) => html`<span class="prs-lbl" data-anchor="${l.anchor}" data-band="${l.band}" style="${`--p:${l.p.toFixed(4)}`}">${l.text}</span>`
+    )}</div>`;
+    return html`<div class="prs-row" data-row="${row}"><div class="prs-rl"><b>${name}</b><span>${sub}</span></div>${track}</div>`;
+  });
+
+  const shown = axisShown(ticks.map((t) => pos(t)), ticks.map((t) => textPx(money(t))), W);
+  const axis = html`<div class="prs-row prs-axis" aria-hidden="true"><div class="prs-rl"></div><div class="prs-track">${ticks.map((t, i) =>
+    shown[i] ? html`<span style="${`--p:${pos(t).toFixed(4)}`}">${money(t)}</span>` : null
+  )}</div></div>`;
+  const usds = priced.map((p) => p.usd!);
+  const said = priced.length === 1
+    ? `What each PR cost: 1 PR, ${dollars(usds[0]!)}`
+    : `What each PR cost: ${priced.length} PRs from ${dollars(Math.min(...usds))} to ${dollars(Math.max(...usds))}, on a log scale`;
+
+  // The legend names the projects drawn as dots: bars have no one colour.
+  const seen = new Map<string, StripPr>();
+  for (const p of dotted) if (!seen.has(p.project.key)) seen.set(p.project.key, p);
+  const keyed = [...seen.values()].sort((a, b) => (a.project.slot ?? 99) - (b.project.slot ?? 99) || a.project.name.localeCompare(b.project.name));
+  const legend = keyed.length
+    ? html`<ul class="legend prs-legend" aria-hidden="true">${keyed.map((p) => html`<li><span class="sw" style="${`--c:${colorOf(p)}`}"></span>${p.project.name}</li>`)}</ul>`
+    : null;
+  const barsNote = rows.some((r) => r.marks.kind === 'bars')
+    ? html`<p class="b-note">Where PRs are too many to draw one by one, a bar counts the PRs at about that cost: the taller, the more.</p>`
+    : null;
+  return html`<div class="prs-fit" data-fit="${fit}"><div class="prs-strip" data-chart role="group" aria-label="${said}">${drawn}${axis}</div>${legend}${barsNote}</div>`;
+}
 
 export function renderPrStrip(s: PrStripVM, o: { scope: SourceScope; thisYear?: string }): SafeHtml | null {
   if (!s.anyPrs) return null;
@@ -440,46 +582,9 @@ export function renderPrStrip(s: PrStripVM, o: { scope: SourceScope; thisYear?: 
   const parts: SafeHtml[] = [];
 
   if (priced.length > 0) {
-    const { pos, ticks } = stripScale(priced.map((p) => p.usd!));
-    const top = priced[0]!;
-    const rows = STRIP_ROWS.map(({ row, name }) => {
-      const dots = priced.filter((p) => p.row === row).sort((a, b) => a.usd! - b.usd!);
-      if (dots.length === 0 && row !== 'counted') return null;
-      const sub =
-        row === 'counted'
-          ? dots.length === 0
-            ? 'none yet'
-            : dots.length === 1
-              ? `1 PR · ${dollars(dots[0]!.usd!)}`
-              : `${dots.length} PRs · median ${dollars(c.medianUsd ?? 0)}`
-          : row === 'settling'
-            ? `${dots.length} merged in the last ${c.survivalDays} days`
-            : `${dots.length} reverted, or a revert`;
-      const last = LANES.map(() => -1);
-      const marks = dots.map((p) => {
-        const x = pos(p.usd!);
-        let lane = last.findIndex((l) => x - l >= LANE_GAP);
-        if (lane < 0) lane = last.indexOf(Math.min(...last));
-        last[lane] = x;
-        const said = `${prName(p)} · ${dollars(p.usd!)}${p.title ? ` · ${p.title}` : ''}`;
-        return html`<a class="prs-dot" href="${prReceiptHref(p.repo, p.number)}" tabindex="-1" title="${said}" style="${`--p:${x.toFixed(4)};--dy:${LANES[lane]}px;--c:${colorOf(p)}`}"></a>`;
-      });
-      const median = row === 'counted' && dots.length > 1 && c.medianUsd !== null ? html`<i class="prs-med" style="${`--p:${pos(c.medianUsd).toFixed(4)}`}"><span>median</span></i>` : null;
-      const xTop = pos(top.usd!);
-      const label =
-        top.row === row
-          ? html`<span class="prs-lbl" data-anchor="${xTop > 0.75 ? 'end' : xTop < 0.25 ? 'start' : 'mid'}" style="${`--p:${xTop.toFixed(4)}`}">${prName(top)} · ${dollars(top.usd!)}</span>`
-          : null;
-      const track = html`<div class="prs-track${dots.length === 0 ? ' prs-none' : ''}">${ticks.map((t) => html`<i class="prs-tick" style="${`--p:${pos(t).toFixed(4)}`}"></i>`)}${median}${marks}${label}</div>`;
-      return html`<div class="prs-row" data-row="${row}"><div class="prs-rl"><b>${name}</b><span>${sub}</span></div>${track}</div>`;
-    });
-    const axis = html`<div class="prs-row prs-axis"><div class="prs-rl"></div><div class="prs-track">${ticks.map((t) => html`<span style="${`--p:${pos(t).toFixed(4)}`}">${money(t)}</span>`)}</div></div>`;
-    parts.push(html`<div class="prs-strip" aria-hidden="true">${rows}${axis}</div>`);
-
-    const seen = new Map<string, StripPr>();
-    for (const p of priced) if (!seen.has(p.project.key)) seen.set(p.project.key, p);
-    const legend = [...seen.values()].sort((a, b) => (a.project.slot ?? 99) - (b.project.slot ?? 99) || a.project.name.localeCompare(b.project.name));
-    parts.push(html`<ul class="legend prs-legend" aria-hidden="true">${legend.map((p) => html`<li><span class="sw" style="${`--c:${colorOf(p)}`}"></span>${p.project.name}</li>`)}</ul>`);
+    // Drawn for a wide track and a narrow one; CSS shows the one that fits.
+    const scale = stripScale(priced.map((p) => p.usd!));
+    parts.push(stripFit('wide', s, priced, scale), stripFit('narrow', s, priced, scale));
   }
 
   const note: string[] = [
@@ -528,10 +633,10 @@ export function renderCalendar(cal: CalendarVM, o: { window: SpendWindow; scope:
   const legend = html`<p class="cal-legend"><span>less</span>${Array.from({ length: CALENDAR_LEVELS }, (_, i) => html`<i data-level="${i + 1}"></i>`)}<span>more · steps of ${money(cal.step)}</span></p>`;
   return html`<section class="card cal-card" id="calendar" aria-labelledby="cal-h">
   <div class="cal-head"><h2 class="label" id="cal-h">${name}, day by day</h2>${nav}<span class="cal-key"><span aria-hidden="true">◆</span> marks a merged PR</span></div>
-  <table class="cal" role="table">
+  <table class="cal" role="table" data-chart>
     <caption class="sr-only">What each day of ${monthName(cal.month, true)} cost, and each week, estimated</caption>
     <thead role="rowgroup"><tr role="row">${WEEKDAYS.map((d) => html`<th role="columnheader" scope="col"><abbr title="${d}">${d.slice(0, 3)}</abbr></th>`)}<th role="columnheader" scope="col" class="cal-wk">Week</th></tr></thead>
-    <tbody role="rowgroup">${cal.weeks.map((w) => html`<tr role="row">${w.days.map(dayCell)}${weekCell(w)}</tr>`)}</tbody>
+    <tbody role="rowgroup">${cal.weeks.map((w) => html`<tr role="row">${w.days.map((d) => dayCell(d, o))}${weekCell(w)}</tr>`)}</tbody>
   </table>
   ${legend}
 </section>`;

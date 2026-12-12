@@ -3,6 +3,7 @@ import type { PrStripVM } from '../data/spend-prs.js';
 import { daysBetween, type SpendWindow } from '../data/spend.js';
 import type { SourceScope } from '../data/scoped-rollup.js';
 import type { BuiltProject } from '../data/what-it-built.js';
+import { tipAttr } from '../ui/chart-tip.js';
 import { money } from '../ui/day-trail-svg.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
 import { DELTA_FLOOR_DAYS, DELTA_FLOOR_USD } from './entity.js';
@@ -160,8 +161,12 @@ function spanLabel(s: BarSpan): string {
 const BAR_H = 40;
 const STEP = 10;
 
-/** A project's spend in each span, as bars on the scale every project shares. */
-export function projectBars(p: BuiltProject, spans: BarSpan[], top: number): SafeHtml {
+/**
+ * A project's spend in each span, as bars on the scale every project shares.
+ * The row is a chart: each bar says its day (or week), the project and its
+ * spend, keyed by `color`, the project's own.
+ */
+export function projectBars(p: BuiltProject, spans: BarSpan[], top: number, color = 'var(--series-other)'): SafeHtml {
   const w = spans.length * STEP;
   const weekly = spans.some((s) => s.from !== s.to);
   const vals = spans.map((s) => spanUsd(p, s));
@@ -171,7 +176,8 @@ export function projectBars(p: BuiltProject, spans: BarSpan[], top: number): Saf
     const v = vals[i]!;
     if (v <= 0) return null;
     const h = Math.max(1.5, (v / top) * (BAR_H - 2));
-    return html`<rect x="${x}" y="${(BAR_H - h).toFixed(2)}" width="7" height="${h.toFixed(2)}"><title>${spanLabel(s)}: ${money(v)}</title></rect>`;
+    const tip = raw(tipAttr({ h: spanLabel(s), rows: [[money(v), p.name, color]] }));
+    return html`<rect x="${x}" y="${(BAR_H - h).toFixed(2)}" width="7" height="${h.toFixed(2)}"${tip}></rect>`;
   });
   const spent = vals.filter((v) => v > 0).length;
   const past = spans.filter((s) => !s.future).length;
@@ -181,7 +187,9 @@ export function projectBars(p: BuiltProject, spans: BarSpan[], top: number): Saf
   const label = most < 0
     ? `${p.name} by ${unit}: nothing spent.`
     : `${p.name} by ${unit}: spent in ${spent} of ${past} ${unit}s, most ${weekly ? 'in the week of' : 'on'} ${spanLabel({ ...spans[most]!, to: weekly ? spans[most]!.from : spans[most]!.to })}, ${money(vals[most]!)}.`;
-  return html`<svg class="mp-svg" viewBox="0 0 ${w} ${BAR_H}" preserveAspectRatio="none" role="img" aria-label="${label}"><line class="mp-base" x1="0" x2="${w}" y1="${BAR_H - 0.5}" y2="${BAR_H - 0.5}" vector-effect="non-scaling-stroke"></line>${bars}</svg>`;
+  // The chart is a box around the svg, as for the month's trail: Chrome rings
+  // a focused svg even when a tap focused it, and a box only for the keyboard.
+  return html`<div class="mp-chart" data-chart role="group" aria-label="${p.name}, each ${unit}"><svg class="mp-svg" viewBox="0 0 ${w} ${BAR_H}" preserveAspectRatio="none" role="img" aria-label="${label}"><line class="mp-base" x1="0" x2="${w}" y1="${BAR_H - 0.5}" y2="${BAR_H - 0.5}" vector-effect="non-scaling-stroke"></line>${bars}</svg></div>`;
 }
 
 function prevMonthName(from: string): string {
@@ -244,7 +252,7 @@ function projectsSheet(v: BreakdownView): SafeHtml {
     const cost = receipt ? raw(receiptLink(`/receipt/project/${encodeURIComponent(p.key)}?${receipt}`, usd(p.usd))) : usd(p.usd);
     return html`<tr style="${`--c:${c}`}">
       <td><div class="b-name"><i class="swatch b-dot" style="${`background:${c}`}" aria-hidden="true"></i><div><a href="${href}">${p.name}</a><span class="b-sub">${p.features} ${p.features === 1 ? 'feature' : 'features'}</span></div></div></td>
-      <td>${projectBars(p, spans, top)}</td>
+      <td>${projectBars(p, spans, top, c)}</td>
       <td class="r mp-cost"><b>${cost}</b><span>${share(p.usd / b.totalUsd)}</span></td>
       <td class="b-wide">${outcomeMini(p.byOutcome, p.usd)}<span class="b-sub">${prWords(p.key, v)}</span></td>
       ${vm.prior ? html`<td class="r b-wide mp-vs">${projectDelta(p.usd, vm.prior.byProject[p.key])}</td>` : null}

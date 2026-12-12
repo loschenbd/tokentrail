@@ -1,4 +1,5 @@
 import type { MonthTrailVM } from '../data/spend.js';
+import { crossAttr, type ChartCross, type ChartTip } from './chart-tip.js';
 import { money, niceStep } from './day-trail-svg.js';
 import { escapeHtml } from './html.js';
 import { smoothPath } from './smooth-path.js';
@@ -52,13 +53,6 @@ export function monthTrailSvg(t: MonthTrailVM, o: { label: string; monthName: st
     if (d <= t.days) out.push(`<text x="${f(X(d))}" y="${H - 6}" text-anchor="middle">${d}</text>`);
   }
 
-  // Each day's running total on hover, over the whole column the day spans.
-  for (const [d, v] of t.line) {
-    if (d === 0) continue;
-    const said = `${d} ${o.monthName}: ${money(v)} by the end of the day`;
-    out.push(`<rect class="mt-hit" x="${f(X(d - 1))}" y="${T}" width="${f(X(d) - X(d - 1))}" height="${H - T - B}"><title>${escapeHtml(said)}</title></rect>`);
-  }
-
   // Labels down the right edge, kept clear of each other.
   const right: Array<{ y: number; lines: Array<[string, string]> }> = [];
   if (t.budgetUsd) {
@@ -97,5 +91,55 @@ export function monthTrailSvg(t: MonthTrailVM, o: { label: string; monthName: st
     const late = t.today > t.days * 0.6;
     out.push(`<text class="lbl" x="${f(late ? x - 8 : x + 8)}" y="${f(Math.min(H - B - 4, y + 18))}"${late ? ' text-anchor="end"' : ''}>${money(t.totalUsd)}</text>`);
   }
-  return `<svg class="day-trail-chart month-trail-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${escapeHtml(o.label)}">${out.join('')}</svg>`;
+  const cross = crossAttr(monthTrailCross(t, X, Y, f, o.monthName, { y0: T, y1: H - B }));
+  return `<svg class="day-trail-chart month-trail-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${escapeHtml(o.label)}"${cross}>${out.join('')}</svg>`;
+}
+
+/** The running total at the end of day `d`: the line's last point at or before it. */
+function runningAt(line: ReadonlyArray<readonly [number, number]>, d: number): number {
+  let v = 0;
+  for (const [x, y] of line) {
+    if (x > d + 1e-9) break;
+    v = y;
+  }
+  return v;
+}
+
+/**
+ * The crosshair (and so the keyboard): a point on the line at each day's
+ * end, saying the running total and the day's own spend; then, when the
+ * forecast is drawn, a point a day along its line to the month's end.
+ */
+function monthTrailCross(
+  t: MonthTrailVM,
+  X: (d: number) => number,
+  Y: (v: number) => number,
+  f: (n: number) => string,
+  monthName: string,
+  plot: { y0: number; y1: number }
+): ChartCross {
+  const pts: ChartCross['pts'] = [];
+  const at = (x: number, y: number, tip: ChartTip) => pts.push([Number(f(x)), Number(f(y)), tip]);
+  const lastDay = Math.floor(t.line[t.line.length - 1]![0] + 1e-9);
+  for (let d = 1; d <= lastDay; d++) {
+    const run = runningAt(t.line, d);
+    const own = run - runningAt(t.line, d - 1);
+    const isToday = t.today === d;
+    at(X(d), Y(run), {
+      h: `${d} ${monthName}${isToday ? ', today' : ''}`,
+      rows: [[money(run), isToday ? 'so far' : 'by the end of the day'], [money(own), isToday ? 'today' : 'that day']],
+    });
+  }
+  const fc = t.forecast;
+  if (fc && t.today !== null && t.today < t.days) {
+    const lerp = (to: number, d: number) => t.totalUsd + (to - t.totalUsd) * ((d - t.today!) / (t.days - t.today!));
+    for (let d = t.today + 1; d <= t.days; d++) {
+      const end = d === t.days;
+      at(X(d), Y(lerp(fc.usd, d)), {
+        h: `${d} ${monthName}, ${end ? 'the month’s end' : 'forecast'}`,
+        rows: [[`≈ ${near(lerp(fc.usd, d))}`, end ? 'forecast' : 'by then'], [nearRange(lerp(fc.lowUsd, d), lerp(fc.highUsd, d)), 'likely']],
+      });
+    }
+  }
+  return { ...plot, pts };
 }

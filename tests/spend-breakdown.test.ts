@@ -83,6 +83,7 @@ function vm(over: Partial<SpendBreakdownVM> = {}): SpendBreakdownVM {
     to: TO,
     days: daysFrom(FROM, TO),
     today: TO,
+    thisYear: TO.slice(0, 4),
     built: built([project({ key: 'repo:fernwood/atlas', name: 'atlas', usd: 60, byDay: { '2026-12-01': 60 } })]),
     prior: null,
     colors: {},
@@ -97,7 +98,7 @@ function strip(prs: Array<Partial<StripPr>> = []): PrStripVM {
 }
 
 function view(over: Partial<BreakdownView> = {}): BreakdownView {
-  return { vm: vm(), by: 'projects', window: { kind: 'days', days: 30 }, scope: 'all', month: null, days: 30, prs: strip(), ...over };
+  return { vm: vm(), by: 'projects', window: { kind: 'days', days: 30 }, scope: 'all', month: null, receiptDays: 30, prs: strip(), ...over };
 }
 
 /** The <tbody> rows of the small multiples. */
@@ -123,9 +124,11 @@ describe('the days before', () => {
   });
 
   test('the column says what it compares with', () => {
-    assert.equal(priorHead({ kind: 'month' }, '2026-12-01'), 'vs November');
-    assert.equal(priorHead({ kind: 'month' }, '2027-01-01'), 'vs December');
-    assert.equal(priorHead({ kind: 'days', days: 30 }, FROM), 'vs the 30 days before');
+    assert.equal(priorHead({ kind: 'month' }, '2026-12-01', '2026-12-11'), 'vs November');
+    assert.equal(priorHead({ kind: 'month' }, '2027-01-01', '2027-01-03'), 'vs December');
+    assert.equal(priorHead({ kind: 'days', days: 30 }, FROM, TO), 'vs the 30 days before');
+    assert.equal(priorHead({ kind: 'range', from: '2026-09-01', to: '2026-09-30' }, '2026-09-01', '2026-09-30'), 'vs the 30 days before');
+    assert.equal(priorHead({ kind: 'days', days: 1 }, TO, TO), 'vs the day before');
   });
 
   test('a change is a percentage only past the floor the entity pages use', () => {

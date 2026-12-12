@@ -1742,14 +1742,61 @@ a.b-pill:hover { text-decoration: underline; }
   display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px;
   background: var(--color-tab-back); box-shadow: inset 0 0 0 1px var(--color-card-border);
 }
-.seg a {
+.seg a, .seg button {
   display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 7px;
   font-size: var(--size-meta); color: var(--color-ink-muted); text-decoration: none; white-space: nowrap;
 }
-.seg a:hover { color: var(--color-ink); background: var(--color-hover-bg-mid); }
-.seg a[aria-current="true"] {
+.seg a:hover, .seg button:hover { color: var(--color-ink); background: var(--color-hover-bg-mid); }
+.seg a[aria-current="true"], .seg button[aria-current="true"] {
   background: var(--color-card-bg); color: var(--color-ink);
   box-shadow: inset 0 0 0 1px var(--color-card-border), var(--color-shadow-card);
+}
+/* Custom…: a button that looks like the links beside it and opens the range form. */
+.seg-custom { margin: 0; border: 0; background: none; font-family: inherit; line-height: inherit; cursor: pointer; }
+.seg-custom:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+/* The custom range: a popover (no script), centred like a small dialog. */
+.range-pop {
+  width: min(400px, calc(100vw - 32px)); margin: auto; padding: 20px 20px 18px;
+  border: 1px solid var(--color-card-border); border-radius: 14px;
+  background: var(--color-card-bg); color: var(--color-ink); box-shadow: var(--color-shadow-pop);
+}
+.range-pop::backdrop { background: rgb(42 40 37 / 0.16); }
+.range-h { margin: 0 0 14px; font-family: var(--font-serif); font-size: var(--size-lead); color: var(--color-ink); }
+.range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.range-field { display: grid; gap: 5px; min-width: 0; font-size: var(--size-meta); color: var(--color-ink-muted); }
+.range-field input {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 0 10px;
+  font-family: var(--font-sans); font-size: var(--size-body); color: var(--color-ink);
+  background: var(--color-paper); border: 1px solid var(--color-card-border); border-radius: 8px;
+  color-scheme: light;
+}
+.range-field input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+:root[data-theme="dark"] .range-field input { color-scheme: dark; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .range-field input { color-scheme: dark; } }
+.range-note { margin: 12px 0 0; font-size: var(--size-caption); line-height: 1.5; color: var(--color-ink-muted); }
+.range-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.range-actions button {
+  min-height: 44px; padding: 0 16px; border-radius: 8px; cursor: pointer;
+  font-family: var(--font-sans); font-size: var(--size-meta); font-weight: 500;
+}
+.range-actions button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.range-cancel { color: var(--color-ink); background: transparent; border: 1px solid var(--color-card-border); }
+.range-cancel:hover { background: var(--color-hover-bg-mid); }
+.range-go { color: var(--color-card-bg); background: var(--color-accent); border: 1px solid var(--color-accent); }
+.range-go:hover { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
+/* On a wide screen, where the browser can anchor, the form opens under its
+   button instead of over the row it came from (flipped left if the right
+   edge is near). Phones keep it centred. */
+@supports (position-area: bottom) {
+  @media (min-width: 641px) {
+    .seg-custom { anchor-name: --spend-range; }
+    .range-pop {
+      position-anchor: --spend-range; position-area: bottom span-right; position-try-fallbacks: flip-inline;
+      inset: auto; margin: 8px 0 0;
+    }
+    .range-pop::backdrop { background: transparent; }
+  }
 }
 
 .cal-card { margin: 0 0 var(--space-l); }
@@ -1816,7 +1863,10 @@ td.cal-wk b { font-family: var(--font-serif); font-weight: 500; font-size: 16px;
   .spend-filters { flex-direction: column; align-items: stretch; gap: 12px; }
   .seg-group { display: grid; gap: 6px; }
   .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-  .seg a { justify-content: center; min-height: 44px; padding: 2px 4px; text-align: center; white-space: normal; line-height: 1.15; }
+  .seg a, .seg button { justify-content: center; min-height: 44px; padding: 2px 4px; text-align: center; white-space: normal; line-height: 1.15; }
+  /* Six windows, Custom… with them, don't fit one row: two rows of three. */
+  .seg-window .seg { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .range-fields { grid-template-columns: minmax(0, 1fr); }
   .cal td.cal-wk.cal-wk-ahead { display: none; }
   .cal tr { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
   .cal th { padding: 0 2px 2px; font-size: var(--size-caption); }

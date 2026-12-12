@@ -1,6 +1,6 @@
 import { SPEND_TABS, type SpendBreakdownVM, type SpendTab } from '../data/spend-breakdown.js';
 import type { PrStripVM } from '../data/spend-prs.js';
-import type { SpendWindow } from '../data/spend.js';
+import { daysBetween, type SpendWindow } from '../data/spend.js';
 import type { SourceScope } from '../data/scoped-rollup.js';
 import type { BuiltProject } from '../data/what-it-built.js';
 import { money } from '../ui/day-trail-svg.js';
@@ -37,8 +37,12 @@ export type BreakdownView = {
   scope: SourceScope;
   /** The calendar's month when it was asked for, so the tabs keep it. */
   month: string | null;
-  /** The window in days, for receipt links. */
-  days: number;
+  /**
+   * The receipt pages' days for the same days as the window, or null when
+   * no receipt can show them: receipts count back from today, so a custom
+   * range that ends earlier has none.
+   */
+  receiptDays: number | null;
   prs: PrStripVM;
 };
 
@@ -49,7 +53,7 @@ export function inRepository(key: string): boolean {
 
 export function renderSpendBreakdown(v: BreakdownView): SafeHtml {
   const { vm } = v;
-  const range = rangeLabel(vm.from, vm.to);
+  const range = rangeLabel(vm.from, vm.to, vm.thisYear);
   const head = html`<div class="built-head"><h2 class="label" id="bd-h">Where it went</h2><span class="built-aside">${range}</span></div>`;
   if (!vm.built) {
     return html`<section class="card built spend-breakdown" id="breakdown" aria-labelledby="bd-h">${head}
@@ -86,9 +90,14 @@ function renderTabs(v: BreakdownView): SafeHtml {
   return html`<nav class="ftabs" aria-label="Break the window's spend down by"><div class="ftabs-strip">${tabs}</div><span class="ftabs-note">Sorted by cost</span></nav>`;
 }
 
-function period(v: BreakdownView): SheetPeriod {
+/** The receipt pages' query for the window's days, or null when a receipt wouldn't show the same figure. */
+function receiptQuery(v: BreakdownView): string | null {
   // Receipts count every source, so a source's figure doesn't open one.
-  return { possessive: "The window's", noun: 'the window', receipt: v.scope === 'all' ? `days=${v.days}` : null, rows: FEATURE_ROWS };
+  return v.scope === 'all' && v.receiptDays !== null ? `days=${v.receiptDays}` : null;
+}
+
+function period(v: BreakdownView): SheetPeriod {
+  return { possessive: "The window's", noun: 'the window', receipt: receiptQuery(v), rows: FEATURE_ROWS };
 }
 
 function renderSheet(v: BreakdownView): SafeHtml {
@@ -111,7 +120,7 @@ function prsSheet(v: BreakdownView): SafeHtml {
   const s = v.prs;
   if (s.prs.length === 0) return html`<p class="muted">No PRs merged in these days.</p>`;
   const note = v.scope !== 'all' ? html`<p class="b-note">A PR's figure counts every source: a PR has no single one.</p>` : null;
-  return html`${prTable(s, 'b-ledger')}${note}<p class="b-note">What each PR cost to make: the spend of its sessions up to its merge. Estimated.</p>`;
+  return html`${prTable(s, 'b-ledger', v.vm.thisYear)}${note}<p class="b-note">What each PR cost to make: the spend of its sessions up to its merge. Estimated.</p>`;
 }
 
 // --- Projects as small multiples --------------------------------------------
@@ -181,9 +190,11 @@ function prevMonthName(from: string): string {
   return d.toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' });
 }
 
-/** The comparison's column head: "vs November" for this month, else "vs the 30 days before". */
-export function priorHead(window: SpendWindow, from: string): string {
-  return window.kind === 'month' ? `vs ${prevMonthName(from)}` : `vs the ${window.days} days before`;
+/** The comparison's column head: "vs November" for this month, else "vs the 30 days before" (or "the day before"). */
+export function priorHead(window: SpendWindow, from: string, to: string): string {
+  if (window.kind === 'month') return `vs ${prevMonthName(from)}`;
+  const n = daysBetween(from, to) + 1;
+  return n === 1 ? 'vs the day before' : `vs the ${n} days before`;
 }
 
 /** How a project compares with the days before, in two short lines, by the rule the entity pages use (render/entity.ts delta). */
@@ -226,11 +237,11 @@ function projectsSheet(v: BreakdownView): SafeHtml {
   for (const p of shown) for (const s of spans) top = Math.max(top, spanUsd(p, s));
   top = top || 1;
   const weekly = spans.some((s) => s.from !== s.to);
-  const receipt = v.scope === 'all';
+  const receipt = receiptQuery(v);
   const rows = shown.map((p) => {
     const c = slotColor(vm, p.key);
     const href = `/project/${encodeURIComponent(p.key)}`;
-    const cost = receipt ? raw(receiptLink(`/receipt/project/${encodeURIComponent(p.key)}?days=${v.days}`, usd(p.usd))) : usd(p.usd);
+    const cost = receipt ? raw(receiptLink(`/receipt/project/${encodeURIComponent(p.key)}?${receipt}`, usd(p.usd))) : usd(p.usd);
     return html`<tr style="${`--c:${c}`}">
       <td><div class="b-name"><i class="swatch b-dot" style="${`background:${c}`}" aria-hidden="true"></i><div><a href="${href}">${p.name}</a><span class="b-sub">${p.features} ${p.features === 1 ? 'feature' : 'features'}</span></div></div></td>
       <td>${projectBars(p, spans, top)}</td>
@@ -242,7 +253,7 @@ function projectsSheet(v: BreakdownView): SafeHtml {
   const table = shown.length
     ? html`<table class="b-ledger mp-ledger">
     <caption class="sr-only">The window's spend by project, costliest first: each project's spend by ${weekly ? 'week' : 'day'} on one shared scale, its share, what it built${vm.prior ? ', and the change on the days before' : ''}</caption>
-    <thead><tr><th scope="col" class="mp-name-h">Project</th><th scope="col">Each ${weekly ? 'week' : 'day'}<span class="mp-range">, ${rangeLabel(vm.from, vm.to)}</span></th><th scope="col" class="r mp-cost-h">Cost</th><th scope="col" class="b-wide mp-built-h">What it built</th>${vm.prior ? html`<th scope="col" class="r b-wide mp-vs-h">${priorHead(v.window, vm.from)}</th>` : null}</tr></thead>
+    <thead><tr><th scope="col" class="mp-name-h">Project</th><th scope="col">Each ${weekly ? 'week' : 'day'}<span class="mp-range">, ${rangeLabel(vm.from, vm.to, vm.thisYear)}</span></th><th scope="col" class="r mp-cost-h">Cost</th><th scope="col" class="b-wide mp-built-h">What it built</th>${vm.prior ? html`<th scope="col" class="r b-wide mp-vs-h">${priorHead(v.window, vm.from, vm.to)}</th>` : null}</tr></thead>
     <tbody>${rows}</tbody>
   </table>`
     : null;

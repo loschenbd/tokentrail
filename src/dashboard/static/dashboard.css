@@ -1073,7 +1073,6 @@ a.fp-sha:hover { text-decoration: underline; }
 /* --- Meter audit (/meter) --- */
 .meter-page .meter-scroll { overflow-x: auto; margin: 12px 0; }
 /* The table is one chart, its $ / point bars the marks; its text stays selectable. */
-.meter-scroll[data-chart] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 .meter-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .meter-table th { font-family: var(--font-serif); font-weight: 400; font-size: var(--size-caption); color: var(--color-ink-subtle); text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
 .meter-table td { padding: 8px; border-bottom: 1px solid var(--color-hairline); vertical-align: top; }
@@ -1162,13 +1161,22 @@ a .hv-inferred { cursor: inherit; }
 .ct-sw { align-self: center; flex: none; width: 9px; height: 9px; border-radius: 2px; }
 .ct-note { margin-top: 3px; color: var(--color-ink-muted); font-size: var(--size-caption); }
 .ct-go { display: inline-flex; align-items: center; min-height: 32px; margin-top: 2px; color: var(--color-sage-ink); }
-[data-chart] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* No selection or press-and-hold menu on what a finger presses or drags:
+   the marks and a line chart's plot. Text around them (a table, labels)
+   stays selectable. */
+[data-chart] [data-tip], [data-chart] svg[data-cross] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 [data-chart]:has(svg[data-cross]) { touch-action: pan-y; }
 [data-chart]:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; border-radius: 4px; }
 [data-chart] [data-tip] { cursor: default; }
 [data-chart] [data-tip][data-href], [data-chart] a[data-tip] { cursor: pointer; }
-[data-chart] svg .is-tip { stroke: var(--color-ink); stroke-width: 2px; paint-order: stroke; }
-[data-chart] .is-tip:not(svg *) { box-shadow: 0 0 0 2px var(--color-ink); }
+/* The ring on the mark a tip is showing. In an svg, a stroke that stays 2px
+   however the svg is stretched (preserveAspectRatio="none"). Elsewhere an
+   outline, which leaves a mark's own box-shadows alone; inside a bar that
+   clips its segments (overflow: hidden), put .ct-inset on the bar and the
+   ring sits just inside each segment. */
+[data-chart] svg .is-tip { stroke: var(--color-ink); stroke-width: 2px; paint-order: stroke; vector-effect: non-scaling-stroke; }
+[data-chart] .is-tip:not(svg *) { outline: 2px solid var(--color-ink); outline-offset: 0; }
+.ct-inset .is-tip:not(svg *) { outline-offset: -2px; }
 .ct-cross line { stroke: var(--color-ink-subtle); stroke-width: 1px; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
 .ct-cross ellipse { fill: var(--color-card-bg); stroke: var(--color-ink); stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .ct-cross { pointer-events: none; }
@@ -1442,7 +1450,6 @@ a.rail-aside { color: var(--color-sage-ink); }
 .flow { display: flex; gap: 2px; height: 30px; border-radius: 4px; overflow: hidden; }
 .flow-seg { display: block; flex: var(--g) 1 0; min-width: 6px; }
 /* The bar clips its segments, so the one with its tip open is ringed inside. */
-[data-chart] .flow-seg.is-tip, [data-chart] .b-mini i.is-tip { box-shadow: inset 0 0 0 2px var(--color-ink); }
 .flow-labels { display: flex; gap: 2px; margin-top: 8px; }
 .flow-label { flex: var(--g) 1 0; min-width: 0; padding-right: 8px; }
 .flow-label b { display: block; font-family: var(--font-serif); font-size: 17px; font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -1488,7 +1495,6 @@ a.rail-aside { color: var(--color-sage-ink); }
 
 /* A sheet is one chart (its share bars are the marks), but its table is
    text to select and links to press and hold, as before. */
-.b-chart[data-chart] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 .b-ledger { width: 100%; border-collapse: collapse; font-size: var(--size-meta); font-variant-numeric: tabular-nums; }
 .b-ledger th { font-family: var(--font-serif); font-weight: 400; color: var(--color-ink-muted); text-align: left; padding: 0 10px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
 .b-ledger td { padding: 10px; border-bottom: 1px solid var(--color-hairline); vertical-align: middle; }
@@ -1540,7 +1546,6 @@ a.b-pill:hover { text-decoration: underline; }
 .mp-svg rect { fill: var(--c); }
 .mp-svg rect.mp-future { fill: var(--color-border); }
 /* The bar a tip is open on, outlined at 2 screen pixels however the row is stretched. */
-.mp-svg rect.is-tip { stroke: var(--color-ink); stroke-width: 2px; paint-order: stroke; vector-effect: non-scaling-stroke; }
 .mp-svg .mp-base { stroke: var(--color-hairline); stroke-width: 1; }
 .mp-cost b, .mp-vs b { display: block; font-family: var(--font-serif); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--color-ink); }
 .mp-cost b { font-size: 17px; }
@@ -1689,7 +1694,6 @@ a.b-pill:hover { text-decoration: underline; }
 .sp-kbar { display: flex; gap: 2px; height: 14px; margin: 2px 0 10px; border-radius: 4px; overflow: hidden; }
 .sp-kbar i { display: block; flex: var(--g) 1 0; min-width: 3px; background: var(--kc); }
 /* The bar clips its ends, so a segment's tip outline goes inside it. */
-.sp-kbar i.is-tip { box-shadow: inset 0 0 0 2px var(--color-ink); }
 .sp-klist { margin: 0; padding: 0; list-style: none; }
 .sp-klist li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--color-hairline); }
 .sp-klist li:first-child { border-top: 0; }
@@ -1884,8 +1888,6 @@ a.b-pill:hover { text-decoration: underline; }
 .cal-day[aria-current="date"] { box-shadow: inset 0 0 0 2px var(--color-ink), inset 0 0 0 3px var(--color-card-bg); }
 /* The day a tip is open on: a ring in the ink just outside the cell, in the
    gap between days; today keeps its own ring inside. */
-.cal .cal-day.is-tip { box-shadow: 0 0 0 2px var(--color-ink); }
-.cal .cal-day.is-tip[aria-current="date"] { box-shadow: 0 0 0 2px var(--color-ink), inset 0 0 0 2px var(--color-ink), inset 0 0 0 3px var(--color-card-bg); }
 .cal-n { font-size: var(--size-caption); line-height: 1; }
 .cal-day b { font-family: var(--font-serif); font-weight: 500; font-size: 16px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cal-m { position: absolute; top: 6px; right: 8px; font-size: var(--size-caption); line-height: 1; font-variant-numeric: tabular-nums; }
@@ -1983,7 +1985,8 @@ td.cal-wk b { font-family: var(--font-serif); font-weight: 500; font-size: 16px;
   top: calc(var(--top) + 31px + var(--dy, 0px)); width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
   background: var(--c); box-shadow: 0 0 0 2px var(--color-card-bg);
 }
-.prs-track .prs-dot.is-tip { z-index: 1; box-shadow: 0 0 0 2px var(--color-card-bg), 0 0 0 4px var(--color-ink); }
+/* The shared ring, 2px out: the dot's own card-coloured shadow is the gap. */
+.prs-track .prs-dot.is-tip { z-index: 1; outline-offset: 2px; }
 /* A crowded row's bars: each counts the PRs in one band of cost, on one
    height for a count across the strip. */
 .prs-bar {

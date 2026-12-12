@@ -12,8 +12,14 @@
 // - Keyboard: a chart is one tab stop. The arrow keys step through its marks
 //   (a line chart: its points), Home and End go to the ends, Enter opens the
 //   link, Escape closes. Each step is read out through a live region.
+// Charts added after start-up (a fetched fragment, a chart drawn in the
+// browser) become tab stops as they arrive, and an open tip follows its
+// mark: when a chart rewrites the mark's data-tip (or the svg's data-cross),
+// the tip shows the new text where it is.
 // Text goes in with textContent only, and links stay on this dashboard
 // (parseTip drops anything else).
+import { darkFor } from './palette.js';
+import { isDark } from './theme.js';
 import {
   nearestBox,
   nearestX,
@@ -48,10 +54,26 @@ const chartOf = (t: EventTarget | null): Element | null => (t instanceof Element
 
 const toBox = (r: DOMRect): Box => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
 
-const crosses = new WeakMap<Element, ChartCross | null>();
+// Parsed once per value: a chart that redraws its line gets its new points.
+const crosses = new WeakMap<Element, { raw: string | null; cross: ChartCross | null }>();
 function crossOf(svg: SVGSVGElement): ChartCross | null {
-  if (!crosses.has(svg)) crosses.set(svg, parseCross(svg.getAttribute('data-cross')));
-  return crosses.get(svg) ?? null;
+  const raw = svg.getAttribute('data-cross');
+  const got = crosses.get(svg);
+  if (got && got.raw === raw) return got.cross;
+  const cross = parseCross(raw);
+  crosses.set(svg, { raw, cross });
+  return cross;
+}
+
+/**
+ * A swatch's colour now. Palette variables follow the theme themselves; a hex
+ * is lifted for dark mode as palette.ts lifts the chart's own inline colours,
+ * so the swatch matches its bar. The tip is outside that lift (.chart-tooltip).
+ */
+function swatchColor(sw: string): string {
+  if (sw[0] !== '#') return sw;
+  const hex = (sw.length === 4 ? `#${sw[1]}${sw[1]}${sw[2]}${sw[2]}${sw[3]}${sw[3]}` : sw).toLowerCase();
+  return isDark() ? darkFor(hex) : hex;
 }
 
 /** A point in the SVG's own units, on the screen. */
@@ -129,21 +151,53 @@ export function initChartTips(): void {
     return tipEl;
   };
 
-  // A chart is one tab stop, and says how to step through it.
-  const charts = document.querySelectorAll<HTMLElement>('[data-chart]');
-  if (charts.length) {
-    const hint = document.createElement('span');
-    hint.id = 'ct-hint';
-    hint.className = 'sr-only';
-    hint.textContent = 'Arrow keys step through the chart. Enter opens, Escape closes.';
-    document.body.append(hint);
-    charts.forEach((c) => {
-      if (!c.hasAttribute('tabindex')) c.tabIndex = 0;
-      if (!c.hasAttribute('aria-describedby')) c.setAttribute('aria-describedby', 'ct-hint');
+  // A chart is one tab stop, and says how to step through it: the charts on
+  // the page now, and any added later.
+  let hint: HTMLSpanElement | null = null;
+  const warned = new WeakSet<Element>();
+  const enroll = (c: Element): void => {
+    if (!(c instanceof HTMLElement || c instanceof SVGElement)) return;
+    if (c instanceof SVGElement && !warned.has(c)) {
+      warned.add(c);
+      console.warn('[chart-tip] data-chart belongs on an HTML element around the chart, not on the <svg> (ui/chart-tip.ts):', c);
+    }
+    if (!hint) {
+      hint = document.createElement('span');
+      hint.id = 'ct-hint';
+      hint.className = 'sr-only';
+      hint.textContent = 'Arrow keys step through the chart. Enter opens, Escape closes.';
+      document.body.append(hint);
+    }
+    if (!c.hasAttribute('tabindex')) c.tabIndex = 0;
+    if (!c.hasAttribute('aria-describedby')) c.setAttribute('aria-describedby', 'ct-hint');
+  };
+  document.querySelectorAll('[data-chart]').forEach(enroll);
+  new MutationObserver((records) => {
+    for (const r of records) r.addedNodes.forEach((n) => {
+      if (!(n instanceof Element)) return;
+      if (n.matches('[data-chart]')) enroll(n);
+      n.querySelectorAll('[data-chart]').forEach(enroll);
     });
-  }
+  }).observe(document.body, { childList: true, subtree: true });
+
+  // The open tip's mark (or line chart), watched for a new data-tip (or
+  // data-cross): the tip refills where it is, and closes if the mark now
+  // says nothing.
+  const follow = new MutationObserver(() => {
+    if (!open || !tipEl) return;
+    const hit = open.mark ? markHit(open.chart, open.mark, open.i) : open.svg ? crossHit(open.chart, open.svg, open.i) : null;
+    if (!hit) {
+      hide();
+      return;
+    }
+    open = { ...hit, how: open.how };
+    if (hit.svg) drawCross(hit.svg, hit.i);
+    fill(tipEl, hit.tip, open.how === 'pin');
+    place();
+  });
 
   const clearMarks = (): void => {
+    follow.disconnect();
     if (!open) return;
     open.mark?.classList.remove('is-tip');
     open.svg?.querySelector(':scope > .ct-cross')?.remove();
@@ -187,7 +241,7 @@ export function initChartTips(): void {
     if (t.h) add('div', 'ct-h', t.h);
     for (const row of t.rows ?? []) {
       const r = add('div', 'ct-row', '');
-      if (row[2]) add('span', 'ct-sw', '', r).style.background = row[2];
+      if (row[2]) add('span', 'ct-sw', '', r).style.background = swatchColor(row[2]);
       add('b', 'ct-v', row[0], r);
       if (row[1]) add('span', 'ct-l', row[1], r);
     }
@@ -238,6 +292,9 @@ export function initChartTips(): void {
       if (hit.svg) drawCross(hit.svg, hit.i);
     }
     open = { ...hit, how };
+    follow.disconnect();
+    if (hit.mark) follow.observe(hit.mark, { attributes: true, attributeFilter: ['data-tip'] });
+    else if (hit.svg) follow.observe(hit.svg, { attributes: true, attributeFilter: ['data-cross'] });
     fill(el, hit.tip, how === 'pin');
     el.classList.toggle('is-pinned', how === 'pin');
     el.hidden = false;

@@ -70,7 +70,7 @@ describe('By hour', () => {
     assert.doesNotMatch(html, /hour-burn-data|data-hour/);
   });
 
-  test('a busy hour names its three biggest projects and sums the rest; a hue off the palette has no swatch', () => {
+  test('a busy hour names its three biggest projects and sums the rest; a hue off the palette keeps its hex', () => {
     const tip = hourTip({
       hour: 23,
       usd: 40,
@@ -86,7 +86,7 @@ describe('By hour', () => {
     assert.equal(tip.h, '23:00–00:00');
     assert.equal(tip.rows!.length, 4, 'the total and three projects');
     assert.deepEqual(tip.rows![0], ['$40', 'this hour']);
-    assert.deepEqual(tip.rows![1], ['$20', 'far · 50%'], 'no palette variable for a long-tail hue, so no swatch');
+    assert.deepEqual(tip.rows![1], ['$20', 'far · 50%', '#7a6a55'], 'a long-tail hue has no palette variable, so the swatch is its hex');
     assert.deepEqual(tip.rows![3], ['$6', 'b · 15%', 'var(--series-2)'], 'colours match whatever their case');
     assert.equal(tip.note, '+3 more: $6');
     assert.equal(hourTip({ hour: 3, usd: 0, projects: [] }), null);
@@ -184,7 +184,7 @@ const view = (over: Partial<BuiltView> = {}): BuiltView => ({ built: built(), by
 describe('What it built', () => {
   test('the outcome bar is one chart; each segment names its outcome, dollars, share and what it counts', () => {
     const html = renderWhatItBuilt(view());
-    assert.match(html, /<div class="flow" data-chart role="group" aria-label="Today&#39;s spend by outcome: Shipped \$40, In flight \$35, Exploring \$25, Main &amp; unplaced \$0\.50\.">/);
+    assert.match(html, /<div class="flow ct-inset" data-chart role="group" aria-label="Today&#39;s spend by outcome: Shipped \$40, In flight \$35, Exploring \$25, Main &amp; unplaced \$0\.50\.">/);
     const [shipped, flight, , main] = allTipped(html, 'flow-seg', 4);
     assert.deepEqual(shipped, {
       h: 'Shipped',
@@ -234,7 +234,7 @@ describe('What it built', () => {
     assert.deepEqual(segs[0], { h: 'atlas: Shipped', rows: [['$40', '44% of its spend']] });
     assert.equal(marks(html, 'b-mini').filter((m) => /data-chart/.test(m.tag)).length, 0, 'no chart inside a chart on Today');
     const alone = String(outcomeMini({ shipped: 3, 'in-flight': 1, exploring: 0, main: 0 }, 4));
-    assert.match(alone, /^<span class="b-mini" data-chart role="group" aria-label="Shipped \$3, In flight \$1">/);
+    assert.match(alone, /^<span class="b-mini ct-inset" data-chart role="group" aria-label="Shipped \$3, In flight \$1">/);
     assert.deepEqual(allTipped(alone, 'b-mini-seg', 2)[0], { h: 'Shipped', rows: [['$3', '75% of its spend']] });
     noTitles(html + alone, 'b-mini', 'b-mini-seg');
   });

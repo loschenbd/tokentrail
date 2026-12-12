@@ -5,12 +5,22 @@ import { escapeHtml } from './html.js';
 // renderers (server and browser) write a mark's tip into a data-tip
 // attribute; client/chart-tip.ts reads it and shows it, with textContent
 // only. Pure, so the server and the browser share it and tests run it.
+//
+// A chart is an HTML element with data-chart around the marks (a <div>, a
+// <figure>, a <span>), never the <svg> itself: the ring and focus styles
+// select `[data-chart] svg …`, and browsers ring a focused svg after a tap.
+// The client warns in the console when it finds an svg[data-chart].
 
 /** A mark's tip. Values lead, labels follow. */
 export type ChartTip = {
   /** The first line: when or what, e.g. "14:32" or "#12 Cache tiles". */
   h?: string;
-  /** Value-first rows: [value, label], or [value, label, swatch] where the swatch is a palette variable. */
+  /**
+   * Value-first rows: [value, label], or [value, label, swatch]. A swatch is a
+   * palette variable (`var(--series-3)`), or a plain `#rgb` / `#rrggbb` for a
+   * hue off the palette, which the client lifts for dark mode the way the
+   * chart's own inline colours are.
+   */
   rows?: Array<[string, string] | [string, string, string]>;
   /** A plain sentence under the rows. */
   note?: string;
@@ -40,7 +50,7 @@ const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 // Same-site paths only: no scheme, no //host, no backslashes or spaces.
 const LOCAL_HREF = /^\/(?![/\\])[^\s\\]*$/;
-const SWATCH = /^var\(--[a-z0-9-]+\)$/;
+const SWATCH = /^(?:var\(--[a-z0-9-]+\)|#[0-9a-f]{3}|#[0-9a-f]{6})$/i;
 
 function cleanTip(o: unknown): ChartTip | null {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null;

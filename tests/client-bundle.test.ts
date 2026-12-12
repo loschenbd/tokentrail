@@ -37,6 +37,9 @@ function emptyPage() {
     localStorage: { getItem: () => null, setItem: noop },
     navigator: {},
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    // Every browser the dashboard supports has one; on an empty page nothing
+    // changes, so it never calls back.
+    MutationObserver: class { observe() {} disconnect() {} },
     setTimeout, clearTimeout, setInterval, clearInterval,
     URL, URLSearchParams, console,
   });

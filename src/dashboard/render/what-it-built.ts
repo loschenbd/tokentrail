@@ -123,7 +123,7 @@ function renderFlow(b: WhatItBuilt, prs: Unknown | null): SafeHtml {
   const more = smalls.length
     ? html`<p class="flow-more">${smalls.map((s, i) => html`${i > 0 ? ' · ' : ''}<span class="flow-key" data-outcome="${s.outcome}" aria-hidden="true"></span>${SPEND_OUTCOME_TEXT[s.outcome].label} <b>${money(s.usd)}</b>`)}</p>`
     : null;
-  return html`<div class="flow" data-chart role="group" aria-label="${`Today's spend by outcome: ${sentence}.`}">${segs}</div>
+  return html`<div class="flow ct-inset" data-chart role="group" aria-label="${`Today's spend by outcome: ${sentence}.`}">${segs}</div>
     <div class="flow-labels">${labels}</div>
     ${more}`;
 }
@@ -363,7 +363,7 @@ export function outcomeMini(
     rows: [[money(byOutcome[o]), `${shareText(total > 0 ? byOutcome[o] / total : 0)} of its spend`]],
   });
   const own = opts.own ?? true;
-  return html`<span class="b-mini"${raw(own ? ' data-chart role="group"' : ' role="img"')} aria-label="${words}">${parts.map(
+  return html`<span class="b-mini ct-inset"${raw(own ? ' data-chart role="group"' : ' role="img"')} aria-label="${words}">${parts.map(
     (o) => html`<i class="b-mini-seg" data-outcome="${o}" style="--g:${grow(byOutcome[o] / total)}"${raw(tipAttr(tip(o)))}></i>`
   )}</span>`;
 }

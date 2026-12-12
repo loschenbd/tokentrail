@@ -58,7 +58,7 @@ export function kindsCard(k: { rows: readonly KindRow[]; unsplitUsd: number; tot
     note: kindNote(lapsedUsd, r.kind, r.tokens),
   }));
   const bar = split > 0
-    ? html`<div class="sp-kbar" data-chart role="group" aria-label="${`Where the cost went: ${sentence}.`}">${rows.filter((r) => r.usd > 0).map(
+    ? html`<div class="sp-kbar ct-inset" data-chart role="group" aria-label="${`Where the cost went: ${sentence}.`}">${rows.filter((r) => r.usd > 0).map(
         (r) => html`<i data-kind="${r.kind}" style="${`--g:${(r.usd / split).toFixed(4)}`}"${tip(r)}></i>`
       )}</div>`
     : null;

@@ -67,13 +67,15 @@ type Hour = TodayVM['hourly'][number];
 /** Rows a by-hour tip lists projects in, after the hour's total. */
 const HOUR_TIP_PROJECTS = 3;
 
-/** A project hue's palette variable, for a tip's swatch: the tip lives outside
- *  the chart and takes only palette variables. A long-tail hue has none. */
-function seriesVar(hex: string): string | undefined {
+/** A project hue as a tip's swatch: its palette variable, so the tip follows
+ *  the theme, or for a long-tail hue its hex, which the tip lifts for dark mode
+ *  as the bar's inline colour is. */
+function tipSwatch(hex: string): string | undefined {
   const h = hex.toLowerCase();
   const i = SERIES.light.findIndex((s) => s.toLowerCase() === h);
   if (i >= 0) return `var(--series-${i + 1})`;
-  return h === SERIES.otherLight.toLowerCase() ? 'var(--series-other)' : undefined;
+  if (h === SERIES.otherLight.toLowerCase()) return 'var(--series-other)';
+  return /^#(?:[0-9a-f]{3}){1,2}$/.test(h) ? hex : undefined;
 }
 
 const hourCost = (n: number) => (n > 0 && n < 0.01 ? '<$0.01' : money(n));
@@ -89,7 +91,7 @@ export function hourTip(h: Hour): ChartTip | null {
   const projects = [...h.projects].sort((a, b) => b.usd - a.usd);
   const rows: NonNullable<ChartTip['rows']> = [[hourCost(h.usd), 'this hour']];
   for (const p of projects.slice(0, HOUR_TIP_PROJECTS)) {
-    const sw = seriesVar(p.color);
+    const sw = tipSwatch(p.color);
     const label = `${p.name} · ${share(p.usd, h.usd)}`;
     rows.push(sw ? [hourCost(p.usd), label, sw] : [hourCost(p.usd), label]);
   }

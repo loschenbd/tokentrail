@@ -61,9 +61,29 @@ describe('chart tips: what a mark carries', () => {
     assert.equal(parseTip(JSON.stringify({ h: 'x', href: '/session/abc?turn=3#detail' }))?.href, '/session/abc?turn=3#detail');
   });
 
-  test('a swatch is only ever a palette variable', () => {
+  test('a swatch is only ever a palette variable or a plain hex colour', () => {
     const rows = parseTip(JSON.stringify({ rows: [['$1', 'a', 'var(--series-2)'], ['$2', 'b', 'red;background:url(x)']] }))?.rows;
     assert.deepEqual(rows, [['$1', 'a', 'var(--series-2)'], ['$2', 'b']]);
+    const hex = parseTip(JSON.stringify({
+      rows: [
+        ['$1', 'long tail', '#7a6a55'],
+        ['$2', 'short form', '#ABC'],
+        ['$3', 'named', 'red'],
+        ['$4', 'five digits', '#12345'],
+        ['$5', 'with alpha', '#7a6a5580'],
+        ['$6', 'smuggled', '#7a6a55;background:url(x)'],
+        ['$7', 'a function', 'rgb(1,2,3)'],
+      ],
+    }))?.rows;
+    assert.deepEqual(hex, [
+      ['$1', 'long tail', '#7a6a55'],
+      ['$2', 'short form', '#ABC'],
+      ['$3', 'named'],
+      ['$4', 'five digits'],
+      ['$5', 'with alpha'],
+      ['$6', 'smuggled'],
+      ['$7', 'a function'],
+    ]);
   });
 
   test('the spoken form reads values first, in order', () => {

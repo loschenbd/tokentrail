@@ -20,7 +20,7 @@ const rows = [
 describe('kindsCard', () => {
   test('the bar is a chart the keyboard reaches: a labelled group', () => {
     const html = kindsCard({ rows, unsplitUsd: 0, totalUsd: 10 }).value;
-    assert.match(html, /<div class="sp-kbar" data-chart role="group" aria-label="Where the cost went: Cache reads \$6\.00, Cache writes \$3\.00, Output \$1\.00\.">/);
+    assert.match(html, /<div class="sp-kbar ct-inset" data-chart role="group" aria-label="Where the cost went: Cache reads \$6\.00, Cache writes \$3\.00, Output \$1\.00\.">/);
   });
 
   test('a segment per kind with a cost, each telling its kind, its cost, its share and what it was', () => {

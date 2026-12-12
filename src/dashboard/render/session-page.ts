@@ -8,13 +8,14 @@ import { html, raw, type SafeHtml } from '../ui/html.js';
 import { notRecorded } from './honest.js';
 import { receiptQuery, renderAttribution, renderCalls, renderSlices, sessionCallsNotes, shortTitle, tokens, usd } from './receipt.js';
 import { renderRailFindings } from './today-rail.js';
+import { renderTurnChart } from './turn-chart.js';
 
-// One session: its title and first prompt, what it led to, its figures, the
-// trail of its cost, then folder tabs (its turns, its calls, how it was
-// attributed) beside a rail that says where the cost went, what it counted
-// toward and what's worth a look. The tabs are links (?tab=…#detail), so the
-// page works without script and a sheet can be bookmarked; only the open
-// sheet is drawn.
+// One session: its title and first prompt, what it led to, its figures, how
+// its cost built up turn by turn, then folder tabs (its turns, its calls with
+// their trail, how it was attributed) beside a rail that says where the cost
+// went, what it counted toward and what's worth a look. The tabs are links
+// (?tab=…#detail), so the page works without script and a sheet can be
+// bookmarked; only the open sheet is drawn.
 
 export const SESSION_TABS = ['turns', 'calls', 'attribution'] as const;
 export type SessionTab = (typeof SESSION_TABS)[number];
@@ -35,7 +36,7 @@ export type SessionPageView = {
   order: 'cost' | 'time';
   /** Every turn, not just the first TURN_ROWS. */
   all: boolean;
-  /** The cost trail, drawn by render/session-trail.ts. */
+  /** The calls' trail (render/session-trail.ts), drawn in the Calls sheet; '' on the others. */
   trail: string;
 };
 
@@ -61,7 +62,11 @@ export function renderSessionPage(v: SessionPageView): string {
   return html`<div class="sp-page">
   ${masthead(v.page)}
   ${figures(v.page)}
-  ${raw(v.trail)}
+  ${raw(renderTurnChart(v.page, {
+    callsHref: tabHref(v, 'calls'),
+    tableHref: tabHref(v, 'turns', { order: 'time', all: '1' }),
+    filtered: Boolean(v.receipt.filter),
+  }))}
   <div class="layout">
     <div class="main-col">
       <section class="sp-folder" id="detail" aria-label="Session detail">
@@ -223,7 +228,7 @@ function sheet(v: SessionPageView): SafeHtml {
     case 'turns':
       return turnsSheet(v);
     case 'calls':
-      return html`${raw(sessionCallsNotes(v.receipt))}${raw(renderCalls(v.receipt))}`;
+      return html`${raw(v.trail)}${raw(sessionCallsNotes(v.receipt))}${raw(renderCalls(v.receipt))}`;
     case 'attribution': {
       const parts = renderAttribution(v.receipt) + renderSlices(v.receipt);
       return parts ? raw(parts) : html`<p class="muted">None of this session's calls are attributed yet.</p>`;

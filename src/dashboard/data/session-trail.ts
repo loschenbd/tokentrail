@@ -1,5 +1,6 @@
 import type DatabaseType from 'better-sqlite3';
 import { REBUILD, rebuildCause, type RebuildCause } from '../../services/context-costs.js';
+import { idleText } from '../ui/idle-text.js';
 
 // The session page's trail: cost over the session's own time, with long idle
 // stretches collapsed so a session resumed the next morning doesn't shrink its
@@ -135,15 +136,7 @@ type Row = {
 };
 
 /** "12 min", "3 h", "3 h 10 min", "2 days 4 h". */
-export function idleText(ms: number): string {
-  const min = Math.round(ms / MINUTE);
-  if (min < 60) return `${min} min`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return min % 60 === 0 ? `${h} h` : `${h} h ${min % 60} min`;
-  const d = Math.floor(h / 24);
-  const rest = h % 24;
-  return `${d} day${d === 1 ? '' : 's'}${rest ? ` ${rest} h` : ''}`;
-}
+export { idleText };
 
 const usdText = (n: number): string => `$${n.toFixed(2)}`;
 const tokText = (n: number): string => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));

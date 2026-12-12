@@ -1,8 +1,10 @@
 // The welcome page: an animated ASCII trail map, then the setup checklist.
+// Both start on each page the router swaps in that has them (page.ts).
+import { onPage } from './page.js';
 
 type Step = { type: string; r: number; c: number; ch?: string; text?: string; pr?: string };
 
-function trailMap(): void {
+function trailMap(): (() => void) | void {
   const found = document.querySelector<HTMLElement>('[data-trail-map]');
   if (!found) return;
   const root: HTMLElement = found;
@@ -347,6 +349,7 @@ function trailMap(): void {
   }
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const stop = new AbortController();
   if (reduced) {
     settle();
   } else {
@@ -356,8 +359,14 @@ function trailMap(): void {
       if (settled) return;
       if (document.hidden) pause();
       else resume();
-    });
+    }, { signal: stop.signal });
   }
+  // The page is going: so does the animation.
+  return () => {
+    settled = true;
+    pause();
+    stop.abort();
+  };
 }
 
 function setupChecklist(): void {
@@ -447,5 +456,8 @@ function setupChecklist(): void {
   });
 }
 
-trailMap();
-setupChecklist();
+onPage(() => {
+  const stopMap = trailMap();
+  setupChecklist();
+  return stopMap;
+});

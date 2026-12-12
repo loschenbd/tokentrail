@@ -12,6 +12,7 @@ import { hourTip, renderHourBars } from '../src/dashboard/render/today.js';
 import { renderFigures } from '../src/dashboard/render/today-head.js';
 import { kindsSheet, modelsSheet, outcomeMini, renderWhatItBuilt, type BuiltView } from '../src/dashboard/render/what-it-built.js';
 import { renderRunning } from '../src/dashboard/render/running.js';
+import { sheetOf } from './fixtures/sheets.js';
 import { renderMeter } from '../src/dashboard/render/meter.js';
 import { cacheTip, type CacheTipInput } from '../src/dashboard/ui/cache-tip.js';
 import { marks, tipsOf } from './fixtures/tip-marks.js';
@@ -204,7 +205,7 @@ describe('What it built', () => {
   });
 
   test('the feature sheet is one chart: each share bar says the cost, the share, and what the bar measures', () => {
-    const html = renderWhatItBuilt(view());
+    const html = sheetOf(renderWhatItBuilt(view()), 'features');
     assert.match(html, /<div class="b-chart" data-chart role="group" aria-label="Today&#39;s spend by feature"><table class="b-ledger">/);
     const [top, git] = allTipped(html, 'b-track', 2);
     assert.deepEqual(top, { h: 'Offline maps', rows: [['$40.00', '40% of today'], ['3', 'sessions']], note: 'The costliest feature: the other bars are measured against it.' });

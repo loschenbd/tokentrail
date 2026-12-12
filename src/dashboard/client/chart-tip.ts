@@ -18,6 +18,7 @@
 // the tip shows the new text where it is.
 // Text goes in with textContent only, and links stay on this dashboard
 // (parseTip drops anything else).
+import { go as goTo } from './page.js';
 import { darkFor } from './palette.js';
 import { isDark } from './theme.js';
 import {
@@ -303,7 +304,7 @@ export function initChartTips(): void {
 
   const go = (href: string | undefined): boolean => {
     if (!href) return false;
-    window.location.assign(href);
+    goTo(href);
     return true;
   };
 
@@ -439,4 +440,6 @@ export function initChartTips(): void {
     else place();
   }, { capture: true, passive: true });
   window.addEventListener('resize', hide);
+  // The marks it points at are about to go with the page, or a sheet.
+  document.addEventListener('tt:beforeswap', hide);
 }

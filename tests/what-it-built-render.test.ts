@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { BuiltFeature, WhatItBuilt } from '../src/dashboard/data/what-it-built.js';
 import { BUILT_ROWS, builtTab, renderWhatItBuilt, type BuiltView } from '../src/dashboard/render/what-it-built.js';
 import { colorForProject } from '../src/dashboard/lib/feature-colors.js';
+import { sheetNames, sheetOf, shownSheet } from './fixtures/sheets.js';
 
 // "What it built" on Today: the outcome bar, the folder tabs, their sheets.
 
@@ -68,8 +69,10 @@ describe('the outcome bar', () => {
     const b = built();
     b.flow[2] = { outcome: 'exploring', usd: 0, count: 0, gitMerges: 0 };
     const html = renderWhatItBuilt(view({ built: { ...b, totalUsd: 80 } }));
-    assert.doesNotMatch(html, /data-outcome="exploring" style/);
-    assert.doesNotMatch(html, /Exploring \$/);
+    // The bar on top, not the per-project bars in the Projects sheet (drawn, hidden).
+    const bar = html.slice(0, html.indexOf('<nav class="ftabs"'));
+    assert.doesNotMatch(bar, /data-outcome="exploring" style/);
+    assert.doesNotMatch(bar, /Exploring \$/);
   });
 
   test('segments and labels grow by the same share', () => {
@@ -118,10 +121,10 @@ describe('the folder tabs', () => {
     const html = renderWhatItBuilt(view({ by: 'models' }));
     const tabs = html.match(/<a class="ftab"[^>]*>.*?<\/a>/g) ?? [];
     assert.equal(tabs.length, 4);
-    assert.match(tabs[0]!, /href="\?by=features#built">Features <span class="n">5<\/span>/);
-    assert.match(tabs[1]!, /href="\?by=projects#built">Projects <span class="n">2<\/span>/);
-    assert.match(tabs[2]!, /href="\?by=models#built" aria-current="page">Models/);
-    assert.match(tabs[3]!, /href="\?by=kinds#built">Token kinds<\/a>/);
+    assert.match(tabs[0]!, /href="\?by=features#built" data-sheet="features">Features <span class="n">5<\/span>/);
+    assert.match(tabs[1]!, /href="\?by=projects#built" data-sheet="projects">Projects <span class="n">2<\/span>/);
+    assert.match(tabs[2]!, /href="\?by=models#built" data-sheet="models" aria-current="page">Models/);
+    assert.match(tabs[3]!, /href="\?by=kinds#built" data-sheet="kinds">Token kinds<\/a>/);
     assert.equal(html.match(/aria-current/g)?.length, 1);
   });
 
@@ -131,10 +134,13 @@ describe('the folder tabs', () => {
     for (const v of ['', 'Kinds', 'nope', undefined, null, ['models'], 3]) assert.equal(builtTab(v), 'features', String(v));
   });
 
-  test('only the open sheet is drawn', () => {
+  test('every sheet is drawn, so a tab switches with no request; only the open one shows', () => {
     const html = renderWhatItBuilt(view({ by: 'projects' }));
-    assert.match(html, /<th scope="col">Project<\/th>/);
-    assert.doesNotMatch(html, /<th scope="col">Feature<\/th>|<th scope="col">Model<\/th>/);
+    assert.deepEqual(sheetNames(html), { all: ['features', 'projects', 'models', 'kinds'], shown: ['projects'] });
+    const shown = shownSheet(html);
+    assert.match(shown, /<th scope="col">Project<\/th>/);
+    assert.doesNotMatch(shown, /<th scope="col">Feature<\/th>|<th scope="col">Model<\/th>/);
+    assert.match(sheetOf(html, 'features'), /<th scope="col">Feature<\/th>/);
   });
 });
 
@@ -214,7 +220,7 @@ describe('the sheets', () => {
   test(`past ${BUILT_ROWS} rows the rest fold into one line with their sum`, () => {
     const many = Array.from({ length: BUILT_ROWS + 3 }, (_, i) =>
       feature({ key: `f${i}`, name: `Feature ${i}`, usd: 20 - i }));
-    const html = renderWhatItBuilt(view({ built: built({ features: many }) }));
+    const html = sheetOf(renderWhatItBuilt(view({ built: built({ features: many }) })), 'features');
     assert.equal(html.match(/<tr>\s*<td><div class="b-name">/g)?.length, BUILT_ROWS);
     assert.match(html, /<div class="b-fold"><span>3 more: Feature 6, Feature 7, Feature 8<\/span><span class="num">\$39\.00<\/span><\/div>/);
   });

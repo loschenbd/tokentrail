@@ -1,5 +1,15 @@
+import { packageVersion } from '../../lib/version.js';
 import type { TrailHealth } from '../lib/trail-health.js';
 import { html, join, raw, type SafeHtml } from '../ui/html.js';
+import { SHELL_META } from '../ui/swap-rules.js';
+
+// Which shell drew a page. The router (client/router.ts) swaps a page in only
+// when it wears the same shell as the one on screen; after an upgrade, the
+// next page loads in full, with the new scripts and styles.
+let shellVersion: string | undefined;
+function shell(): string {
+  return (shellVersion ??= packageVersion() ?? 'dev');
+}
 
 // Which page this is. The four main sections are in the nav, Settings sits
 // behind the gear and Welcome is in the footer; the deeper pages (feature,
@@ -61,13 +71,20 @@ function pageName(title: string): string {
   return title.replace(/ · Tokentrail$/, '').replace(/^Tokentrail · /, '');
 }
 
+/**
+ * A control that submits its form as it changes. requestSubmit fires the
+ * submit event, so the router can swap the next page in; form.submit()
+ * would load it in full. Browsers without it still submit.
+ */
+export const SUBMIT_ON_CHANGE = 'this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()';
+
 function filters(opts: ShellOptions): SafeHtml | null {
   const page = opts.activeTab;
   if (page === undefined || !WINDOWED.has(page)) return null;
   const selected = (on: boolean) => raw(on ? ' selected' : '');
   return html`<div class="page-filters"><form method="get" class="range-form">
       <label class="label" for="days">Window</label>
-      <select id="days" name="days" onchange="this.form.submit()">${[7, 30, 90, 365].map(
+      <select id="days" name="days" onchange="${SUBMIT_ON_CHANGE}">${[7, 30, 90, 365].map(
         (d) => html`<option value="${d}"${selected(d === opts.days)}>${d === 365 ? 'all' : `${d}d`}</option>`,
       )}</select>
     </form></div>`;
@@ -115,6 +132,7 @@ export function renderShell(opts: ShellOptions, body: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
+<meta name="${SHELL_META}" content="${shell()}">
 <title>${opts.title}</title>
 <script>
 // Apply the saved theme before first paint so there's no light-mode flash on

@@ -4,12 +4,13 @@
 // and PRs. The server sends the compressed and the real x for every point, and
 // the corners ("knots") that map one onto the other.
 import { escapeHtml } from '../ui/html.js';
+import { onPage } from './page.js';
 import type { SessionTrailPayload } from './payload-types.js';
 import { cssVar } from './theme.js';
 
 const esc = (s: string | number): string => escapeHtml(String(s));
 
-function main(): void {
+function main(): (() => void) | void {
   const node = document.getElementById('session-trail');
   const dataNode = document.getElementById('session-trail-data');
   const lanesNode = document.getElementById('session-trail-lanes');
@@ -298,14 +299,23 @@ function main(): void {
     });
   }
   let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  const stop = new AbortController();
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => { if (u) u.setSize({ width: node!.clientWidth, height: HEIGHT() }); }, 120);
-  });
+  }, { signal: stop.signal });
   // uPlot bakes colours into the canvas: rebuild on a theme change too.
   const prior = window.__ttRerenderChart;
-  window.__ttRerenderChart = function () { if (prior) prior(); build(); };
+  const rerender = function (): void { if (prior) prior(); build(); };
+  window.__ttRerenderChart = rerender;
   build();
+  // The page is going: the chart, its listeners and its theme hook go with it.
+  return () => {
+    stop.abort();
+    clearTimeout(resizeTimer);
+    if (u) { u.destroy(); u = null; }
+    if (window.__ttRerenderChart === rerender) window.__ttRerenderChart = prior;
+  };
 }
 
-main();
+onPage(main);

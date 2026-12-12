@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pkgRoot } from '../lib/pkg-root.js';
+import { SWAP_HEADER } from './ui/swap-rules.js';
 
 // Read the app version from package.json via the shared pkgRoot() walk-up
 // (works in dev and from the installed dist/ layout). Falls back to '0.0.0'
@@ -66,22 +67,28 @@ async function offline(path) {
   const page = (await saved.text()).replace('<main id="main">', '<main id="main">' + note);
   return html(page);
 }
+// Keep Today's HTML, stamped with when, for the offline page.
+function keepToday(e, url, res) {
+  if (res && res.ok && url.pathname === '/' && !url.search && (res.headers.get('content-type') || '').startsWith('text/html')) {
+    const copy = res.clone();
+    e.waitUntil(copy.text().then((body) => caches.open(PAGES).then((c) => c.put('/', new Response(body, {
+      headers: { 'content-type': 'text/html; charset=utf-8', [SAVED_AT]: String(Date.now()) },
+    })))));
+  }
+  return res;
+}
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (e.request.mode === 'navigate') {
-    e.respondWith(
-      fetch(e.request).then((res) => {
-        // Keep Today's HTML, stamped with when, for the offline page.
-        if (res && res.ok && url.pathname === '/' && !url.search && (res.headers.get('content-type') || '').startsWith('text/html')) {
-          const copy = res.clone();
-          e.waitUntil(copy.text().then((body) => caches.open(PAGES).then((c) => c.put('/', new Response(body, {
-            headers: { 'content-type': 'text/html; charset=utf-8', [SAVED_AT]: String(Date.now()) },
-          })))));
-        }
-        return res;
-      }).catch(() => offline(url.pathname))
-    );
+    e.respondWith(fetch(e.request).then((res) => keepToday(e, url, res)).catch(() => offline(url.pathname)));
+    return;
+  }
+  // The dashboard's router fetches Today to swap it in: keep that copy too.
+  // Offline, the fetch fails and the router loads the page in full, which
+  // lands on the offline page above.
+  if (url.pathname === '/' && !url.search && e.request.headers.get(${JSON.stringify(SWAP_HEADER)})) {
+    e.respondWith(fetch(e.request).then((res) => keepToday(e, url, res)));
     return;
   }
   if (!url.pathname.startsWith('/static/')) return; // network-only

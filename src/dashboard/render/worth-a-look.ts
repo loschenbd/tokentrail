@@ -1,17 +1,17 @@
 import type { WorthALookVM } from '../data/worth-a-look.js';
 import { ANOMALY_KINDS } from '../../../config/anomaly.js';
-import { escapeHtml } from './shell.js';
+import { SUBMIT_ON_CHANGE, escapeHtml } from './shell.js';
 
 export function renderWorthALook(vm: WorthALookVM): string {
   const activeCount = vm.items.filter((i) => !i.dismissed).length;
 
   // Toggle: a GET form that posts back to the same page with ?showDismissed.
-  // Plain checkbox + onchange.submit() — no JS needed for the toggle itself.
+  // A plain checkbox that submits as it changes; the router swaps the page in.
   const toggleChecked = vm.showDismissed ? ' checked' : '';
   const toggleHtml = `
     <form method="get" action="/findings" class="show-dismissed-toggle">
       <label>
-        <input type="checkbox" name="showDismissed" value="1"${toggleChecked} onchange="this.form.submit()">
+        <input type="checkbox" name="showDismissed" value="1"${toggleChecked} onchange="${SUBMIT_ON_CHANGE}">
         Show dismissed (${vm.dismissedCount})
       </label>
     </form>

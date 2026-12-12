@@ -33,6 +33,7 @@ import {
 import { usd } from '../src/dashboard/render/receipt.js';
 import { spendHref } from '../src/dashboard/render/spend.js';
 import { DELTA_FLOOR_DAYS, DELTA_FLOOR_USD } from '../src/dashboard/render/entity.js';
+import { sheetNames, sheetOf, shownSheet } from './fixtures/sheets.js';
 
 // Spend's foot, "Where it went": the window's spend cut five ways on folder
 // tabs, with projects as small multiples.
@@ -93,7 +94,11 @@ function vm(over: Partial<SpendBreakdownVM> = {}): SpendBreakdownVM {
 }
 
 function strip(prs: Array<Partial<StripPr>> = []): PrStripVM {
-  const list = prs.map((p) => ({ project: { key: 'repo:fernwood/atlas', name: 'atlas', slot: 1 }, ...p })) as StripPr[];
+  // Whole PRs, as the PRs sheet draws them even while another tab is open.
+  const list = prs.map((p) => ({
+    repo: 'fernwood/atlas', number: 1, title: null, mergedOn: TO, usd: 4, row: 'counted', standing: null,
+    project: { key: 'repo:fernwood/atlas', name: 'atlas', slot: 1 }, ...p,
+  })) as StripPr[];
   return { from: FROM, to: TO, anyPrs: list.length > 0, prs: list, cost: {} } as unknown as PrStripVM;
 }
 
@@ -312,7 +317,7 @@ describe('the tabs', () => {
       '/spend?days=7&amp;source=claude&amp;month=2026-11&amp;by=kinds#breakdown',
     ]);
     assert.equal(out.match(/aria-current="page"/g)?.length, 1);
-    assert.match(out, /by=kinds#breakdown" aria-current="page">Token kinds<\/a>/);
+    assert.match(out, /by=kinds#breakdown" data-sheet="kinds" aria-current="page">Token kinds<\/a>/);
   });
 
   test('each tab but token kinds counts its rows', () => {
@@ -448,7 +453,7 @@ describe('the breakdown on the demo ledger', () => {
     assert.equal(n.days.length, 30, 'N days are just those days');
   });
 
-  test('each tab opens its own sheet on the page', async () => {
+  test('each tab opens its own sheet on the page; the others are drawn, hidden', async () => {
     const sheets: Record<string, RegExp> = {
       projects: /<table class="b-ledger mp-ledger">/,
       features: /The window&#39;s spend by feature, costliest first/,
@@ -458,11 +463,16 @@ describe('the breakdown on the demo ledger', () => {
     };
     for (const t of SPEND_TABS) {
       const page = section(await get(t === 'projects' ? '/spend?days=30' : `/spend?days=30&by=${t}`));
-      assert.match(page, sheets[t]!, t);
-      for (const other of SPEND_TABS.filter((o) => o !== t)) assert.doesNotMatch(page, sheets[other]!, `${t} shows only its own sheet, not ${other}`);
+      assert.deepEqual(sheetNames(page), { all: [...SPEND_TABS], shown: [t] }, t);
+      const shown = shownSheet(page);
+      assert.match(shown, sheets[t]!, t);
+      for (const other of SPEND_TABS.filter((o) => o !== t)) {
+        assert.doesNotMatch(shown, sheets[other]!, `${t} shows only its own sheet, not ${other}`);
+        assert.match(sheetOf(page, other), sheets[other]!, `${other} is drawn for its tab to switch to`);
+      }
       assert.equal(page.match(/aria-current="page"/g)?.length, 1, t);
     }
-    assert.match(section(await get('/spend?days=30&by=everything')), sheets.projects!, 'an unknown tab is the first');
+    assert.match(shownSheet(section(await get('/spend?days=30&by=everything'))), sheets.projects!, 'an unknown tab is the first');
   });
 
   test('the filters and the calendar keep the open tab', async () => {

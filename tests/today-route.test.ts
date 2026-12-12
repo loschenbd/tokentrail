@@ -12,6 +12,7 @@ import { _setSettingsDirForTest } from '../src/lib/settings.js';
 import { resetConfigCache } from '../src/lib/config.js';
 import { DEMO_HIDDEN_PATTERN, seedDemoLedger } from '../src/demo/ledger.js';
 import { buildServer } from '../src/dashboard/server.js';
+import { shownSheet } from './fixtures/sheets.js';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3') as typeof DatabaseType;
@@ -78,8 +79,8 @@ describe('GET / (Today)', () => {
     const aside = /<span class="built-aside">(\$[\d,.]+) today, every dollar placed<\/span>/.exec(page)?.[1];
     assert.ok(head && aside, 'both figures drawn');
     assert.equal(aside, head);
-    assert.match(page, /<a class="ftab" href="\?by=features#built" aria-current="page">Features/);
-    // The hidden project spends today too, and stays off every tab.
+    assert.match(page, /<a class="ftab" href="\?by=features#built" data-sheet="features" aria-current="page">Features/);
+    // The hidden project spends today too, and stays off every tab (all are drawn).
     const built = page.slice(page.indexOf('<section class="built"'), page.indexOf('</section>', page.indexOf('class="fsheet"')));
     assert.doesNotMatch(built, /garden|[Pp]lanner/);
     const projects = (await app.inject({ url: '/?by=projects' })).body;
@@ -88,13 +89,13 @@ describe('GET / (Today)', () => {
 
   test('?by= opens that cut; a bad one falls back to Features', async () => {
     const models = (await app.inject({ url: '/?by=models' })).body;
-    assert.match(models, /href="\?by=models#built" aria-current="page">Models/);
-    assert.match(models, /<th scope="col">Model<\/th>/);
-    assert.match(models, /<code class="b-model">claude-/);
+    assert.match(models, /href="\?by=models#built" data-sheet="models" aria-current="page">Models/);
+    assert.match(shownSheet(models), /<th scope="col">Model<\/th>/);
+    assert.match(shownSheet(models), /<code class="b-model">claude-/);
     const kinds = (await app.inject({ url: '/?by=kinds' })).body;
-    assert.match(kinds, /<div class="b-kind">Cache reads/);
+    assert.match(shownSheet(kinds), /<div class="b-kind">Cache reads/);
     const bad = (await app.inject({ url: '/?by=%3Cscript%3E' })).body;
-    assert.match(bad, /href="\?by=features#built" aria-current="page">Features/);
+    assert.match(bad, /href="\?by=features#built" data-sheet="features" aria-current="page">Features/);
     // The value is matched against the four tabs, never echoed.
     assert.doesNotMatch(bad, /by=<script|by=%3Cscript|by=&lt;script/i);
   });

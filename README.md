@@ -1436,6 +1436,12 @@ session, so it is safe on a shared screen. The panel's Worth a look mark
 turns terracotta when the top finding is high, amber when medium. On by
 default; switch it in **Settings → Alerts**, or mute a kind to leave it out.
 
+**How often it asks.** From launch, the app asks the daemon for today's
+figures once a minute. While the screens are asleep or locked, or another
+user's session is in front, it asks every five minutes, so an alert can
+arrive up to five minutes late. Waking or unlocking catches up at once, and
+opening the panel fetches unless the figures are under 15 seconds old.
+
 `tokentrail limits` prints the same windows, shares, usage credits and
 forecast from the daemon's stored readings. It also shows what a point of
 the weekly limit bought in API-priced Claude Code use, and each project's

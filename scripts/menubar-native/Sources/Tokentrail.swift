@@ -517,12 +517,57 @@ func newlyCrossed(
 
 // MARK: - Store
 
+// How often the app asks the daemon for today's figures: once a minute while
+// someone could be looking, every five minutes while the screens are asleep
+// or locked or another user's session is in front. Alerts still arrive then,
+// up to five minutes late. Waking, unlocking or opening the panel fetches at
+// once unless the figures are fresh.
+enum Poll {
+    static let seenEvery: TimeInterval = 60
+    static let unseenEvery: TimeInterval = 300
+    /// The panel fetches on opening unless the last fetch is this recent.
+    static let freshFor: TimeInterval = 15
+
+    static func every(seen: Bool) -> TimeInterval { seen ? seenEvery : unseenEvery }
+
+    static func seen(screensAsleep: Bool, locked: Bool, sessionActive: Bool) -> Bool {
+        !screensAsleep && !locked && sessionActive
+    }
+
+    /// Fetch now? Not when the last fetch began within `freshFor`.
+    static func due(lastFetch: Date?, now: Date, freshFor: TimeInterval = freshFor) -> Bool {
+        guard let last = lastFetch else { return true }
+        return now.timeIntervalSince(last) >= freshFor
+    }
+
+    /// Whether this session's screen is locked right now.
+    static func screenLocked() -> Bool {
+        let d = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return d?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+}
+
 @MainActor
 final class Store: ObservableObject {
     @Published var today: TodayResponse?
     @Published var error: String?
     @Published var trail: TrailStatus?
     private var timer: Timer?
+    /// Every poll timer made, the stopped ones included: the self-test
+    /// checks only one is ever running.
+    private(set) var timers: [Timer] = []
+    /// The running timer's interval; nil before start().
+    private(set) var pollEvery: TimeInterval?
+    /// When the last fetch began. The self-test sets it to age a fetch.
+    var lastFetchAt: Date?
+    private var fetching = false
+    private var screensAsleep = false
+    private var locked = false
+    private var sessionActive = true
+    private var watchers: [(NotificationCenter, NSObjectProtocol)] = []
+    private let fetch: () async throws -> TodayResponse
+    private let readTrail: () -> TrailStatus?
+    private let watch: Bool
     private var budgetMarkers: Set<String> =
         Set(UserDefaults.standard.stringArray(forKey: "budgetMarkers") ?? [])
     // Ids of limit alerts already notified, newest last. An id names one
@@ -537,24 +582,100 @@ final class Store: ObservableObject {
         UserDefaults.standard.object(forKey: "findingNoteSentAt") as? Date
     private var didRequestAuth = false
 
-    init(preloaded: TodayResponse? = nil, trail: TrailStatus? = nil) {
+    init(preloaded: TodayResponse? = nil, trail: TrailStatus? = nil,
+         fetch: @escaping () async throws -> TodayResponse = { try await Api.fetch() },
+         readTrail: @escaping () -> TrailStatus? = { StatusFile.read() },
+         watch: Bool = true) {
         self.today = preloaded
         self.trail = trail
+        self.fetch = fetch
+        self.readTrail = readTrail
+        self.watch = watch
     }
 
+    /// Starts the poll, once for the app's life. The menu-bar label calls
+    /// this at launch, and the panel each time it opens: a timer per call
+    /// once had a long-running app polling many times a minute.
     func start() {
+        guard timer == nil else { return }
+        if watch {
+            locked = Poll.screenLocked()
+            watchSessions()
+        }
+        schedule(every: Poll.every(seen: isSeen))
         Task { await refresh() }
-        // Poll every 60s — same cadence as the SwiftBar plugin, but this is
-        // one URLSession call in a live process, not a fresh Node spawn.
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { await self?.refresh() }
+    }
+
+    /// The panel opened: current figures, unless the last fetch was moments ago.
+    func panelOpened() {
+        guard timer != nil else { return start() }
+        if Poll.due(lastFetch: lastFetchAt, now: Date()) { Task { await refresh() } }
+    }
+
+    private var isSeen: Bool {
+        Poll.seen(screensAsleep: screensAsleep, locked: locked, sessionActive: sessionActive)
+    }
+
+    /// Back to once a minute (fetching now if a minute has passed), or down
+    /// to every five, as the screens and the session change.
+    func seenChanged() {
+        guard timer != nil else { return }
+        let every = Poll.every(seen: isSeen)
+        if every != pollEvery { schedule(every: every) }
+        if isSeen, Poll.due(lastFetch: lastFetchAt, now: Date(), freshFor: Poll.seenEvery) {
+            Task { await refresh() }
         }
     }
 
+    /// For the self-test: as if the screens slept or woke.
+    func setScreensAsleep(_ asleep: Bool) {
+        screensAsleep = asleep
+        seenChanged()
+    }
+
+    private func schedule(every: TimeInterval) {
+        timer?.invalidate()
+        pollEvery = every
+        let t = Timer(timeInterval: every, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.refresh() }
+        }
+        // Lets macOS fold the wake-up in with others nearby.
+        t.tolerance = every / 10
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        timers.append(t)
+    }
+
+    private func watchSessions() {
+        let ws = NSWorkspace.shared.notificationCenter
+        let dist = DistributedNotificationCenter.default()
+        func on(_ center: NotificationCenter, _ name: Notification.Name, _ f: @escaping @MainActor (Store) -> Void) {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    f(self)
+                    self.seenChanged()
+                }
+            }
+            watchers.append((center, token))
+        }
+        on(ws, NSWorkspace.screensDidSleepNotification) { $0.screensAsleep = true }
+        on(ws, NSWorkspace.screensDidWakeNotification) { $0.screensAsleep = false }
+        on(ws, NSWorkspace.sessionDidResignActiveNotification) { $0.sessionActive = false }
+        on(ws, NSWorkspace.sessionDidBecomeActiveNotification) { $0.sessionActive = true }
+        on(dist, Notification.Name("com.apple.screenIsLocked")) { $0.locked = true }
+        on(dist, Notification.Name("com.apple.screenIsUnlocked")) { $0.locked = false }
+    }
+
     func refresh() async {
-        trail = StatusFile.read()
+        // One fetch at a time: a slow daemon must not stack them up.
+        guard !fetching else { return }
+        fetching = true
+        defer { fetching = false }
+        lastFetchAt = Date()
+        trail = readTrail()
         do {
-            let t = try await Api.fetch()
+            let t = try await fetch()
             today = t
             error = nil
             maybeNotify(t)
@@ -1740,7 +1861,7 @@ struct TokentrailApp: App {
     var body: some Scene {
         MenuBarExtra {
             PanelView(store: store)
-                .onAppear { store.start() }
+                .onAppear { store.panelOpened() }
         } label: {
             // Today's number in the menu bar, with a flame when it's an
             // unusual burn day (hot wins over the panel's live dot). An
@@ -1756,6 +1877,9 @@ struct TokentrailApp: App {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel([store.menuTitle, store.limitsSummary].compactMap { $0 }.joined(separator: ". "))
+            // The label is drawn at launch, so the title and the alerts
+            // don't wait for the panel's first opening.
+            .onAppear { store.start() }
         }
         .menuBarExtraStyle(.window)
     }
@@ -1778,6 +1902,7 @@ enum Main {
         TokentrailApp.main()
     }
 
+    @MainActor
     static func runNotificationSelftest() {
         func check(_ cond: Bool, _ msg: String) {
             if !cond { FileHandle.standardError.write("FAIL: \(msg)\n".data(using: .utf8)!); exit(1) }
@@ -1858,8 +1983,93 @@ enum Main {
               "the panel lists the daemon's issues, then the handshake's")
         check(shaken.map { StatusFile.panelIssues($0, app: "0.25.0").map(\.id) } == ["capture-stalled"],
               "and nothing extra when they agree")
+        runPollSelftest(check)
         FileHandle.standardError.write("selftest-notifications OK\n".data(using: .utf8)!)
         exit(0)
+    }
+
+    // The poll: one timer however often it's started, slower when no one can
+    // see the menu bar, one fetch at a time. A stub stands in for the daemon.
+    @MainActor
+    static func runPollSelftest(_ check: (Bool, String) -> Void) {
+        check(Poll.every(seen: true) == 60 && Poll.every(seen: false) == 300, "once a minute seen, every five unseen")
+        check(Poll.seen(screensAsleep: false, locked: false, sessionActive: true), "awake, unlocked, in front: seen")
+        check(!Poll.seen(screensAsleep: true, locked: false, sessionActive: true), "screens asleep: unseen")
+        check(!Poll.seen(screensAsleep: false, locked: true, sessionActive: true), "locked: unseen")
+        check(!Poll.seen(screensAsleep: false, locked: false, sessionActive: false), "another user in front: unseen")
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        check(Poll.due(lastFetch: nil, now: t0), "never fetched: due")
+        check(!Poll.due(lastFetch: t0, now: t0 + 14), "fetched 14 s ago: fresh")
+        check(Poll.due(lastFetch: t0, now: t0 + 15), "fetched 15 s ago: due")
+
+        final class Count { var n = 0 }
+        let calls = Count()
+        let store = Store(fetch: {
+            calls.n += 1
+            try await Task.sleep(nanoseconds: 100_000_000)
+            throw URLError(.cannotConnectToHost)
+        }, readTrail: { nil }, watch: false)
+        func spin(_ seconds: TimeInterval) {
+            let end = Date() + seconds
+            while Date() < end { RunLoop.main.run(mode: .default, before: Date() + 0.01) }
+        }
+        let running = { store.timers.filter(\.isValid).count }
+
+        check(store.pollEvery == nil && running() == 0, "nothing runs before start")
+        store.start()
+        spin(0.3)
+        check(calls.n == 1, "starting fetches at once (got \(calls.n))")
+        check(store.lastFetchAt != nil, "the fetch is remembered")
+        store.start()
+        store.panelOpened()
+        store.panelOpened()
+        check(running() == 1 && store.timers.count == 1, "started four times, one timer")
+        check(store.pollEvery == 60, "once a minute")
+        spin(0.5)
+        check(calls.n == 1, "no more fetches for the starts and openings right after it (got \(calls.n))")
+
+        store.setScreensAsleep(true)
+        check(store.pollEvery == 300 && running() == 1 && store.timers.count == 2, "asleep: one timer, every five minutes")
+        spin(0.3)
+        check(calls.n == 1, "falling asleep fetches nothing")
+        store.setScreensAsleep(false)
+        check(store.pollEvery == 60 && running() == 1, "awake again: once a minute, still one timer")
+        spin(0.3)
+        check(calls.n == 1, "waking within a minute of the last fetch doesn't fetch again")
+
+        Task { await store.refresh() }
+        Task { await store.refresh() }
+        spin(0.5)
+        check(calls.n == 2, "two refreshes at once make one fetch (got \(calls.n))")
+        store.panelOpened()
+        spin(0.3)
+        check(calls.n == 2, "opening the panel right after a fetch doesn't fetch again")
+        store.lastFetchAt = Date() - 20
+        store.panelOpened()
+        spin(0.3)
+        check(calls.n == 3, "opening the panel 20 s after a fetch fetches")
+
+        let made = store.timers.count
+        store.seenChanged()
+        check(store.timers.count == made && running() == 1, "nothing changed: no new timer")
+        store.lastFetchAt = Date() - 30
+        store.setScreensAsleep(true)
+        store.setScreensAsleep(false)
+        spin(0.3)
+        check(calls.n == 3, "waking 30 s after a fetch: the minute's poll comes soon enough")
+        store.lastFetchAt = Date() - 61
+        store.setScreensAsleep(true)
+        store.setScreensAsleep(false)
+        spin(0.3)
+        check(calls.n == 4, "waking a minute after the last fetch fetches at once")
+
+        let asleep = Store(fetch: { throw URLError(.cannotConnectToHost) }, readTrail: { nil }, watch: false)
+        asleep.setScreensAsleep(true)
+        check(asleep.pollEvery == nil, "nothing runs before start, asleep or not")
+        asleep.start()
+        check(asleep.pollEvery == 300, "started while asleep: every five minutes")
+        spin(0.2)
+        for t in store.timers + asleep.timers { t.invalidate() }
     }
 
     // Headless verification: fetch once, render the panel to a PNG, exit.

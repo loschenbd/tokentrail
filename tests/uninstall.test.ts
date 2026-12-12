@@ -371,6 +371,9 @@ describe('the ledger', () => {
       mkdirSync(join(checkout, 'data'));
       const db = join(checkout, 'data', 'tracker.db');
       writeFileSync(db, 'dev ledger');
+      mkdirSync(join(checkout, 'data', 'backups'));
+      const copy = join(checkout, 'data', 'backups', 'tracker.before-0.25.0.db');
+      writeFileSync(copy, 'dev copy');
       const w = installed(via === 'the daemon plist' ? { dbPath: db } : {});
       if (via === 'TRACKER_DB_PATH') rmSync(join(w.home, 'Library', 'LaunchAgents', `${DAEMON}.plist`));
       const env = via === 'TRACKER_DB_PATH' ? { TRACKER_DB_PATH: db } : {};
@@ -378,6 +381,7 @@ describe('the ledger', () => {
       assert.match(renderUninstallPlan(items, w.ctx).join('\n'), /tracker\.db.*git checkout/);
       assert.deepEqual(applyUninstall(items).failures, []);
       assert.equal(readFileSync(db, 'utf8'), 'dev ledger');
+      assert.equal(readFileSync(copy, 'utf8'), 'dev copy', 'its upgrade backup stays with it');
     });
   }
 
@@ -388,6 +392,41 @@ describe('the ledger', () => {
     assert.deepEqual(applyUninstall(planUninstall(w.ctx, { env: {} })).failures, []);
     for (const f of [db, `${db}-wal`, `${db}-shm`]) assert.equal(existsSync(f), false, `${f} is left`);
     for (const f of ['ledger.db', 'ledger.db-wal', 'ledger.db-shm']) assert.ok(existsSync(join(w.home, '.Trash', f)), `${f} not in the Trash`);
+  });
+
+  // backups/ beside a ledger kept anywhere, with the given files in it.
+  const ledgerWithBackups = (files: string[]) => {
+    const dir = tempDir('tt-ledger-');
+    const db = join(dir, 'ledger.db');
+    writeFileSync(db, 'x');
+    const backups = join(dir, 'backups');
+    mkdirSync(backups);
+    for (const f of files) writeFileSync(join(backups, f), f);
+    return { db, backups, w: installed({ dbPath: db }) };
+  };
+
+  test('its upgrade backups go with it, folder and all, since they hold the same calls and prompts', () => {
+    const { backups, w } = ledgerWithBackups(['tracker.before-0.24.1.db', 'tracker.before-0.25.0.db', '.DS_Store']);
+    const items = planUninstall(w.ctx, { env: {} });
+    assert.match(renderUninstallPlan(items, w.ctx).join('\n'), /ledger\.db \(the ledger, with its upgrade backups\)/);
+    assert.deepEqual(applyUninstall(items).failures, []);
+    assert.equal(existsSync(backups), false, 'backups/ is left');
+    assert.equal(readFileSync(join(w.home, '.Trash', 'backups', 'tracker.before-0.25.0.db'), 'utf8'), 'tracker.before-0.25.0.db');
+  });
+
+  test('a backups folder holding anything else stays, and only Tokentrail’s copies leave it', () => {
+    const ours = ['tracker.before-0.25.0.db', 'tracker.before-0.25.0.db.tmp-4242'];
+    const { backups, w } = ledgerWithBackups([...ours, 'photos.zip']);
+    assert.deepEqual(applyUninstall(planUninstall(w.ctx, { env: {} })).failures, []);
+    assert.deepEqual(readdirSync(backups), ['photos.zip']);
+    for (const f of ours) assert.ok(existsSync(join(w.home, '.Trash', f)), `${f} not in the Trash`);
+  });
+
+  test('--keep-data keeps its upgrade backups too', () => {
+    const { db, backups, w } = ledgerWithBackups(['tracker.before-0.25.0.db']);
+    assert.deepEqual(applyUninstall(planUninstall(w.ctx, { env: {}, keepData: true })).failures, []);
+    assert.ok(existsSync(db));
+    assert.deepEqual(readdirSync(backups), ['tracker.before-0.25.0.db']);
   });
 
   test('a TRACKER_DB_PATH that names a folder is never moved, even one named for Tokentrail', () => {

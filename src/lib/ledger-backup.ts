@@ -35,6 +35,11 @@ export type BackupRecord = {
 const BACKUP_NAME = /^tracker\.before-.+\.db$/;
 const TMP_NAME = /^tracker\.before-.+\.db\.tmp-\d+$/;
 
+/** A file this module writes in backups/: a copy, or one still being written. */
+export function isLedgerBackupName(name: string): boolean {
+  return BACKUP_NAME.test(name) || TMP_NAME.test(name);
+}
+
 export function backupDir(ledgerPath: string): string {
   return join(dirname(ledgerPath), BACKUP_DIR);
 }

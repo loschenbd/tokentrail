@@ -181,7 +181,10 @@ what happens to each, and asks before it changes anything:
   nothing else in it changed since.
 - **Moves to the Trash** Tokentrail's own data: the ledger, settings,
   backups, logs, `~/.config/tokentrail` and the menu-bar app's preferences.
-  Nothing is deleted, so you can put it back until you empty the Trash.
+  The copies made before each upgrade go with the ledger, even when
+  `TRACKER_DB_PATH` keeps it somewhere else. If their `backups/` folder holds
+  anything else, only Tokentrail's copies leave it. Nothing is deleted, so
+  you can put it back until you empty the Trash.
 
 It finds the repos from the record `init`, `install-hook` and set-up keep,
 from the session-end hook's log, and from the repo you run it in.

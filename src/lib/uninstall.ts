@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, parse, resolve } from 'node:path';
 import {
   DAEMON_LABEL,
@@ -12,6 +12,7 @@ import {
   undoStep,
   type SetupContext,
 } from './setup-steps.js';
+import { backupDir, isLedgerBackupName } from './ledger-backup.js';
 import { readJson, readState } from './setup-state.js';
 import { moveToTrash } from './trash.js';
 import { resolveTrackerDbPath } from './tracker-db-path.js';
@@ -116,6 +117,25 @@ function hookFiles(ctx: SetupContext, logFile: string): string[] {
     out.push(f);
   }
   return out.sort();
+}
+
+// The copies made before each upgrade sit in backups/ beside the ledger and
+// hold everything it does, prompts included, so they leave with it. Only
+// Tokentrail's own files are taken: the folder goes too when they're all it
+// holds (Finder's .DS_Store aside), and anything else in it stays.
+function ledgerBackups(dbPath: string): string[] {
+  const dir = backupDir(dbPath);
+  let names: string[];
+  try {
+    if (!statSync(dir).isDirectory()) return [];
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const ours = names.filter(isLedgerBackupName);
+  if (!ours.length) return [];
+  const others = names.filter((n) => !isLedgerBackupName(n) && n !== '.DS_Store');
+  return others.length ? ours.map((n) => join(dir, n)) : [dir];
 }
 
 export function planUninstall(ctx: SetupContext, opts: UninstallOptions = {}): UninstallItem[] {
@@ -232,7 +252,14 @@ export function planUninstall(ctx: SetupContext, opts: UninstallOptions = {}): U
     const holder = data
       .filter((d) => within(dbPath, new Set([id(d.path)!])))
       .sort((a, b) => resolve(b.path).length - resolve(a.path).length)[0];
-    if (!holder) data.push({ path: dbPath, what: 'the ledger', files: [dbPath, `${dbPath}-wal`, `${dbPath}-shm`] });
+    if (!holder) {
+      const backups = ledgerBackups(dbPath);
+      data.push({
+        path: dbPath,
+        what: backups.length ? 'the ledger, with its upgrade backups' : 'the ledger',
+        files: [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, ...backups],
+      });
+    }
     else if (holder.what === 'settings and backups') holder.what = 'the ledger, settings and backups';
     else if (holder.what === "Tokentrail's folder") holder.what = 'the ledger';
     else holder.what += ', with the ledger';

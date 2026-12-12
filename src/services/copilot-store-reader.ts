@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type DatabaseType from 'better-sqlite3';
 import { getConfig } from '../lib/config.js';
+import { isoTimestamp } from '../lib/local-day.js';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3') as typeof DatabaseType;
@@ -122,10 +123,10 @@ export function readUsageEvents(dbPath: string, sinceRowId: number): CopilotUsag
 }
 
 // Copilot writes created_at via SQLite datetime('now') → "YYYY-MM-DD HH:MM:SS"
-// (UTC, no zone). Normalize to an ISO-8601 Z string to match usage_events.
+// (UTC, no zone). Normalize to an ISO-8601 Z string to match usage_events,
+// which time filters compare against day bounds (lib/local-day.ts).
 function toIso(raw: unknown): string {
   const s = raw == null ? '' : String(raw);
   if (s === '') return new Date(0).toISOString();
-  if (s.includes('T')) return s; // already ISO-ish
-  return s.replace(' ', 'T') + 'Z';
+  return isoTimestamp(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
 }

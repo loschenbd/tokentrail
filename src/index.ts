@@ -341,6 +341,17 @@ program
   });
 
 program
+  .command('footprint')
+  .description("Measure the daemon's CPU and memory on made-up data, idle and with a session writing, against the published budget. Exits 1 over it.")
+  .option('--minutes <n>', 'How long each daemon runs (default 5; shorter runs overstate CPU)')
+  .option('--json', 'Print JSON')
+  .option('--keep', 'Keep the temporary folders')
+  .action(async (opts: { minutes?: string; json?: boolean; keep?: boolean }) => {
+    const { runFootprintCommand } = await import('./commands/footprint.js');
+    await runFootprintCommand(opts);
+  });
+
+program
   .command('network')
   .description('Show what Tokentrail may contact, or turn a switch on or off: offline, claude-limits, rates, cursor-cloud.')
   .argument('[switch]', 'offline | claude-limits | rates | cursor-cloud')
@@ -471,7 +482,18 @@ program
     // The dashboard daemon spawns `rollup --no-cluster` as a short-lived
     // child (see freshen.ts) so the full-history rollup's native SQLite
     // scratch is freed on process exit instead of ratcheting the daemon.
-    await runRollup({ cluster: opts.cluster !== false });
+    try {
+      await runRollup({ cluster: opts.cluster !== false });
+    } finally {
+      // Run by the daemon (an IPC channel is open): report this process's CPU
+      // for its footprint, whether the rollup worked or not. The channel
+      // doesn't keep the process alive: with no 'message' listener here, Node
+      // leaves it unref'd.
+      if (process.send) {
+        const u = process.cpuUsage();
+        process.send({ type: 'usage', cpuUs: u.user + u.system });
+      }
+    }
   });
 
 program

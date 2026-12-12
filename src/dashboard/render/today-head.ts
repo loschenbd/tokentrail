@@ -4,6 +4,7 @@ import { html, jsonForScriptTag, raw, type SafeHtml } from '../ui/html.js';
 import { tipAttr, type ChartTip } from '../ui/chart-tip.js';
 import { clock, dayTrailSvg, money, type DayTrailPayload } from '../ui/day-trail-svg.js';
 import { atHour } from '../data/day-trail.js';
+import { near, nearRange } from '../ui/month-trail-svg.js';
 
 // The top of Today: the day in a sentence, the figures that say whether it's
 // normal, and the trail that shows where it's heading.
@@ -110,7 +111,7 @@ function budgetTip(m: TodayFigures['month'], b: NonNullable<TodayFigures['month'
   const g = b.gauge;
   const rows: NonNullable<ChartTip['rows']> = [[money(m.usd), `of ${money(b.usd)} spent (${pct(g.pct)}): the figure, and the fill`]];
   if (g.pace !== null) rows.push([pct(g.pace), 'of the cycle gone, where a steady pace would be: the tick']);
-  if (b.projectedUsd !== null) rows.push([`≈ ${money(b.projectedUsd)}`, 'by the cycle’s end at this pace: the hatching']);
+  if (b.forecast) rows.push([`≈ ${near(b.forecast.usd)}`, `by the cycle’s end, likely ${nearRange(b.forecast.lowUsd, b.forecast.highUsd)}: the hatching`]);
   const day = new Date(`${b.resetsOn}T00:00:00`);
   const resets = Number.isFinite(day.getTime()) ? `Resets ${day.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}. ` : '';
   const over = g.forecast !== null && g.forecast > 100 ? 'On pace to pass the budget. ' : '';
@@ -159,7 +160,7 @@ export function renderFigures(t: DayTrail, f: TodayFigures, now: Date): SafeHtml
   if (m.budget) {
     const b = m.budget;
     figs.push(html`<div class="fig"><span class="k">${m.label}</span><b class="num">${money(m.usd)}<small> of ${money(b.usd)}</small></b>${gauge(b.gauge, `${pct(b.gauge.pct)} of the budget spent${b.gauge.pace !== null ? `; a steady pace would be at ${pct(b.gauge.pace)}` : ''}`, budgetTip(m, b))}<em>${
-      b.projectedUsd !== null ? `heading for about ${money(b.projectedUsd)}` : 'too early in the cycle to forecast'
+      b.forecast ? `heading for about ${near(b.forecast.usd)}, likely ${nearRange(b.forecast.lowUsd, b.forecast.highUsd)}` : 'not enough history yet to forecast'
     }</em></div>`);
   } else {
     figs.push(html`<div class="fig"><span class="k">${m.label}</span><b class="num">${money(m.usd)}</b><em>${

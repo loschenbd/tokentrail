@@ -5,8 +5,7 @@
 import { escapeHtml } from '../ui/html.js';
 import { initChartTips } from './chart-tip.js';
 import { liftDomBands } from './palette.js';
-import type { FeatureActivityPayload, HourBurnPayload } from './payload-types.js';
-import { cssVar } from './theme.js';
+import type { FeatureActivityPayload } from './payload-types.js';
 import { cacheTip, type CacheTipInput } from '../ui/cache-tip.js';
 
 function main(): void {

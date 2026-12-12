@@ -104,7 +104,7 @@ function trail(): DayTrail {
 function figures(over: Partial<TodayFigures> = {}): TodayFigures {
   return {
     week: { usd: 400, lastWeekUsd: 320, weekday: 'Thursday' },
-    month: { label: 'December', usd: 497, lastMonth: null, budget: { usd: 600, projectedUsd: 1401, resetsOn: '2027-01-01', gauge: { pct: 82.8, pace: 32, forecast: 233.5 } } },
+    month: { label: 'December', usd: 497, lastMonth: null, budget: { usd: 600, forecast: { usd: 1401, lowUsd: 1180, highUsd: 1620 }, resetsOn: '2027-01-01', gauge: { pct: 82.8, pace: 32, forecast: 233.5 } } },
     weekly: { gauge: { pct: 84, pace: 77, forecast: null }, resetsAt: new Date(2026, 11, 13, 5, 0).toISOString(), stale: true, fetchedAt: new Date(2026, 11, 10, 14, 0).toISOString() },
     session: { gauge: { pct: 38, pace: 52, forecast: null }, resetsAt: new Date(2026, 11, 10, 17, 6).toISOString() },
     ...over,
@@ -138,13 +138,14 @@ describe('the gauges', () => {
   test('a budget says the spend against it, the pace, the forecast in the hatching, and its reset', () => {
     const budget = tipsOf(String(renderFigures(trail(), figures(), NOW)), 'gauge')[2]!;
     assert.equal(budget.h, 'December budget');
-    assert.deepEqual(budget.rows!.map((r) => r[0]), ['$497', '32%', '≈ $1,401']);
+    // The forecast rounded as the figure below the gauge and Spend round it.
+    assert.deepEqual(budget.rows!.map((r) => r[0]), ['$497', '32%', '≈ $1,400']);
     assert.match(budget.rows![0]![1], /of \$600 spent \(83%\).*figure.*fill/);
     assert.match(budget.rows![1]![1], /tick/);
-    assert.match(budget.rows![2]![1], /hatch/);
+    assert.match(budget.rows![2]![1], /likely \$1,200–1,600: the hatching$/);
     assert.match(budget.note!, /^Resets Fri 1 Jan\. On pace to pass the budget\./);
     const early = tipsOf(String(renderFigures(trail(), figures({
-      month: { label: 'This cycle', usd: 50, lastMonth: null, budget: { usd: 600, projectedUsd: null, resetsOn: '2026-12-15', gauge: { pct: 8.3, pace: null, forecast: null } } },
+      month: { label: 'This cycle', usd: 50, lastMonth: null, budget: { usd: 600, forecast: null, resetsOn: '2026-12-15', gauge: { pct: 8.3, pace: null, forecast: null } } },
     }), NOW)), 'gauge')[2]!;
     assert.equal(early.h, 'This cycle’s budget');
     assert.equal(early.rows!.length, 1);

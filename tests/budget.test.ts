@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import { buildBudget, cycleBounds } from '../src/dashboard/data/budget.js';
+import { addDays, forecastMonth } from '../src/dashboard/data/spend.js';
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 // A usage_events row at local noon on `date` (YYYY-MM-DD) costing `usd`. Only
 // the columns buildBudget reads (timestamp, estimated_cost_usd, source) matter.
@@ -101,60 +104,89 @@ describe('buildBudget', () => {
     assert.equal(b.pctUsed, 9); // 18/200
   });
 
-  test('projects run-rate to cycle end and flags the over state', () => {
+  // Ten weeks of history: $10 a weekday, $2 a weekend day, but $250 on Monday
+  // 3 August. Saturday the 15th has $1 so far. The forecast's 8 weeks (20 Jun
+  // to 14 Aug) hold 40 weekdays and 16 weekend days: weekdays average $16
+  // (39 × 10 + 250, over 40) with a variance of 1,440; weekends $2, exactly.
+  const history = (db: Database.Database, source = 'jsonl') => {
+    for (let d = '2026-06-01'; d < TODAY; d = addDays(d, 1)) {
+      const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
+      seedAt(db, `${source}-${d}`, new Date(`${d}T12:00:00`).toISOString(), d === '2026-08-03' ? 250 : wd === 0 || wd === 6 ? 2 : 10, source);
+    }
+    seedAt(db, `${source}-${TODAY}`, new Date(`${TODAY}T09:00:00`).toISOString(), 1, source);
+  };
+
+  test('the month heads for its usual days, so one big day counts once, not spread across the month', () => {
     const db = new Database(':memory:'); runMigrations(db);
-    // 15 days elapsed, $20/day → projected ≈ $620 over a $100 budget.
-    const bounds = cycleBounds(TODAY, 1);
-    assert.equal(bounds.daysElapsed, 15);
-    seedEvent(db, 'a', TODAY, 20 * bounds.daysElapsed);
-    const b = buildBudget(db, { budgetUsd: 100, cycleStartDay: 1, today: TODAY })!;
+    history(db);
+    const b = buildBudget(db, { budgetUsd: 500, cycleStartDay: 1, today: TODAY })!;
+    // Spent: 10 weekdays and 4 weekend days of August before today, the $250
+    // day among them, and today's $1: 349. Today gets the rest of a usual
+    // Saturday ($1 more); 16–31 August are 11 weekdays at $16 and 5 weekend
+    // days at $2: 186. So 536, give or take √(11 × 1,440) = 125.86. A straight
+    // line from 349 over 15 days would have said 721.
+    assert.equal(b.spentUsd, 349);
     assert.equal(b.projectionReliable, true);
-    assert.ok(b.projectedUsd >= 20 * bounds.daysInCycle - 1);
+    assert.equal(b.projectedUsd, 536);
+    assert.equal(b.projectedLowUsd, 410.14);
+    assert.equal(b.projectedHighUsd, 661.86);
+    assert.equal(b.projectedPct, 107.2);
     assert.equal(b.state, 'over');
   });
 
-  test('run-rate at ~85% of budget reads as "warn"', () => {
+  test('it is the same forecast Spend gives the month, range and all', () => {
     const db = new Database(':memory:'); runMigrations(db);
-    const bounds = cycleBounds(TODAY, 1); // 15 elapsed / 31
-    // Spend so the projection lands ~85% of budget: perDay*31 = 0.85*budget.
-    const budgetUsd = 1000;
-    const perDay = (0.85 * budgetUsd) / bounds.daysInCycle;
-    seedEvent(db, 'a', TODAY, perDay * bounds.daysElapsed);
-    const b = buildBudget(db, { budgetUsd, cycleStartDay: 1, today: TODAY })!;
-    assert.equal(b.projectionReliable, true);
-    assert.ok(b.projectedPct >= 80 && b.projectedPct <= 100, `projectedPct=${b.projectedPct}`);
-    assert.equal(b.state, 'warn');
+    history(db);
+    seedCursorDay(db, '2026-07-20', 40);
+    seedCursorDay(db, '2026-08-11', 25);
+    const daily = new Map<string, number>();
+    for (const r of db.prepare(`SELECT date(timestamp, 'localtime') AS d, SUM(estimated_cost_usd) AS u FROM usage_events GROUP BY d`).all() as { d: string; u: number }[]) daily.set(r.d, r.u);
+    for (const [d, u] of [['2026-07-20', 40], ['2026-08-11', 25]] as const) daily.set(d, (daily.get(d) ?? 0) + u);
+    const spend = forecastMonth(daily, TODAY, '2026-06-01')!;
+    const b = buildBudget(db, { budgetUsd: 500, cycleStartDay: 1, today: TODAY })!;
+    assert.deepEqual([b.projectedUsd, b.projectedLowUsd, b.projectedHighUsd], [spend.usd, spend.lowUsd, spend.highUsd]);
   });
 
-  test('projection is unreliable in the first days; state ignores it', () => {
+  test('the state follows the forecast: over past the budget, warn from 80%, ok under', () => {
     const db = new Database(':memory:'); runMigrations(db);
-    // Day 1 of the cycle: a single big day over budget. pctUsed drives state,
-    // the wild ×31 projection is suppressed.
+    history(db);
+    const at = (budgetUsd: number) => buildBudget(db, { budgetUsd, cycleStartDay: 1, today: TODAY })!;
+    assert.deepEqual([at(500).state, at(600).state, at(1000).state], ['over', 'warn', 'ok']); // 107%, 89%, 54%
+    assert.equal(at(300).state, 'over'); // 116% spent already
+  });
+
+  test('a cycle from the 10th heads for the 9th of next month, its spend from the 10th', () => {
+    const db = new Database(':memory:'); runMigrations(db);
+    history(db);
+    const b = buildBudget(db, { budgetUsd: 500, cycleStartDay: 10, today: TODAY })!;
+    assert.deepEqual([b.cycleStart, b.cycleEnd], ['2026-08-10', '2026-09-10']);
+    // Spent 10–14 August, 5 weekdays at $10, and today's $1: 51 (the $250 day
+    // is in the cycle before). Then today's usual rest ($1) and 16 August to
+    // 9 September: 18 weekdays at $16 and 7 weekend days at $2, 302.
+    assert.equal(b.spentUsd, 51);
+    assert.equal(b.projectedUsd, 354);
+    assert.equal(b.projectedHighUsd, round2(354 + Math.sqrt(18 * 1440)));
+  });
+
+  test('without two weeks of history there is no forecast, and the state goes by spend alone', () => {
+    const db = new Database(':memory:'); runMigrations(db);
+    // A first day, over the budget: no forecast, and over from spend alone.
     seedEvent(db, 'a', '2026-08-01', 500);
     const b = buildBudget(db, { budgetUsd: 200, cycleStartDay: 1, today: '2026-08-01' })!;
     assert.equal(b.daysElapsed, 1);
     assert.equal(b.projectionReliable, false);
-    assert.equal(b.state, 'over'); // from pctUsed alone (250%), not the projection
-  });
-
-  test('a single spendy first day does not read as "trending over"', () => {
-    const db = new Database(':memory:'); runMigrations(db);
-    // 60% of budget on day 1: projection would scream over, but actual is <80%.
-    seedEvent(db, 'a', '2026-08-01', 120);
-    const b = buildBudget(db, { budgetUsd: 200, cycleStartDay: 1, today: '2026-08-01' })!;
-    assert.equal(b.projectionReliable, false);
-    assert.equal(b.state, 'ok'); // 60% actual, projection ignored early
-  });
-
-  test('low steady spend stays in the ok state', () => {
-    const db = new Database(':memory:'); runMigrations(db);
-    const bounds = cycleBounds(TODAY, 1); // 15 elapsed, reliable
-    // ~$1/day against a $1000 budget → projected ~$31, ~3% → ok.
-    seedEvent(db, 'a', TODAY, 1 * bounds.daysElapsed);
-    const b = buildBudget(db, { budgetUsd: 1000, cycleStartDay: 1, today: TODAY })!;
-    assert.equal(b.projectionReliable, true);
-    assert.equal(b.state, 'ok');
-    assert.ok(b.projectedPct < 80);
+    assert.deepEqual([b.projectedUsd, b.projectedPct, b.projectedLowUsd, b.projectedHighUsd], [500, 250, null, null]);
+    assert.equal(b.state, 'over');
+    // 60% on a first day is just 60%.
+    const db2 = new Database(':memory:'); runMigrations(db2);
+    seedEvent(db2, 'a', '2026-08-01', 120);
+    assert.equal(buildBudget(db2, { budgetUsd: 200, cycleStartDay: 1, today: '2026-08-01' })!.state, 'ok');
+    // Thirteen days of history is still too few; fourteen is enough.
+    const db3 = new Database(':memory:'); runMigrations(db3);
+    for (let i = 1; i <= 13; i++) seedEvent(db3, `h${i}`, addDays('2026-08-14', -i), 10);
+    assert.equal(buildBudget(db3, { budgetUsd: 200, cycleStartDay: 1, today: '2026-08-14' })!.projectionReliable, false);
+    seedEvent(db3, 'h14', '2026-07-31', 10);
+    assert.equal(buildBudget(db3, { budgetUsd: 200, cycleStartDay: 1, today: '2026-08-14' })!.projectionReliable, true);
   });
 });
 
@@ -199,6 +231,28 @@ describe('buildBudget per-source', () => {
     assert.ok(r);
     assert.equal(r!.budgetUsd, 0);          // no global → 0 (UI hides global bar)
     assert.equal(r!.sources.length, 1);
+  });
+
+  test('each cap forecasts from its own source: one only just begun has no forecast yet', () => {
+    const db = freshDb();
+    // Claude has had $10 a day since June; Copilot began yesterday.
+    for (let d = '2026-06-01'; d <= '2026-08-15'; d = addDays(d, 1)) seedEvent(db, `c-${d}`, d, 10);
+    seedAt(db, 'cp1', new Date('2026-08-14T12:00:00').toISOString(), 30, 'copilot');
+    seedAt(db, 'cp2', new Date('2026-08-15T12:00:00').toISOString(), 30, 'copilot');
+    const r = buildBudget(db, { budgetUsd: 1000, cycleStartDay: 1, today: '2026-08-15',
+      sourceBudgets: { claude: 400, copilot: 100, cursor: null } })!;
+    const claude = r.sources.find((s) => s.key === 'claude')!;
+    const copilot = r.sources.find((s) => s.key === 'copilot')!;
+    assert.equal(claude.projectionReliable, true);
+    assert.equal(claude.projectedUsd, 310);        // $10 every day of August
+    assert.equal(copilot.projectionReliable, false);
+    assert.equal(copilot.projectedUsd, 60);        // what it has spent, nothing guessed
+    assert.equal(copilot.state, 'ok');             // 60% spent, no forecast
+    // The total has Claude's history, and Copilot's $30 last Friday lifts its
+    // usual weekday to $10.75: $210 spent, then 11 weekdays at $10.75 and 5
+    // weekend days at $10.
+    assert.equal(r.projectionReliable, true);
+    assert.equal(r.projectedUsd, 378.25);
   });
 });
 

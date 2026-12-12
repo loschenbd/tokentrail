@@ -24,8 +24,8 @@ export type TodayFigures = {
   month: {
     label: string;          // "December", or "This cycle" for a budget that doesn't start on the 1st
     usd: number;
-    /** resetsOn: the day the next cycle starts, YYYY-MM-DD. */
-    budget: { usd: number; projectedUsd: number | null; resetsOn: string; gauge: Gauge } | null;
+    /** `forecast` is the budget's: Spend's forecast for the month, hidden projects counted; null without enough history. resetsOn: the day the next cycle starts, YYYY-MM-DD. */
+    budget: { usd: number; forecast: { usd: number; lowUsd: number; highUsd: number } | null; resetsOn: string; gauge: Gauge } | null;
     lastMonth: { label: string; usd: number } | null;
   };
   weekly: { gauge: Gauge; resetsAt: string | null; stale: boolean; fetchedAt: string | null } | null;
@@ -67,7 +67,9 @@ export function buildTodayFigures(
       usd: round2(b.spentUsd),
       budget: {
         usd: b.budgetUsd,
-        projectedUsd: b.projectionReliable ? b.projectedUsd : null,
+        forecast: b.projectionReliable
+          ? { usd: b.projectedUsd, lowUsd: b.projectedLowUsd ?? b.projectedUsd, highUsd: b.projectedHighUsd ?? b.projectedUsd }
+          : null,
         resetsOn: b.cycleEnd,
         gauge: {
           pct: clampPct(b.pctUsed),

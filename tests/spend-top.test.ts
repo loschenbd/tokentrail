@@ -8,9 +8,11 @@ import type DatabaseType from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { runMigrations } from '../src/db/migrations.js';
 import { _setDbForTest } from '../src/db/db.js';
-import { _setSettingsDirForTest } from '../src/lib/settings.js';
+import { _setSettingsDirForTest, readSettings, writeSettings } from '../src/lib/settings.js';
+import { buildBudget } from '../src/dashboard/data/budget.js';
+import { nearRange } from '../src/dashboard/ui/month-trail-svg.js';
 import { resetConfigCache } from '../src/lib/config.js';
-import { seedDemoFindingStates, seedDemoLedger } from '../src/demo/ledger.js';
+import { DEMO_HIDDEN_PATTERN, seedDemoFindingStates, seedDemoLedger } from '../src/demo/ledger.js';
 import { runRollup } from '../src/commands/rollup.js';
 import { buildServer } from '../src/dashboard/server.js';
 import { buildOverview } from '../src/dashboard/data/overview.js';
@@ -213,6 +215,14 @@ describe('buildSpendHead', () => {
     assert.equal(buildSpendHead(db, { window: { kind: 'month' }, now: NOW, budgetUsd: 600 }).month.budgetUsd, 600);
   });
 
+  test("the budget's own count rides along with the budget, its forecast only when it has one", () => {
+    const at = (budgetUsd: number, projectionReliable: boolean) =>
+      buildSpendHead(db, { window: { kind: 'month' }, now: NOW, budgetUsd, budget: { spentUsd: 560, projectedUsd: 938, projectionReliable } }).month.budgetCount;
+    assert.deepEqual(at(600, true), { spentUsd: 560, forecastUsd: 938 });
+    assert.deepEqual(at(600, false), { spentUsd: 560, forecastUsd: null });
+    assert.equal(at(0, true), null);
+  });
+
   test('an empty ledger says so, and has nothing to forecast', () => {
     const head = buildSpendHead(ledgerDb(), { window: { kind: 'days', days: 30 }, now: NOW });
     assert.equal(head.hasData, false);
@@ -332,6 +342,25 @@ describe('renderSpendHead', () => {
     assert.match(h1(1000, 5700), /, just inside the \$6,000 budget\./);
     assert.match(h1(1000, 6100), /, over the \$6,000 budget\./);
     assert.match(h1(6200, 9000), /, already past the \$6,000 budget\./);
+  });
+
+  test('the budget is weighed on its own count, hidden projects in, and the sentence says so when they move the figure', () => {
+    const h1 = (budgetCount: { spentUsd: number; forecastUsd: number | null }, month: object = {}) =>
+      renderSpendHead(head({}, { budgetCount, ...month }), 11).value.match(/<h1>(.*?)<\/h1>/)![1]!;
+    // Hidden projects that round away: one sentence, as before.
+    assert.equal(h1({ spentUsd: 1979.4, forecastUsd: 5482 }), '$1,979 in December so far. At your usual pace the month ends near $5,500, just inside the $6,000 budget.');
+    // Hidden projects that carry the month over: the page's figure, then the budget's.
+    assert.equal(
+      h1({ spentUsd: 2150, forecastUsd: 6230 }),
+      '$1,979 in December so far. At your usual pace the month ends near $5,500, or $6,200 counting hidden projects, over the $6,000 budget.'
+    );
+    // The clause is the budget's: past it already on its count, inside it on the page's.
+    assert.match(h1({ spentUsd: 6100, forecastUsd: 9000 }), /, or \$9,000 counting hidden projects, already past the \$6,000 budget\.$/);
+    // No forecast on the budget's count (a source only just begun): the share it has used, hidden projects named.
+    assert.equal(h1({ spentUsd: 2150, forecastUsd: null }), '$1,979 in December so far. At your usual pace the month ends near $5,500. December has used 36% of the $6,000 budget, counting hidden projects.');
+    assert.equal(h1({ spentUsd: 2150, forecastUsd: null }, { forecast: null }), '$1,979 in December so far. December has used 36% of the $6,000 budget, counting hidden projects.');
+    // Without a budget, its count is never mentioned.
+    assert.equal(h1({ spentUsd: 2150, forecastUsd: 6230 }, { budgetUsd: null }), '$1,979 in December so far. At your usual pace the month ends near $5,500.');
   });
 
   test('no forecast yet: say so, and give the budget used instead', () => {
@@ -560,6 +589,50 @@ describe('GET /spend', () => {
     assert.match(page, /<a href="\/spend\?days=month" aria-current="true">This month<\/a>/);
     assert.match(page, /<h1>\$[\d,]+ in [A-Z][a-z]+ so far\./);
     assert.match(page, /\$600 budget/);
+  });
+
+  test('Today, the menu bar and Spend name one forecast for the month, hidden projects in', async () => {
+    const budget = buildBudget(db, { budgetUsd: 600, cycleStartDay: 1 })!;
+    assert.ok(budget.projectionReliable, 'the demo has eight weeks of history');
+    const said = `heading for about ${near(budget.projectedUsd)}, likely ${nearRange(budget.projectedLowUsd!, budget.projectedHighUsd!)}`;
+    assert.ok((await get('/')).includes(said), `Today: ${said}`);
+    // The menu bar draws its budget bar from /api/today.
+    const api = JSON.parse(await get('/api/today')) as { budget: { projectedUsd: number; projectedLowUsd: number; projectedHighUsd: number } };
+    assert.deepEqual([api.budget.projectedUsd, api.budget.projectedLowUsd, api.budget.projectedHighUsd], [budget.projectedUsd, budget.projectedLowUsd, budget.projectedHighUsd]);
+    // Spend reads its own count of the ledger, the rollup, and with nothing hidden comes to the same figure.
+    const spend = buildSpendHead(db, { window: { kind: 'month' }, now: new Date() }).month.forecast!;
+    assert.ok(Math.abs(spend.usd - budget.projectedUsd) < 0.5, `Spend ${spend.usd}, the budget ${budget.projectedUsd}`);
+    // Hide a project: Spend's own figure leaves it out, and the budget's, which
+    // still counts it, is the one weighed against the budget: the total's, or a
+    // source's own cap when the page is scoped to that source.
+    const h1Of = async (url: string) => (await get(url)).match(/<h1>(.*?)<\/h1>/)![1]!;
+    const weighed = (visibleUsd: number, b: { spentUsd: number; projectedUsd: number }, cap: number) => {
+      const clause = b.spentUsd >= cap ? 'already past' : b.projectedUsd > cap ? 'over' : b.projectedUsd > cap * 0.9 ? 'just inside' : 'inside';
+      const lead = near(visibleUsd) === near(b.projectedUsd) ? `ends near ${near(b.projectedUsd)}, ` : `ends near ${near(visibleUsd)}, or ${near(b.projectedUsd)} counting hidden projects, `;
+      return `${lead}${clause} the $${cap} budget.`;
+    };
+    const settings = readSettings();
+    writeSettings({ ...settings, hiddenProjects: [DEMO_HIDDEN_PATTERN] });
+    try {
+      const h1 = await h1Of('/spend?days=month');
+      const visible = buildSpendHead(db, { window: { kind: 'month' }, now: new Date(), hidden: [DEMO_HIDDEN_PATTERN] }).month.forecast!;
+      assert.ok(visible.usd < budget.projectedUsd, 'the hidden project has spent in the last 8 weeks, or this proves nothing');
+      assert.ok(h1.includes(`ends near ${near(visible.usd)}`), h1);
+      assert.ok(h1.includes(weighed(visible.usd, budget, 600)), h1);
+      assert.ok((await get('/')).includes(said), 'Today still counts the hidden project');
+
+      writeFileSync(join(dir, 'config.json'), JSON.stringify({ monthlyBudgetUsd: 600, sourceBudgets: { claude: 400 } }));
+      resetConfigCache();
+      const claude = buildBudget(db, { budgetUsd: 600, cycleStartDay: 1, sourceBudgets: { claude: 400, copilot: null, cursor: null } })!.sources[0]!;
+      assert.ok(Math.round(claude.projectedUsd) !== Math.round(budget.projectedUsd), 'the demo spends outside Claude Code, or this proves nothing');
+      const claudeVisible = buildSpendHead(db, { window: { kind: 'month' }, now: new Date(), hidden: [DEMO_HIDDEN_PATTERN], rollupTable: materializeScopedRollup(db, 'claude') }).month.forecast!;
+      const scoped = await h1Of('/spend?days=month&source=claude');
+      assert.ok(scoped.includes(weighed(claudeVisible.usd, claude, 400)), scoped);
+    } finally {
+      writeSettings(settings);
+      writeFileSync(join(dir, 'config.json'), JSON.stringify({ monthlyBudgetUsd: 600 }));
+      resetConfigCache();
+    }
   });
 
   test('the budget joins the sentence only when its cycle is the calendar month; a source has its own', async () => {

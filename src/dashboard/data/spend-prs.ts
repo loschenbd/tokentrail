@@ -5,7 +5,7 @@ import { bucketProject } from '../lib/project-bucket.js';
 import { SERIES } from '../tokens.js';
 import { prKey, type PrAssignment } from './feature-shipped.js';
 import { canonicalProjectColors } from './overview.js';
-import { buildReceipts, costPerPr, loadPrStandings, type CostPerPr, type Receipt } from './pr-receipts.js';
+import { buildReceipts, costPerPr, loadPrStandings, pricedEvents, type CostPerPr, type Receipt } from './pr-receipts.js';
 import { prSessionIds } from './receipt.js';
 
 // What each PR merged in a Spend window cost to make. Every PR is priced the
@@ -76,6 +76,9 @@ export function buildPrStrip(
     sourcesByPr: new Map(),
   };
   const priced = new Map<string, number | null>();
+  // One read of each session's calls for the whole strip: PRs shipped from
+  // the same long session share it.
+  const events = pricedEvents(db);
   for (const pr of merged) {
     const key = prKey(pr.repo, pr.number);
     const ids = prSessionIds(db, pr.repo, pr.number);
@@ -83,7 +86,7 @@ export function buildPrStrip(
       priced.set(key, null);
       continue;
     }
-    const own = buildReceipts(db, ids);
+    const own = buildReceipts(db, ids, { pricedEvents: events });
     const usd = own.byPr.get(key) ?? 0;
     priced.set(key, usd > 0 ? usd : null);
     const shipped = own.assignment.shipped.get(key);

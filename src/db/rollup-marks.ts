@@ -15,19 +15,25 @@
 // sessions (session_id), and session_commits for each bucket's sessions.
 // The triggers watch exactly the columns that join and aggregate read, and
 // fire only when a value changed.
+//
+// Each trigger also counts its write in rollup_writes. The rollup reads in
+// a snapshot that holds up no writer, then checks the count under the
+// write lock: unchanged, nothing it reads moved since the snapshot.
 
 const hour = (ts: string) => `COALESCE(strftime('%Y-%m-%dT%H', ${ts}), 'full')`;
 
+const counted = `UPDATE rollup_writes SET n = n + 1 WHERE id = 1;`;
+
 const markEvent = (row: 'NEW' | 'OLD') =>
-  `INSERT OR IGNORE INTO rollup_dirty (hour) VALUES (${hour(`${row}.timestamp`)});`;
+  `INSERT OR IGNORE INTO rollup_dirty (hour) VALUES (${hour(`${row}.timestamp`)}); ${counted}`;
 
 const markSession = (id: string) =>
   `INSERT OR IGNORE INTO rollup_dirty (hour)
-     SELECT DISTINCT ${hour('timestamp')} FROM usage_events WHERE session_id = ${id};`;
+     SELECT DISTINCT ${hour('timestamp')} FROM usage_events WHERE session_id = ${id}; ${counted}`;
 
 const markBranch = (repo: string, branch: string) =>
   `INSERT OR IGNORE INTO rollup_dirty (hour)
-     SELECT DISTINCT ${hour('timestamp')} FROM usage_events WHERE repo = ${repo} AND branch = ${branch};`;
+     SELECT DISTINCT ${hour('timestamp')} FROM usage_events WHERE repo = ${repo} AND branch = ${branch}; ${counted}`;
 
 const changed = (cols: string[]) => cols.map((c) => `OLD.${c} IS NOT NEW.${c}`).join(' OR ');
 
@@ -50,6 +56,8 @@ const COMMIT_COLUMNS = ['session_id', 'subject', 'authored_at'];
 /** Idempotent; run after every column these triggers name exists. */
 export const ROLLUP_MARK_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS rollup_dirty (hour TEXT PRIMARY KEY) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS rollup_writes (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL)`,
+  `INSERT OR IGNORE INTO rollup_writes (id, n) VALUES (1, 0)`,
 
   `CREATE TRIGGER IF NOT EXISTS rollup_dirty_event_insert AFTER INSERT ON usage_events
    BEGIN ${markEvent('NEW')} END`,

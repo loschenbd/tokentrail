@@ -1,6 +1,9 @@
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runMigrations } from '../src/db/migrations.js';
 import { COSTS_CHANGED_KEY } from '../src/db/reprice.js';
 import { runRollup, rollupPending, rollupShape, ROLLUP_SHAPE_KEY, type RollupSummary } from '../src/commands/rollup.js';
@@ -262,5 +265,47 @@ describe('rollup marks in migrations', () => {
     assert.ok(n >= 10, `expected the rollup triggers, found ${n}`);
     runMigrations(db);
     assert.equal(count(), n);
+  });
+});
+
+describe('the rollup beside a writer', () => {
+  test('a write during the rollup’s read is neither held up nor lost', async () => {
+    // A file, so a second connection can write as the daemon's ingest would.
+    const dir = mkdtempSync(join(tmpdir(), 'tt-rollup-writer-'));
+    const path = join(dir, 'tracker.db');
+    db.close();
+    db = new Database(path);
+    runMigrations(db);
+    (await import('../src/db/db.js') as any)._setDbForTest?.(db);
+    seed();
+    await rollup();
+    const other = new Database(path);
+    other.pragma('busy_timeout = 0');
+    try {
+      // e6 marks the 12:00 hour of 2026-06-03; the write during the read
+      // lands in that same hour, so its mark adds nothing the run could see.
+      db.exec(`INSERT INTO usage_events (id, session_id, timestamp, repo, branch, model, estimated_cost_usd)
+               VALUES ('e6','s2','2026-06-03T12:10:00Z','octo/x','feat/b','m',0.05)`);
+      let wrote = false;
+      const r = await quiet(() => runRollup({
+        cluster: false, now: minutes(1),
+        duringRead: () => {
+          other.prepare(`INSERT INTO usage_events (id, session_id, timestamp, repo, branch, model, estimated_cost_usd)
+                         VALUES ('e7','s2','2026-06-03T12:20:00Z','octo/x','feat/b','m',0.07)`).run();
+          wrote = true;
+        },
+      }));
+      assert.ok(wrote, 'the writer never waited for the rollup (busy_timeout 0)');
+      assert.deepEqual(r.scope, { full: false, dates: [day('2026-06-03T12:00:00Z')] });
+      const cost = (db.prepare(`SELECT SUM(total_cost_usd) AS c FROM feature_rollups WHERE date = ?`).get(day('2026-06-03T12:00:00Z')) as { c: number }).c;
+      assert.equal(cost, 0.42, 'both writes counted: 0.30 + 0.05 + 0.07');
+      assert.deepEqual(dirty(), []);
+      const after = rows();
+      await rollup({ full: true, now: minutes(2) });
+      assert.deepEqual(rows(), after, 'the same as a full rebuild');
+    } finally {
+      other.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

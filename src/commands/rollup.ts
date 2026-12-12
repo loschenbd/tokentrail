@@ -154,7 +154,13 @@ function planScope(db: DatabaseType.Database, o: { full: boolean; now: Date; sha
 // memory once the backend is set to ollama. Clustering is not time-sensitive,
 // so it belongs only on the explicit/manual refresh paths.
 export async function runRollup(
-  opts: { cluster?: boolean; full?: boolean; now?: Date } = {}
+  opts: {
+    cluster?: boolean;
+    full?: boolean;
+    now?: Date;
+    /** Tests only: runs inside the read snapshot, after planning, as another process's write would. */
+    duringRead?: () => void;
+  } = {}
 ): Promise<RollupSummary> {
   const shouldCluster = opts.cluster ?? true;
   const db = getDb();
@@ -219,13 +225,26 @@ export async function runRollup(
       AND (date || '::' || feature_key) NOT IN (SELECT value FROM json_each(@alive))
   `);
 
-  // One immediate transaction from reading the marks to clearing them: no
-  // other process can write in between, so a mark is never cleared for an
-  // event this run didn't see.
-  const { scope, rowsUpserted, rowsDeleted } = db.transaction(() => {
+  const writes = () => (db.prepare(`SELECT n FROM rollup_writes WHERE id = 1`).get() as { n: number } | undefined)?.n ?? 0;
+  const plan = () => {
     const scope = planScope(db, { full: opts.full ?? false, now, shape });
+    return { scope, buckets: aggregateFeatureBuckets(db, scope.full ? {} : { dates: scope.dates }) };
+  };
+  // Planned and aggregated in a read snapshot, which holds up no writer: a
+  // full rebuild's read takes most of a second on a large ledger, and the
+  // daemon's ingest would wait it out. The writes then go in one immediate
+  // transaction, which first checks the triggers' write count. If anything
+  // the rollup reads changed since the snapshot, it plans again under the
+  // lock, so a mark is never cleared for a write this run didn't see.
+  const read = db.transaction(() => {
+    const seen = writes();
+    const planned = plan();
+    opts.duringRead?.();
+    return { seen, ...planned };
+  })();
+  const { scope, rowsUpserted, rowsDeleted } = db.transaction(() => {
+    const { scope, buckets } = writes() === read.seen ? read : plan();
     let rowsUpserted = 0;
-    const buckets = aggregateFeatureBuckets(db, scope.full ? {} : { dates: scope.dates });
     const alive = JSON.stringify([...buckets.values()].map((b) => `${b.date}::${b.featureKey}`));
     const rowsDeleted = scope.full
       ? deleteStale.run({ alive }).changes

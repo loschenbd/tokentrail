@@ -231,10 +231,10 @@ export function startLiveIngest(everyMs = LIVE_TICK_MS): () => void {
 // take a second or two. The SwiftBar plugin gives up after 2s, so
 // awaiting here makes the menubar look broken.
 //
-// runRollup deliberately recomputes ALL history (~60ms at 35k events):
-// hook backfills and work-unit refreshes inside ingest can reattribute
-// events on old dates, so scoping the rollup to "dates with new events"
-// would leave stale rows behind.
+// runRollup redoes only the dates that writes touched since the last one:
+// triggers mark the hour of every change it reads (new events, and the
+// hook backfills and work-unit refreshes that reattribute old ones), and
+// it still rebuilds every date at least hourly (see commands/rollup.ts).
 //
 // Tradeoff: the first request after a long quiet period sees the
 // previous freshen's data (potentially one menubar tick stale). The

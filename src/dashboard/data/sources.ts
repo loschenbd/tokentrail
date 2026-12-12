@@ -24,7 +24,7 @@ export function buildSources(
   const copilotRow = db
     .prepare(
       `SELECT COALESCE(SUM(estimated_cost_usd), 0) AS u, COUNT(*) AS n FROM usage_events
-        WHERE source = 'copilot' AND date(timestamp) >= ${cutoff}`
+        WHERE source = 'copilot' AND date(timestamp, 'localtime') >= ${cutoff}`
     )
     .get() as { u: number; n: number };
   const copilotUsd = round2(copilotRow.u);

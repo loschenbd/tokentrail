@@ -37,6 +37,13 @@ const SOURCE_LABELS: Record<BudgetSourceKey, string> = {
 // Days into a cycle before the linear projection is worth showing.
 const PROJECTION_MIN_DAYS = 3;
 
+// The local day a call was made on. The cycle's dates are local, like every
+// other day in the app (rollups, the calendar, Today), so spend is sorted into
+// days the same way: date(timestamp) alone would be the UTC day, which moves
+// evening calls west of UTC, and morning calls east of it, into the next or
+// previous cycle.
+const LOCAL_DAY = `date(timestamp, 'localtime')`;
+
 // Pure: spend + budget + cycle position → the full status shape. Shared by the
 // global budget and every per-source cap so the state logic can't diverge.
 function computeStatus(
@@ -74,7 +81,7 @@ function sourceSpend(db: DatabaseType.Database, key: BudgetSourceKey, start: str
   const ph = vals.map(() => '?').join(',');
   return (db.prepare(
     `SELECT COALESCE(SUM(estimated_cost_usd),0) AS u FROM usage_events
-      WHERE source IN (${ph}) AND date(timestamp) >= ? AND date(timestamp) < ?`
+      WHERE source IN (${ph}) AND ${LOCAL_DAY} >= ? AND ${LOCAL_DAY} < ?`
   ).get(...vals, start, end) as { u: number }).u;
 }
 
@@ -98,7 +105,7 @@ export function buildBudget(
   const ueAll = (db
     .prepare(
       `SELECT COALESCE(SUM(estimated_cost_usd), 0) AS u FROM usage_events
-        WHERE date(timestamp) >= ? AND date(timestamp) < ?`
+        WHERE ${LOCAL_DAY} >= ? AND ${LOCAL_DAY} < ?`
     )
     .get(cycleStart, cycleEnd) as { u: number }).u;
   const curAll = (db

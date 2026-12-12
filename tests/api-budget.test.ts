@@ -23,7 +23,7 @@ test('TodayResponse.budget carries per-source caps from config', () => {
   process.env.TOKENTRAIL_CONFIG = cfg; resetConfigCache();
   const db = new Database(':memory:'); runMigrations(db);
   db.prepare(`INSERT INTO usage_events (id, session_id, timestamp, model, estimated_cost_usd, source)
-              VALUES ('a','s',date('now','localtime')||'T12:00:00Z','claude','40','jsonl')`).run();
+              VALUES ('a','s',strftime('%Y-%m-%dT%H:%M:%SZ', date('now','localtime')||' 12:00:00', 'utc'),'claude','40','jsonl')`).run(); // local noon today
   const t = buildToday(db);
   assert.ok(t.budget !== null);
   const budget = t.budget as BudgetReport;

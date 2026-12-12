@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { runMigrations } from '../src/db/migrations.js';
 import { _setDbForTest } from '../src/db/db.js';
 import { resetConfigCache } from '../src/lib/config.js';
-import { runBudget } from '../src/commands/budget.js';
+import { runBudget, shareOfBudget } from '../src/commands/budget.js';
+import { cliUsd } from '../src/lib/cli-money.js';
 import { buildBudget } from '../src/dashboard/data/budget.js';
 import { addDays, localYmd, weekdayOf } from '../src/dashboard/data/spend.js';
 import { captureStdout } from './fixtures/spend-ledger.js';
@@ -42,7 +43,7 @@ function seed(id: string, ymd: string, usd: number) {
     .run(id, new Date(`${ymd}T12:00:00`).toISOString(), usd);
 }
 
-const usd = (n: number) => '$' + n.toFixed(2);
+const usd = cliUsd;
 
 describe('tokentrail budget', () => {
   test('the forecast and its likely range, the same figures buildBudget gives the dashboard', async () => {
@@ -55,16 +56,16 @@ describe('tokentrail budget', () => {
     const b = buildBudget(db, { budgetUsd: 500, cycleStartDay: 1 })!;
     assert.ok(b.projectionReliable && b.projectedLowUsd! < b.projectedHighUsd!, 'the seed gives a forecast with a range');
     const out = await captureStdout(() => runBudget());
-    assert.ok(out.includes(`  Projected  ${usd(b.projectedUsd)} by cycle end  (${b.projectedPct}%)`), out);
-    assert.ok(out.includes(`             likely ${usd(b.projectedLowUsd!)} to ${usd(b.projectedHighUsd!)}, from your usual weekdays and weekends`), out);
+    assert.ok(out.includes(`  On track to finish at ${usd(b.projectedUsd)}, ${shareOfBudget(b.projectedUsd, 500)}.`), out);
+    assert.ok(out.includes(`  Likely ${usd(b.projectedLowUsd!)} to ${usd(b.projectedHighUsd!)}, from your usual weekdays and weekends.`), out);
     assert.doesNotMatch(out, /too early/);
   });
 
   test('without two weeks of history it says so', async () => {
     seed('a', localYmd(new Date()), 40);
     const out = await captureStdout(() => runBudget());
-    assert.match(out, /  Projected  — not enough history yet to forecast\n/);
-    assert.doesNotMatch(out, /likely/);
+    assert.match(out, / {2}Not enough history yet to say where the cycle ends\.\n/);
+    assert.doesNotMatch(out, /Likely/);
   });
 
   test('CSV and JSON carry the range, empty or null without a forecast', async () => {

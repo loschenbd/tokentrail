@@ -172,26 +172,27 @@ describe('the small multiples', () => {
     const p = project({ key: 'repo:fernwood/atlas', name: 'atlas', usd: 75, byDay: { '2026-11-20': 25, '2026-12-01': 50 } });
     const svg = projectBars(p, barSpans({ days: daysFrom(FROM, TO), today: TO }), 50).value;
     assert.match(svg, /viewBox="0 0 300 40"/);
-    assert.match(svg, /<rect x="191\.5" y="2\.00" width="7" height="38\.00"><title>1 Dec: \$50<\/title><\/rect>/);
-    assert.match(svg, /<rect x="81\.5" y="21\.00" width="7" height="19\.00"><title>20 Nov: \$25<\/title><\/rect>/);
+    // Each bar's day and figure are its tip (tests/spend-chart-tips.test.ts reads them).
+    assert.match(svg, /<rect x="191\.5" y="2\.00" width="7" height="38\.00" data-tip="[^"]*1 Dec[^"]*\$50[^"]*"><\/rect>/);
+    assert.match(svg, /<rect x="81\.5" y="21\.00" width="7" height="19\.00" data-tip="[^"]*20 Nov[^"]*\$25[^"]*"><\/rect>/);
     assert.equal(svg.match(/<rect /g)?.length, 2, 'a day with nothing spent draws nothing');
     assert.match(svg, /role="img" aria-label="atlas by day: spent in 2 of 30 days, most on 1 Dec, \$50\."/);
     // Against a taller neighbour the same day is shorter: one scale for every row.
-    assert.match(projectBars(p, barSpans({ days: daysFrom(FROM, TO), today: TO }), 100).value, /height="19\.00"><title>1 Dec/);
+    assert.match(projectBars(p, barSpans({ days: daysFrom(FROM, TO), today: TO }), 100).value, /height="19\.00" data-tip="[^"]*1 Dec/);
   });
 
   test('weekly bars say so', () => {
     const p = project({ key: 'repo:fernwood/atlas', name: 'atlas', usd: 30, byDay: { [TO]: 30 } });
     const svg = projectBars(p, barSpans({ days: daysFrom(addDays(TO, -364), TO), today: TO }), 30).value;
     assert.match(svg, /aria-label="atlas by week: spent in 1 of 53 weeks, most in the week of 5 Dec, \$30\."/);
-    assert.match(svg, /<title>5 Dec – 11 Dec: \$30<\/title>/);
+    assert.match(svg, /data-tip="[^"]*5 Dec – 11 Dec[^"]*\$30/);
   });
 
   test("the month's days to come are dashes, not spend", () => {
     const p = project({ key: 'repo:fernwood/atlas', name: 'atlas', usd: 30, byDay: { [TO]: 30 } });
     const svg = projectBars(p, barSpans({ days: daysFrom('2026-12-01', '2026-12-31'), today: TO }), 30).value;
     assert.equal(svg.match(/class="mp-future"/g)?.length, 20);
-    assert.equal(svg.match(/<title>/g)?.length, 1, 'only today spent');
+    assert.equal(svg.match(/ data-tip=/g)?.length, 1, 'only today spent');
     assert.match(svg, /spent in 1 of 11 days/, 'the days to come are not counted as quiet ones');
   });
 });
@@ -218,7 +219,7 @@ describe('the projects sheet', () => {
 
   test('every row is drawn on the costliest row’s scale', () => {
     const out = renderSpendBreakdown(view({ vm: vm({ built: b }) })).value;
-    const heights = rows(out).map((r) => /<rect x="[\d.]+" y="[\d.]+" width="7" height="([\d.]+)">/.exec(r)?.[1]);
+    const heights = rows(out).map((r) => /<rect x="[\d.]+" y="[\d.]+" width="7" height="([\d.]+)"[^>]*>/.exec(r)?.[1]);
     // p0 spent $100 on its day, p1 $95: full height, then 95% of it.
     assert.equal(heights[0], '38.00');
     assert.equal(heights[1], '36.10');

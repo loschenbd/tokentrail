@@ -158,8 +158,8 @@ describe("the month's trail", () => {
     const svg = monthTrailSvg(t, { label: 'x', monthName: 'December' });
     for (const c of ['mt-budget', 'mt-budget-l', 'dt-fan', 'dt-proj', 'dt-line', 'dt-dot']) assert.ok(svg.includes(`class="${c}"`), c);
     assert.ok(svg.includes('≈ $910') && svg.includes('$750–1,100') && svg.includes('$600 budget'));
-    assert.equal((svg.match(/class="mt-hit"/g) ?? []).length, 11, 'a hover column for each day so far');
-    assert.ok(svg.includes('<title>6 December: $276 by the end of the day</title>'));
+    // A crosshair point for each day so far (tests/spend-chart-tips.test.ts reads them).
+    assert.match(svg, / data-cross="[^"]*6 December[^"]*\$276/);
     const bare = monthTrailSvg({ ...t, forecast: null, budgetUsd: null }, { label: 'x', monthName: 'December' });
     for (const c of ['mt-budget', 'dt-fan', 'dt-proj']) assert.ok(!bare.includes(`class="${c}"`), c);
     const past = monthTrailSvg(monthTrail(buildCalendar(db, { month: '2026-11', now: NOW }), { forecast: null, budgetUsd: null }), { label: 'x', monthName: 'November' });
@@ -232,19 +232,20 @@ describe('renderPrStrip', () => {
 
   test('one row per standing, each dot a link to its PR, in its project colour', () => {
     const out = renderPrStrip(strip(prs, { cost: cost({ medianUsd: 40, prsCounted: 3 }) }), { scope: 'all' })!.value;
-    assert.deepEqual([...out.matchAll(/data-row="([^"]+)"/g)].map((m) => m[1]), ['counted', 'settling', 'left-out']);
-    assert.equal((out.match(/class="prs-dot"/g) ?? []).length, 5, 'every PR with a figure; the unknown one has no dot');
-    assert.match(out, /<a class="prs-dot" href="\/pr\/fernwood\/atlas\/209" tabindex="-1" title="atlas #209 · \$152 · Vector tiles" style="--p:0\.9\d{3};--dy:0px;--c:var\(--series-1\)">/);
+    // Drawn twice, for a wide track and a narrow one.
+    assert.deepEqual([...out.matchAll(/data-row="([^"]+)"/g)].map((m) => m[1]), ['counted', 'settling', 'left-out', 'counted', 'settling', 'left-out']);
+    assert.equal((out.match(/class="prs-dot"/g) ?? []).length, 10, 'every PR with a figure; the unknown one has no dot');
+    assert.match(out, /<i class="prs-dot" data-tip="[^"]*atlas #209 · Vector tiles[^"]*" data-href="\/pr\/fernwood\/atlas\/209" style="--p:0\.9\d{3};--dy:0px;--c:var\(--series-1\)">/);
     assert.match(out, /<span style="--p:0\.0000">\$10<\/span>.*<span style="--p:1\.0000">\$200<\/span><\/div>/, 'the axis runs $10 to $200');
-    assert.match(out, /href="\/pr\/fernwood\/lanterns\/31"[^>]*--c:var\(--series-2\)/);
+    assert.match(out, /data-href="\/pr\/fernwood\/lanterns\/31"[^>]*--c:var\(--series-2\)/);
     assert.match(out, /<b>Counted<\/b><span>3 PRs · median \$40<\/span>/);
     assert.match(out, /<b>Settling<\/b><span>1 merged in the last 14 days<\/span>/);
     assert.match(out, /<b>Left out<\/b><span>1 reverted, or a revert<\/span>/);
-    assert.equal((out.match(/class="prs-med"/g) ?? []).length, 1, 'the median, on the counted row only');
+    assert.equal((out.match(/class="prs-med"/g) ?? []).length, 2, 'the median, on the counted row only (of each fit)');
     const twoSettling = [...prs, pr({ number: 213, usd: 20, row: 'settling', standing: { outcome: 'settling', mergedOn: '2026-12-09', daysIn: 2, revertedBy: null } })];
     const busier = renderPrStrip(strip(twoSettling, { cost: cost({ medianUsd: 40, prsCounted: 3 }) }), { scope: 'all' })!.value;
-    assert.equal((busier.match(/class="prs-med"/g) ?? []).length, 1, 'not on a settling row of two either');
-    assert.match(out, /class="prs-lbl" data-anchor="end"[^>]*>atlas #209 · \$152</);
+    assert.equal((busier.match(/class="prs-med"/g) ?? []).length, 2, 'not on a settling row of two either');
+    assert.match(out, /class="prs-lbl" data-anchor="\w+" data-band="\w+"[^>]*>atlas #209 · \$152</);
     assert.match(out, /<li><span class="sw" style="--c:var\(--series-1\)"><\/span>atlas<\/li><li><span class="sw" style="--c:var\(--series-2\)"><\/span>lanterns<\/li>/);
     assert.match(out, /PRs merged 12 November – 11 December, estimated/);
   });
@@ -257,7 +258,7 @@ describe('renderPrStrip', () => {
 
   test('the table holds every PR with its standing, for screen readers and phones', () => {
     const out = renderPrStrip(strip(prs), { scope: 'all' })!.value;
-    assert.match(out, /<div class="prs-strip" aria-hidden="true">/);
+    assert.match(out, /<div class="prs-strip" data-chart role="group" aria-label="What each PR cost: /);
     assert.equal((out.match(/<tr><td><a href="\/pr\//g) ?? []).length, prs.length);
     assert.match(out, /<td>Settling, merged 3 days ago; counts after 14 days<\/td>/);
     assert.match(out, /<td>Left out: reverted after merge<\/td>/);
@@ -275,7 +276,7 @@ describe('renderPrStrip', () => {
 
   test('an empty counted row is short, and says none yet', () => {
     const out = renderPrStrip(strip(prs.filter((p) => p.row !== 'counted'), { cost: cost({ prsCounted: 0, medianUsd: null }) }), { scope: 'all' })!.value;
-    assert.match(out, /<b>Counted<\/b><span>none yet<\/span><\/div><div class="prs-track prs-none">/);
+    assert.match(out, /<b>Counted<\/b><span>none yet<\/span><\/div><div class="prs-track prs-none" aria-hidden="true">/);
     const one = renderPrStrip(strip(prs.filter((p) => p.number !== 31 && p.number !== 207)), { scope: 'all' })!.value;
     assert.match(one, /<b>Counted<\/b><span>1 PR · \$152<\/span>/, 'a lone PR gives its own figure');
     assert.ok(!out.includes('prs-med'));
@@ -301,7 +302,7 @@ describe('renderPrStrip', () => {
     const classes = new Set([...drawn.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)));
     const missing = [...classes].filter((c) => !new RegExp(`\\.${c.replace(/[-]/g, '\\-')}(?![\\w-])`).test(css));
     assert.deepEqual(missing, []);
-    for (const c of ['prs-dot', 'prs-med', 'prs-none', 'mt-hit', 'mt-budget', 'month-trail-chart', 'month-trail-card']) assert.ok(classes.has(c), `${c} not drawn, so not checked`);
+    for (const c of ['prs-dot', 'prs-med', 'prs-none', 'mt-budget', 'month-trail-chart', 'month-trail-card']) assert.ok(classes.has(c), `${c} not drawn, so not checked`);
   });
 });
 
@@ -461,13 +462,13 @@ describe('Spend on the demo ledger', () => {
 
   test('every dot opens its PR page', async () => {
     const page = await get('/spend?days=365');
-    const hrefs = [...new Set([...page.matchAll(/class="prs-dot" href="([^"]+)"/g)].map((m) => m[1]!))];
+    const hrefs = [...new Set([...page.matchAll(/class="prs-dot"[^>]* data-href="([^"]+)"/g)].map((m) => m[1]!))];
     assert.ok(hrefs.length >= 5);
     for (const h of hrefs) await get(h);
   });
 
   test('a project hidden in settings leaves the strip on the page', async () => {
-    const dot = /class="prs-dot" href="\/pr\/fernwood\/lanterns\//;
+    const dot = /class="prs-dot"[^>]* data-href="\/pr\/fernwood\/lanterns\//;
     assert.match(await get('/spend?days=365'), dot, 'lanterns had a PR to hide');
     // Patterns are slugged and matched anywhere in the repo, as Settings saves them.
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hiddenProjects: ['lanterns'] }));

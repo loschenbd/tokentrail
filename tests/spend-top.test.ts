@@ -448,10 +448,11 @@ describe('renderCalendar', () => {
 
   test('a day: its shade, whole dollars, its merges said aloud, today marked', () => {
     const out = render();
-    assert.match(out, /<td role="cell" class="cal-day" data-level="1"><span class="cal-n">1<\/span><b>\$25<\/b><\/td>/);
+    // Each day so far also carries its tip and link (tests/spend-chart-tips.test.ts reads them).
+    assert.match(out, /<td role="cell" class="cal-day" data-level="1" data-tip="[^"]+" data-href="[^"]+"><span class="cal-n">1<\/span><b>\$25<\/b><\/td>/);
     assert.match(out, /<span class="cal-n">2<\/span><span class="cal-m" aria-hidden="true">◆<\/span><b>\$13<\/b><span class="sr-only">, 1 PR merged<\/span>/);
     assert.match(out, /<span class="cal-m" aria-hidden="true">◆4<\/span><b><span class="cal-full">\$1,251<\/span><span class="cal-short" aria-hidden="true">\$1\.3k<\/span><\/b><span class="sr-only">, 4 PRs merged<\/span>/);
-    assert.match(out, /<td role="cell" class="cal-day" data-level="1" aria-current="date"><span class="cal-n">11<\/span><b>&lt;\$1<\/b><span class="sr-only">, today<\/span><\/td>/);
+    assert.match(out, /<td role="cell" class="cal-day" data-level="1" aria-current="date" data-tip="[^"]+" data-href="[^"]+"><span class="cal-n">11<\/span><b>&lt;\$1<\/b><span class="sr-only">, today<\/span><\/td>/);
     assert.match(out, /<span class="cal-n">4<\/span><b><span aria-hidden="true">—<\/span><span class="sr-only">nothing spent<\/span><\/b>/);
     assert.match(out, /<td role="cell" class="cal-day cal-ahead"><span class="cal-n">12<\/span><\/td>/, 'a day to come: no shade, no figure');
   });

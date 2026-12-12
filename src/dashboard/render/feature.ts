@@ -7,7 +7,7 @@ import { sessionCommitsUnknown } from '../data/shipped-state.js';
 import { money } from '../ui/day-trail-svg.js';
 import { html, jsonForScriptTag, raw, type SafeHtml } from '../ui/html.js';
 import { COMMIT_LIST_NOTE, commitList, monthDay } from './commit-list.js';
-import { columns, delta, figures, folder, masthead, pickTab, track, type Fig, type FolderTab, type Step } from './entity.js';
+import { branchName, columns, delta, figures, folder, masthead, pickTab, track, type Fig, type FolderTab, type Step } from './entity.js';
 import { honestCount, inferred, notFetched, notRecorded } from './honest.js';
 import { prReceiptHref, receiptLink, sessionReceiptHref } from './receipt.js';
 import { renderRailFindings } from './today-rail.js';
@@ -102,7 +102,7 @@ export function featureTrackSteps(vm: Pick<FeatureDetailVM, 'branches' | 'commit
   const steps: Step[] = [];
   const own = vm.branches.filter((b) => !MAINLINE.test(b));
   const main = vm.branches.find((b) => MAINLINE.test(b));
-  if (own.length === 1) steps.push({ state: 'done', text: html`Branch<small>${own[0]}</small>` });
+  if (own.length === 1) steps.push({ state: 'done', text: html`Branch<small>${branchName(own[0]!)}</small>` });
   else if (own.length > 1) steps.push({ state: 'done', text: html`${own.length} branches` });
   else if (main) steps.push({ state: 'done', text: html`Main line<small>${main}</small>` });
   else steps.push({ state: 'todo', text: html`No branch` });

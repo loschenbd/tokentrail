@@ -234,6 +234,33 @@ describe('feature, project and PR receipts', () => {
     assert.equal(whole.shipped.find((s) => s.kind === 'pr')!.usd, 15);
     assert.equal(buildPrReceipt(db, { repo: 'me/app', number: 404 }), null);
   });
+
+  test("a PR's page: its state, coverage, models, kinds, features and project", () => {
+    // Unnarrowed: s1's e1, e2, m1 (another feature, on main) and e3 led to #9; e4 came after the merge.
+    const r = buildPrReceipt(db, { repo: 'me/app', number: 9 })!;
+    assert.equal(r.state, 'merged');
+    assert.equal(r.branch, 'feat/search');
+    assert.equal(r.totalUsd, 15);
+    assert.equal(r.calls, 4);
+    assert.equal(r.scopeUsd, 31);
+    assert.equal(r.scopeCalls, 5);
+    // The fixture runs hours before now, so it may cross midnight: count its days as SQLite does.
+    const days = db.prepare(`SELECT COUNT(DISTINCT date(timestamp, 'localtime')) AS n FROM usage_events WHERE id IN ('msg_e1', 'msg_e2', 'msg_m1', 'msg_e3')`).get() as { n: number };
+    assert.equal(r.activeDays, days.n);
+    assert.deepEqual(r.models, [{ model: MODEL, calls: 4, input: 4000, output: 800, cacheWrite: 1200, cacheRead: 20000, usd: 15 }]);
+    assert.equal(r.kinds.totalUsd, 15);
+    assert.equal(r.kinds.unsplitUsd, 0);
+    assert.ok(Math.abs(sum(r.kinds.rows.map((k) => k.usd)) - 15) < 0.02, 'the kinds add up to the figure');
+    assert.deepEqual(r.features.map((f) => [f.usd, f.calls]), [[8, 1], [7, 3]]);
+    assert.equal(r.features[1]!.key, 'faster-search');
+    assert.deepEqual(r.project, { projectKey: 'repo:me/app', projectName: 'app' });
+    // Narrowed to the feature: only its calls, s2's included, count toward the coverage.
+    const f = buildPrReceipt(db, { repo: 'me/app', number: 9, featureKey: 'faster-search', days: 30 })!;
+    assert.equal(f.totalUsd, 7);
+    assert.equal(f.scopeUsd, 26);
+    assert.equal(f.scopeCalls, 5);
+    assert.deepEqual(f.features, [{ key: 'faster-search', name: 'Faster search', usd: 7, calls: 3 }]);
+  });
 });
 
 describe('receipt formatting', () => {
@@ -257,7 +284,7 @@ describe('costs link to their receipts', () => {
     assert.match(html, /<a class="receipt-link" href="\/receipt\/feature\/faster-search\?days=30"/);
     assert.match(renderFeature(vm, { days: 30, tab: 'sessions' }), /href="\/session\/s1\?feature=faster-search&amp;days=30"/);
     // The PR row is a GitHub link, so its cost is a routed span, not a nested link.
-    assert.match(html, /<span class="receipt-link fp-pr-cost" role="link" tabindex="0" data-receipt="\/receipt\/pr\?repo=me%2Fapp&amp;n=9&amp;feature=faster-search&amp;days=30"/);
+    assert.match(html, /<span class="receipt-link fp-pr-cost" role="link" tabindex="0" data-receipt="\/pr\/me\/app\/9\?feature=faster-search&amp;days=30"/);
     assert.doesNotMatch(html, /<a [^>]*fp-pr-row[^>]*>(?:(?!<\/a>).)*<a /s);
   });
 
@@ -268,7 +295,7 @@ describe('costs link to their receipts', () => {
     assert.match(html, /data-receipt="\/receipt\/feature\/faster-search\?days=30"/);
     // Its sessions open their receipts; its merged PRs, theirs.
     assert.match(renderProject({ vm, tab: 'sessions', all: false, findings: { items: [], active: 0, fresh: 0 } }), /href="\/session\/s1"/);
-    assert.match(renderProject({ vm, tab: 'prs', all: false, findings: { items: [], active: 0, fresh: 0 } }), /href="\/receipt\/pr\?repo=me%2Fapp&amp;n=9&amp;days=30"/);
+    assert.match(renderProject({ vm, tab: 'prs', all: false, findings: { items: [], active: 0, fresh: 0 } }), /href="\/pr\/me\/app\/9\?days=30"/);
     const rows = renderProjectRows([{ key: 'repo:me/app', name: 'app', totalUsd: 34, pct: 100, featureCount: 2, color: '#000' }], { days: 7 });
     assert.match(rows, /href="\/receipt\/project\/repo%3Ame%2Fapp\?days=7"/);
     assert.doesNotMatch(renderProjectRows([{ key: 'repo:me/app', name: 'app', totalUsd: 34, pct: 100, featureCount: 2, color: '#000' }]), /receipt/);
@@ -289,12 +316,17 @@ describe('receipt routes', () => {
       const call = await app.inject({ url: '/session/s1/call/msg_e1' });
       assert.equal(call.statusCode, 200);
       assert.match(call.body, /Transcript gone/);
-      for (const url of ['/receipt/feature/faster-search?days=30', '/receipt/project/repo%3Ame%2Fapp?days=30', '/receipt/pr?repo=me%2Fapp&n=9&feature=faster-search&days=30']) {
+      for (const url of ['/receipt/feature/faster-search?days=30', '/receipt/project/repo%3Ame%2Fapp?days=30', '/pr/me/app/9?feature=faster-search&days=30', '/pr/me/app/9']) {
         const r = await app.inject({ url });
         assert.equal(r.statusCode, 200, url);
         assert.match(r.body, /estimated/);
       }
-      for (const url of ['/session/nope', '/session/s1/call/nope', '/receipt/feature/nope', '/receipt/pr?repo=me%2Fapp&n=x']) {
+      // The PR receipt's old address moves to the PR's page, its narrowing kept.
+      const old = await app.inject({ url: '/receipt/pr?repo=me%2Fapp&n=9&feature=faster-search&days=30' });
+      assert.equal(old.statusCode, 302);
+      assert.equal(old.headers.location, '/pr/me/app/9?feature=faster-search&days=30');
+      assert.equal((await app.inject({ url: '/receipt/pr?repo=me%2Fapp&n=9' })).headers.location, '/pr/me/app/9');
+      for (const url of ['/session/nope', '/session/s1/call/nope', '/receipt/feature/nope', '/receipt/pr?repo=me%2Fapp&n=x', '/receipt/pr?repo=app&n=9', '/pr/me/app/x', '/pr/me/app/404', '/pr/me/nope/9']) {
         assert.equal((await app.inject({ url })).statusCode, 404, url);
       }
     } finally {

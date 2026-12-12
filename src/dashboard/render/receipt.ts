@@ -1,7 +1,6 @@
 import type { CostParts } from '../../lib/cost.js';
 import { TRANSCRIPT_GONE_REASON, type TranscriptLine } from '../../services/transcripts.js';
 import type {
-  PrReceiptVM,
   ReceiptCall,
   ReceiptFilter,
   ScopeReceiptVM,
@@ -9,10 +8,9 @@ import type {
   SessionReceiptVM,
 } from '../data/receipt.js';
 import { tildify } from '../data/feature-provenance.js';
-import { isGithubSlug } from '../data/shipped-state.js';
 import { inferred, notRecorded } from './honest.js';
 import { escapeHtml } from './shell.js';
-import { PER_PR_METHOD_TEXT, PRICE_BASIS_TEXT, type PrStanding } from '../../lib/attribution.js';
+import { PRICE_BASIS_TEXT } from '../../lib/attribution.js';
 
 // Receipts: the calls behind a cost. Same voice as the rest of the
 // dashboard; every figure is estimated, and says so in the header.
@@ -76,11 +74,16 @@ export function sessionReceiptHref(sessionId: string, f: ReceiptFilter = {}): st
   return `/session/${encodeURIComponent(sessionId)}${receiptQuery(f)}`;
 }
 
+/** A PR's page, /pr/owner/name/12 (render/pr.ts); `featureKey` and `days`
+ *  narrow it to the spend on one feature in a window. */
 export function prReceiptHref(repo: string, number: number, f: { featureKey?: string; days?: number } = {}): string {
-  const q = new URLSearchParams({ repo, n: String(number) });
+  const at = repo.indexOf('/');
+  const path = at > 0 ? `${encodeURIComponent(repo.slice(0, at))}/${encodeURIComponent(repo.slice(at + 1))}` : encodeURIComponent(repo);
+  const q = new URLSearchParams();
   if (f.featureKey) q.set('feature', f.featureKey);
   if (f.days) q.set('days', String(f.days));
-  return `/receipt/pr?${q.toString()}`;
+  const s = q.toString();
+  return `/pr/${path}/${number}${s ? `?${s}` : ''}`;
 }
 
 // Claude Code titles a session with its first prompt, which can run long.
@@ -171,23 +174,6 @@ export function renderSlices(vm: SessionReceiptVM): string {
     ${rows}
     <div class="rc-note muted">Session-joined: each call counts toward the first commit or merge after it, at ${escapeHtml(PRICE_BASIS_TEXT[vm.copilot ? 'vendor-recorded' : 'list-price'])}. Calls after the last one are exploration, or work not committed yet.</div>
   </section>`;
-}
-
-// Whether a cost per PR counts this PR, and why not when it doesn't.
-function standingLine(s: PrStanding | null, days: number): string {
-  if (!s) return `A cost per PR counts a PR once it has been merged ${days} days with no revert seen.`;
-  if (s.outcome === 'survived') return `Merged ${s.daysIn} days ago with no revert seen: a cost per PR counts it.`;
-  if (s.outcome === 'settling') {
-    const ago = s.daysIn === null ? 'Merge date unknown' : s.daysIn === 0 ? 'Merged today' : `Merged ${s.daysIn} day${s.daysIn === 1 ? '' : 's'} ago`;
-    return `${ago}: a cost per PR counts it after ${days} days.`;
-  }
-  if (s.outcome === 'reverted') return `Reverted after merge${s.revertedBy ? ` (${s.revertedBy.slice(0, 8)})` : ''}: a cost per PR leaves it out.`;
-  return 'This PR reverts another: a cost per PR leaves it out.';
-}
-
-function coveragePct(part: number, whole: number): string {
-  const pct = (part / whole) * 100;
-  return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }
 
 function splitPrKey(key: string): [string | null, number | null] {
@@ -386,41 +372,5 @@ export function renderScopeReceipt(vm: ScopeReceiptVM, opts: { widenedFrom?: num
     <div class="card"><div class="label">${vm.kind === 'feature' ? 'How its calls were attributed' : 'Its features'}</div>${ways}</div>
     <div class="card"><div class="label">Sessions behind it <span class="muted">· open one for its calls</span></div>${sessionRows(vm.sessions, filter)}</div>
     ${modelTable(vm)}
-  </div>`;
-}
-
-// --- PR ------------------------------------------------------------------------------
-
-export function renderPrReceipt(vm: PrReceiptVM): string {
-  const gh = vm.url && isGithubSlug(vm.repo) ? vm.url : null;
-  const title = `#${vm.number}${vm.title ? ` ${escapeHtml(vm.title)}` : ''}`;
-  const lines = [
-    `<span class="rc-mono">${escapeHtml(vm.repo)}</span>${vm.mergedAt ? ` · merged ${escapeHtml(day(vm.mergedAt))}` : ''}${gh ? ` · <a href="${escapeHtml(gh)}" target="_blank" rel="noopener">On GitHub</a>` : ''}`,
-    vm.feature
-      ? `The spend on <a href="/feature/${encodeURIComponent(vm.feature.key)}${vm.days ? `?days=${vm.days}` : ''}">${escapeHtml(vm.feature.name)}</a>${vm.days ? ` in the last ${vm.days} days` : ''} that led up to this PR's commits and merge.`
-      : "The spend that led up to this PR's commits and merge, across the sessions that worked on it.",
-    `${plural(vm.calls, 'call')} in ${plural(vm.sessions.length, 'session')}`,
-    escapeHtml(standingLine(vm.standing, vm.survivalDays)),
-    escapeHtml(
-      `Session-joined: ${PER_PR_METHOD_TEXT}.${vm.priceBasis ? ` Priced at ${PRICE_BASIS_TEXT[vm.priceBasis]}.` : ''}` +
-        (vm.scopeUsd > 0
-          ? ` These sessions spent $${vm.scopeUsd.toFixed(2)}${vm.feature ? ' on this feature' : ''}${vm.days ? ` in the last ${vm.days} days` : ''}; this PR's figure is ${coveragePct(vm.totalUsd, vm.scopeUsd)} of it.`
-          : '')
-    ),
-  ];
-  const filter: ReceiptFilter = { pr: { repo: vm.repo, number: vm.number }, ...(vm.feature ? { featureKey: vm.feature.key } : {}), ...(vm.days ? { days: vm.days } : {}) };
-  const commits = vm.commits.length
-    ? vm.commits
-        .map((c) => {
-          const sha = c.sha.slice(0, 8);
-          const link = isGithubSlug(vm.repo) ? `<a class="sha" href="https://github.com/${escapeHtml(vm.repo)}/commit/${escapeHtml(c.sha)}" target="_blank" rel="noopener">${sha}</a>` : `<span class="sha">${sha}</span>`;
-          return `<div class="commit-row">${link} <span class="subject">${escapeHtml(c.subject ?? '')}</span> <span class="muted">${escapeHtml(when(c.at))}</span></div>`;
-        })
-        .join('')
-    : '<div class="muted">No commits of this PR were found in these sessions; the merge alone cuts the spend.</div>';
-  return `<div class="rc-page">
-    ${head('PR', title, vm.totalUsd, lines)}
-    <div class="card"><div class="label">Sessions behind it <span class="muted">· open one for its calls</span></div>${sessionRows(vm.sessions, filter)}</div>
-    <div class="card"><div class="label">Its commits</div>${commits}</div>
   </div>`;
 }

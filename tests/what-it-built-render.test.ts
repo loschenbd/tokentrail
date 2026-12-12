@@ -141,7 +141,7 @@ describe('the folder tabs', () => {
 describe('the sheets', () => {
   test('Features: what each became, its share, its receipt', () => {
     const html = renderWhatItBuilt(view());
-    assert.match(html, /<a class="pill b-pill" data-outcome="shipped" href="\/receipt\/pr\?repo=acme%2Fatlas&amp;n=88">merged · #88<\/a>/);
+    assert.match(html, /<a class="pill b-pill" data-outcome="shipped" href="\/pr\/acme\/atlas\/88">merged · #88<\/a>/);
     assert.match(html, /data-outcome="in-flight">open · PR #91</);
     assert.match(html, /data-outcome="in-flight">open · no PR yet</);
     assert.match(html, /data-outcome="exploring">exploring</);

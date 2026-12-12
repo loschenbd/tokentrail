@@ -135,7 +135,7 @@ describe('feature page: the track', () => {
 
   test('merged: every step done, the merge with how a PR comes to count', () => {
     assert.deepEqual(steps({ mergedPrCount: 2, openPrCount: 1 }), [
-      ['done', 'Branch<small>feat/x</small>'],
+      ['done', 'Branch<small>feat/<wbr>x</small>'],
       ['done', '3 commits'],
       ['done', '2 PRs<small>1 open</small>'],
       ['done', `Merged<small>${SHIPPED_BASIS.replace("'", '&#39;')}</small>`],

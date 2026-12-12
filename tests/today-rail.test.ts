@@ -303,7 +303,7 @@ describe('renderShippedToday', () => {
     const costs = new Map([['fernwood/lanterns#88', { usd: 38.1, basis: 'list-price' as const }]]);
     const html = renderShippedToday(shipped({ prCount: 1, mergedCount: 1, commitCount: 3, merged }), costs);
     assert.match(html, /<p class="ship-sum">1 PR merged and 3 commits\.<\/p>/);
-    assert.match(html, /<a href="\/receipt\/pr\?repo=fernwood%2Flanterns&amp;n=88"><b>#88 Load plugins from a manifest<\/b><\/a><span class="num">≈ \$38\.10<\/span>/);
+    assert.match(html, /<a href="\/pr\/fernwood\/lanterns\/88"><b>#88 Load plugins from a manifest<\/b><\/a><span class="num">≈ \$38\.10<\/span>/);
     assert.match(html, /lanterns · merged 10:40 · <span class="hv" tabindex="0" data-why="Session-joined: each PR gets the spend of the sessions that made its commits[^"]*Priced at API list prices on the day of use\.">joined by session, list price on the day<\/span>/);
   });
 

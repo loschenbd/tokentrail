@@ -3,10 +3,10 @@ import { PROMPT_MAX } from '../../services/jsonl-reader.js';
 import type { SessionReceiptVM } from '../data/receipt.js';
 import type { SessionPageVM, SessionTrack, SessionTurn } from '../data/session-page.js';
 import { idleText } from '../data/session-trail.js';
-import type { TokenKind } from '../data/token-kinds.js';
 import { html, raw, type SafeHtml } from '../ui/html.js';
-import { columns, figures as figureStrip, folder, masthead as entityMasthead, track, type FolderTab, type Step } from './entity.js';
+import { branchName, columns, figures as figureStrip, folder, masthead as entityMasthead, track, type FolderTab, type Step } from './entity.js';
 import { notRecorded } from './honest.js';
+import { kindsCard } from './kinds-card.js';
 import { receiptQuery, renderAttribution, renderCalls, renderSlices, sessionCallsNotes, shortTitle, tokens, usd } from './receipt.js';
 import { renderRailFindings } from './today-rail.js';
 import { renderTurnChart } from './turn-chart.js';
@@ -125,7 +125,7 @@ function hhmm(d: Date): string {
 /** Branch → commits → PR → merged, each step done, under way, or not yet. */
 export function trackSteps(t: SessionTrack): Step[] {
   const steps: Step[] = [];
-  if (t.branch) steps.push({ state: 'done', text: html`Branch<small>${t.branch}</small>` });
+  if (t.branch) steps.push({ state: 'done', text: html`Branch<small>${branchName(t.branch)}</small>` });
   else if (t.mainline) steps.push({ state: 'done', text: html`Main line<small>${t.mainline}</small>` });
   else steps.push({ state: 'todo', text: html`No branch` });
   steps.push(t.commits > 0
@@ -278,49 +278,8 @@ function hit(h: number | null): SafeHtml {
 
 // --- Rail ---------------------------------------------------------------------
 
-const KIND_NAME: Record<TokenKind, string> = {
-  cacheRead: 'Cache reads',
-  cacheWrite: 'Cache writes',
-  output: 'Output',
-  input: 'Fresh input',
-  webSearch: 'Web searches',
-};
-
-function kindNote(p: SessionPageVM, kind: TokenKind, n: number): string {
-  switch (kind) {
-    case 'cacheRead':
-      return `${tokens(n)} tokens read back from the cache`;
-    case 'cacheWrite':
-      return p.figures.lapsedUsd > 0 ? `${usd(p.figures.lapsedUsd)} of it rewrote a cache that had lapsed` : `${tokens(n)} tokens written to the cache`;
-    case 'output':
-      return `${tokens(n)} tokens written by the model`;
-    case 'input':
-      return `${tokens(n)} tokens sent without the cache`;
-    case 'webSearch':
-      return `${n.toLocaleString('en-US')} ${n === 1 ? 'search' : 'searches'}`;
-  }
-}
-
 function kinds(p: SessionPageVM): SafeHtml {
-  const rows = p.kinds.rows.filter((k) => k.usd > 0 || k.tokens > 0);
-  const split = rows.reduce((a, k) => a + k.usd, 0);
-  const sentence = rows.filter((k) => k.usd > 0).map((k) => `${KIND_NAME[k.kind]} ${usd(k.usd)}`).join(', ');
-  const bar = split > 0
-    ? html`<div class="sp-kbar" role="img" aria-label="${`Where the cost went: ${sentence}.`}">${rows.filter((k) => k.usd > 0).map(
-        (k) => html`<i data-kind="${k.kind}" style="${`--g:${(k.usd / split).toFixed(4)}`}"></i>`
-      )}</div>`
-    : null;
-  const unsplit = p.kinds.unsplitUsd > 0
-    ? html`<p class="b-note">${usd(p.kinds.unsplitUsd)} came from models the rate card doesn't price, so it isn't split by kind.</p>`
-    : null;
-  return html`<section class="card" aria-labelledby="kinds-h">
-  <div class="rail-h"><h2 class="label" id="kinds-h">Where it went</h2><span class="rail-aside">${usd(p.kinds.totalUsd)}</span></div>
-  ${bar}
-  <ul class="sp-klist">${rows.map(
-    (k) => html`<li data-kind="${k.kind}"><i class="sp-sw" aria-hidden="true"></i><span>${KIND_NAME[k.kind]}</span><b>${usd(k.usd)}</b><span class="b-sub">${kindNote(p, k.kind, k.tokens)}</span></li>`
-  )}</ul>
-  ${unsplit}
-</section>`;
+  return kindsCard(p.kinds, p.figures.lapsedUsd);
 }
 
 function counted(p: SessionPageVM): SafeHtml | null {

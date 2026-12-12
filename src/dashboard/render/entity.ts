@@ -1,5 +1,5 @@
 import { money } from '../ui/day-trail-svg.js';
-import { html, type SafeHtml } from '../ui/html.js';
+import { html, raw, type SafeHtml } from '../ui/html.js';
 
 // The template a session, a feature and a project share: a masthead (what it
 // is, and a track of what it led to beside it), a strip of figures, then
@@ -18,6 +18,15 @@ export function masthead(o: { meta: SafeHtml; title: SafeHtml; deck?: SafeHtml |
   </div>
   ${o.track ?? null}
 </div>`;
+}
+
+/**
+ * A branch name under a track step. A step is narrow on a phone, and a step
+ * breaks a word anywhere it must; this lets the name wrap after each "/"
+ * first (feat/ · saved-searches), so a word is cut only when no part fits.
+ */
+export function branchName(branch: string): SafeHtml {
+  return html`${branch.split('/').map((part, i) => html`${i > 0 ? raw('/<wbr>') : null}${part}`)}`;
 }
 
 /** Steps left to right, each done, under way, or not yet; each says so in words too. */

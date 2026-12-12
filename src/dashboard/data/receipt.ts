@@ -23,6 +23,8 @@ import { prKey, type PrAssignment } from './feature-shipped.js';
 import { loadPrStandings, OTHER_COMMITS, spendBoundaries } from './pr-receipts.js';
 import { parseProjectKey, projectSpendFilter } from './project.js';
 import { indexTurns, loadPrompts } from './session-turns.js';
+import { addToKinds, emptyKinds, kindRows, type KindRow } from './token-kinds.js';
+import { bucketProject } from '../lib/project-bucket.js';
 
 // Receipts: the calls behind a cost on the dashboard, and how each was
 // attributed. Every receipt is built from usage_events with the rollup's own
@@ -548,11 +550,16 @@ export type PrReceiptVM = {
   number: number;
   title: string | null;
   url: string | null;
+  // As GitHub last reported it; 'merged' whenever a merge time is on record.
+  state: 'open' | 'merged' | 'closed' | null;
+  branch: string | null;
   mergedAt: string | null;
   feature: { key: string; name: string } | null;
   days: number | null;
   totalUsd: number;
   calls: number;
+  // Local days its calls ran on.
+  activeDays: number;
   sessions: Array<ScopeSession>;
   // The commits that bound the slices, newest last.
   commits: Array<{ sha: string; subject: string | null; at: string | null }>;
@@ -560,9 +567,16 @@ export type PrReceiptVM = {
   standing: PrStanding | null;
   survivalDays: number;
   // How its calls were priced, and what these sessions spent in all within
-  // the page's scope (this PR's figure is a share of it).
+  // the page's scope (this PR's figure is a share of it), in how many calls.
   priceBasis: PriceBasis | null;
   scopeUsd: number;
+  scopeCalls: number;
+  // Its calls by model, and its cost by kind of token.
+  models: ScopeModel[];
+  kinds: { rows: KindRow[]; unsplitUsd: number; totalUsd: number };
+  // The features its calls counted toward, most first, and the project the repo names.
+  features: Array<{ key: string; name: string; usd: number; calls: number }>;
+  project: { projectKey: string; projectName: string } | null;
 };
 
 export function buildPrReceipt(
@@ -600,20 +614,27 @@ export function buildPrReceipt(
     )
     .all(JSON.stringify(sessionIds)) as CallRow[];
   const resolve = resolver();
+  const book = loadRateBook(db);
   const bucketers = new Map<string, (atMs: number) => string>();
   const sessions = new Map<string, ScopeSession>();
+  const models = new Map<string, ScopeModel>();
+  const features = new Map<string, PrReceiptVM['features'][number]>();
+  const kinds = emptyKinds();
+  const activeDays = new Set<string>();
   let featureName: string | null = null;
   let totalUsd = 0;
   let scopeUsd = 0;
+  let scopeCalls = 0;
   let calls = 0;
   const sources = new Set<string>();
   for (const r of rows) {
+    const res = resolve(r);
     if (opts.featureKey) {
-      const res = resolve(r);
       if (res.key !== opts.featureKey || r.local_date < since!) continue;
       featureName = res.name;
     }
     scopeUsd += r.estimated_cost_usd;
+    scopeCalls++;
     let bucketOf = bucketers.get(r.session_id);
     if (!bucketOf) {
       bucketOf = spendBucketer(cut.boundaries.get(r.session_id) ?? []);
@@ -623,11 +644,25 @@ export function buildPrReceipt(
     sources.add(r.source);
     totalUsd += r.estimated_cost_usd;
     calls++;
+    activeDays.add(r.local_date);
     const s = sessions.get(r.session_id) ?? { sessionId: r.session_id, title: null, first: r.timestamp, last: r.timestamp, usd: 0, calls: 0 };
     s.usd += r.estimated_cost_usd;
     s.calls++;
     s.last = r.timestamp;
     sessions.set(r.session_id, s);
+    const m = models.get(r.model) ?? { model: r.model, calls: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0, usd: 0 };
+    m.calls++;
+    m.input += r.input_tokens;
+    m.output += r.output_tokens;
+    m.cacheWrite += r.cache_write_tokens;
+    m.cacheRead += r.cache_read_tokens;
+    m.usd += r.estimated_cost_usd;
+    models.set(r.model, m);
+    const f = features.get(res.key) ?? { key: res.key, name: res.name, usd: 0, calls: 0 };
+    f.usd += r.estimated_cost_usd;
+    f.calls++;
+    features.set(res.key, f);
+    addToKinds(kinds, r, r.estimated_cost_usd, book);
   }
   if (!shipped && sessions.size === 0) return null;
   for (const t of db
@@ -635,6 +670,9 @@ export function buildPrReceipt(
     .all(JSON.stringify([...sessions.keys()])) as Array<{ id: string; title: string | null }>) {
     sessions.get(t.id)!.title = t.title;
   }
+  for (const id of copilotSessionIds(db, [...sessions.keys()])) sessions.get(id)!.copilot = true;
+  const byFeature = [...features.values()].sort((a, b) => b.usd - a.usd).map((f) => ({ ...f, usd: round2(f.usd) }));
+  const top = byFeature[0];
   const shas = [...cut.assignment.byCommit].filter(([, k]) => k === key).map(([sha]) => sha);
   const commits = shas.length
     ? (db
@@ -645,25 +683,37 @@ export function buildPrReceipt(
         .all(JSON.stringify(shas)) as PrReceiptVM['commits'])
     : [];
   const merged = db
-    .prepare(`SELECT MAX(merged_at) AS m, MAX(pr_title) AS t, MAX(pr_url) AS u FROM session_prs WHERE repo = ? AND pr_number = ?`)
-    .get(opts.repo, opts.number) as { m: string | null; t: string | null; u: string | null };
+    .prepare(
+      `SELECT MAX(merged_at) AS m, MAX(pr_title) AS t, MAX(pr_url) AS u, MAX(pr_state) AS s, MAX(head_branch) AS b
+         FROM session_prs WHERE repo = ? AND pr_number = ?`
+    )
+    .get(opts.repo, opts.number) as { m: string | null; t: string | null; u: string | null; s: string | null; b: string | null };
+  const state = merged.m || shipped ? 'merged' : merged.s === 'open' || merged.s === 'closed' ? merged.s : null;
 
   return {
     repo: opts.repo,
     number: opts.number,
     title: shipped?.pr.title ?? merged.t,
     url: shipped?.pr.url ?? merged.u,
+    state,
+    branch: merged.b,
     mergedAt: merged.m,
     feature: opts.featureKey ? { key: opts.featureKey, name: featureName ?? opts.featureKey } : null,
     days: opts.featureKey ? (opts.days ?? null) : null,
     totalUsd: round2(totalUsd),
     calls,
+    activeDays: activeDays.size,
     sessions: [...sessions.values()].sort((a, b) => b.usd - a.usd).map((s) => ({ ...s, usd: round2(s.usd) })),
     commits,
     standing: loadPrStandings(db, cut.assignment).get(key) ?? null,
     survivalDays: getConfig().prSurvivalDays,
     priceBasis: priceBasisOf(sources),
     scopeUsd: round2(scopeUsd),
+    scopeCalls,
+    models: [...models.values()].sort((a, b) => b.usd - a.usd).map((m) => ({ ...m, usd: round2(m.usd) })),
+    kinds: { rows: kindRows(kinds), unsplitUsd: round2(kinds.unsplitUsd), totalUsd: round2(totalUsd) },
+    features: byFeature,
+    project: bucketProject({ featureKey: top?.key ?? '', featureName: top?.name ?? '', repo: opts.repo }),
   };
 }
 

@@ -1865,6 +1865,11 @@ a.b-pill:hover { text-decoration: underline; }
 .sp-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: var(--size-meta); }
 .sp-dl dt { color: var(--color-ink-muted); }
 .sp-dl dd { margin: 0; overflow-wrap: anywhere; }
+/* The PR page's Basis sheet: how its figure was made, then its calls by model. */
+.pr-basis { margin-bottom: var(--space-l); }
+.pr-basis dd { max-width: 68ch; }
+.pr-models { margin-top: 0; }
+.pr-model { font-family: var(--font-mono); font-size: var(--size-caption); overflow-wrap: anywhere; }
 .sp-turns tr.is-focus > td { background: var(--color-sage-wash); }
 /* The calls' trail, inside the Calls sheet: no card of its own. */
 .fsheet > .st-card { border: 0; border-radius: 0; box-shadow: none; background: none; padding: 0 0 var(--space-m); margin: 0 0 var(--space-m); border-bottom: 1px solid var(--color-hairline); }

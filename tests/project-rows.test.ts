@@ -135,7 +135,7 @@ describe('renderToday', () => {
     // Shipped today: the counts in a sentence, each merged PR with its cost
     // and how that cost was worked out.
     assert.match(html, /1 PR merged and 2 commits\./);
-    assert.match(html, /href="\/receipt\/pr\?repo=acme%2Flanterns&amp;n=88"><b>#88 Today page redesign<\/b>/);
+    assert.match(html, /href="\/pr\/acme\/lanterns\/88"><b>#88 Today page redesign<\/b>/);
     assert.match(html, /≈ \$38\.10/);
     assert.match(html, /lanterns · merged 10:40 · <span class="hv"[^>]*>joined by session, list price on the day/);
     assert.match(html, /id="hour-burn-data"/);

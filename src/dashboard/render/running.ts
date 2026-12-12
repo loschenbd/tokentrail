@@ -3,7 +3,7 @@ import { inferred } from './honest.js';
 import { usd } from './receipt.js';
 import { escapeHtml } from './shell.js';
 
-// The "Running now" panel, on Today and on Spend. It's the one live thing on
+// The "Running now" panel, on Today. It's the one live thing on
 // a page, so it's glass, not paper. The countdowns and their bars tick in the
 // browser (dashboard.js reads data-expires and data-ttl-ms), and the panel is
 // fetched again from /fragment/running each minute, so new sessions appear

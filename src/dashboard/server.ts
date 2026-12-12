@@ -542,7 +542,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     return payload;
   });
 
-  // Today and Spend fetch their "Running now" panel again each minute.
+  // Today fetches its "Running now" panel again each minute.
   app.get('/fragment/running', async (_req, reply) => {
     reply.type('text/html; charset=utf-8').header('Cache-Control', 'no-store');
     return runningHtml();

@@ -30,12 +30,12 @@ const SITE_PHONE = { width: 390, height: 844, scale: 1, mobile: true };
 
 // README: each shot in light and dark, as <name>-light.webp and <name>-dark.webp.
 const README_SHOTS = [
-  { name: 'overview', path: '/', ...DESKTOP },
-  // A merged PR, with the spend that led to it and what hasn't shipped.
+  { name: 'spend', path: '/spend', ...DESKTOP },
+  // A shipped feature: its merged PR, what it cost, and the sessions behind it.
   { name: 'feature', path: '/feature/saved-searches', ...DESKTOP },
-  // Its biggest session's receipt, opened from that session's cost.
-  { name: 'receipt', path: '/feature/saved-searches', follow: '.fp-ses-amt a.receipt-link', ...DESKTOP },
-  { name: 'today-phone', path: '/today', ...PHONE },
+  // Its biggest session's receipt, opened from that session's cost on the Sessions tab.
+  { name: 'receipt', path: '/feature/saved-searches?tab=sessions', follow: '.fp-ses-amt a.receipt-link', ...DESKTOP },
+  { name: 'today-phone', path: '/', ...PHONE },
 ];
 
 // Marketing site: light only, the file names its page already uses.
@@ -44,8 +44,8 @@ const SITE_SHOTS = [
   { name: 'daily-overview-mobile', path: '/', ...SITE_PHONE },
   { name: 'feature-detail', path: '/feature/saved-searches', ...SITE_DESKTOP },
   { name: 'feature-detail-mobile', path: '/feature/saved-searches', ...SITE_PHONE },
-  { name: 'worth-a-look', path: '/worth-a-look', ...SITE_DESKTOP },
-  { name: 'worth-a-look-mobile', path: '/worth-a-look', ...SITE_PHONE },
+  { name: 'worth-a-look', path: '/findings', ...SITE_DESKTOP },
+  { name: 'worth-a-look-mobile', path: '/findings', ...SITE_PHONE },
   // The trail map settles after three reveal cycles.
   { name: 'welcome-wizard', path: '/welcome', waitFor: '.trail-map.settled', timeoutMs: 90_000, ...SITE_DESKTOP },
   { name: 'welcome-wizard-mobile', path: '/welcome', waitFor: '.trail-map.settled', timeoutMs: 90_000, ...SITE_PHONE },

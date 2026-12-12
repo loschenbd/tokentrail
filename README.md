@@ -29,29 +29,29 @@ Site: <https://tokentrail.benjaminloschen.com>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
-    <img src="docs/screenshots/overview-light.webp" alt="The overview: a 30-day cost trend by project, the top burn paths, the sessions running now with their prompt-cache countdowns, and a budget running over pace." width="900">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/spend-dark.webp">
+    <img src="docs/screenshots/spend-light.webp" alt="Spend: the last 30 days in a sentence with where the month is heading against its budget, the month as a calendar of each day's spend beside its running total, and what each merged PR cost." width="900">
   </picture>
 </p>
 
 <details>
-<summary>More screenshots: a feature, a receipt, and Today on a phone</summary>
+<summary>More screenshots: a feature, a session's receipt, and Today on a phone</summary>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/feature-dark.webp">
-    <img src="docs/screenshots/feature-light.webp" alt="A feature page: its estimated cost, the merged PR it led to, what has not shipped, and the sessions behind it." width="900">
+    <img src="docs/screenshots/feature-light.webp" alt="A feature page: its estimated cost, the merged PR it shipped and what that PR cost, tabs for its sessions and commits, and its cost by day." width="900">
   </picture>
 </p>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/receipt-dark.webp">
-    <img src="docs/screenshots/receipt-light.webp" alt="A session's page: its cost over time with a cache rebuild marked, lanes for subagents and commits, then how its spend was attributed and every call with its tokens and cost." width="900">
+    <img src="docs/screenshots/receipt-light.webp" alt="A session's page: its title and first prompt, its cost, active time, turns, cache hits and rebuilds, then how the cost built up turn by turn, with an idle gap folded and the cache rebuild after it marked." width="900">
   </picture>
 </p>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/today-phone-dark.webp">
-    <img src="docs/screenshots/today-phone-light.webp" alt="Today on a phone: spend by hour, today's burn paths and sessions, and what shipped." width="320">
+    <img src="docs/screenshots/today-phone-light.webp" alt="Today on a phone: the day's spend and where it's heading, this week against last, the plan's weekly and 5-hour limits, the month against its budget, and the sessions running now." width="320">
   </picture>
 </p>
 </details>
@@ -239,7 +239,7 @@ dashboard in the foreground until you stop it, and changes nothing either:
 
 ```bash
 tokentrail dashboard
-# first run opens http://127.0.0.1:4920/welcome (later runs open the Overview);
+# first run opens http://127.0.0.1:4920/welcome (later runs open Today);
 # other macOS users on the same Mac get their own port — see `tokentrail dashboard-url`
 ```
 
@@ -490,10 +490,13 @@ smaller PRs lower it without anyone getting more done.
   `receipt`, with `method`, `priceBasis`, `afterLastCommitUsd`, each PR's
   `outcome`, and `costPerPr`. `--csv` adds `receipt_usd` and `outcome`
   columns.
-- The feature page shows the median as **median / PR**, with a line for
-  what it counts, its method, price basis, and coverage. Each PR's figure is
-  in **What shipped**, with the other-commits and after-the-last-commit
-  parts below. A PR's figure covers the sessions on that page only.
+- The feature page shows the median among its figures as **Per PR**, and
+  under **What shipped** a line for what it counts, its method, price basis,
+  and coverage. Each PR's figure is in **What shipped**, with the
+  other-commits and after-the-last-commit parts below. A PR's figure covers
+  the sessions on that page only.
+- Spend prices each PR merged in its window under **What each PR cost**, and
+  gives the window's cost per PR under its headline.
 - MCP's `feature_detail` returns `shipped.costPerPr` as an object with the
   same labels.
 - Click a PR's figure in the dashboard for the calls behind it (see
@@ -1014,8 +1017,10 @@ Budget — cycle 2026-08-01 → 2026-09-01 (day 15/31)
 ```
 
 The same status surfaces in the menu-bar app as a budget bar (a caret marks the
-projected month-end position; color shifts green → amber → red). All figures are
-estimated.
+projected month-end position; color shifts green → amber → red) and in Today's
+month figure. Spend forecasts the calendar month its own way, from the last 8
+weeks with weekdays and weekends counted apart, so its figure can differ from
+this run-rate. All figures are estimated.
 
 ### Configuration
 
@@ -1093,19 +1098,45 @@ Environment variables (`OPENROUTER_API_KEY`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL`,
 npm run tokentrail -- dashboard
 ```
 
-Starts a local Fastify server on `127.0.0.1:4920` and opens your browser to the
-Tokentrail overview. If the dashboard daemon is already running, it opens that
-instead. Flags:
+Starts a local Fastify server on `127.0.0.1:4920` and opens your browser on
+Today (Welcome, the first time). If the dashboard daemon is already running,
+it opens that instead. Flags:
 
 ```
 --port <n>     bind to a different port (default: $TOKENTRAIL_PORT, else per-user)
 --no-open      print the URL but don't auto-launch the browser
---days <n>     initial time window (default 30)
+--days <n>     the window when the address doesn't name one (default 30)
 ```
 
-Findings on `/findings` can be dismissed, snoozed and restored inline, and
-their kind muted. Labeling and sync stay on the CLI for now. Stop the
-dashboard with Ctrl-C.
+The dashboard has four sections, in the header on a computer and in a bar
+along the foot of the screen on a phone:
+
+- **Today** (`/`) says how the day is going in a sentence, then gives
+  today, this week, the month so far (against your budget, if you set one)
+  and, on a Claude plan, its limits.
+  Below: the day's trail (its running total, or hour by hour), what the
+  day's spend built, and its sessions. Beside them: the sessions
+  [running now](#running-now), the findings worth a look, and what shipped
+  today with what each PR cost.
+- **Spend** (`/spend`) covers a window: 7, 30, 90 or 365 days ending today,
+  this month, or any two days under **Custom…**. It says what the window
+  cost and where the month is heading, shows the month as a calendar of
+  days beside its running total and budget, and prices each PR merged in
+  the window. Then where the spend went, on tabs: projects, features, PRs,
+  models and token kinds. A **Source** row narrows it to one harness
+  ([Per-harness views](#per-harness-views)).
+- **Findings** (`/findings`) lists what's [worth a look](#anomalies), each
+  with its fix. Findings can be dismissed, snoozed and restored inline, and
+  their kind muted.
+- **Limits** (`/limits`) says whether your plan fits your use
+  ([Plan fit](#plan-fit)) and what a point of the weekly limit bought, week
+  by week ([Meter audit](#meter-audit)).
+
+Click a project, feature, PR or session to open its own page; the links at
+its top lead back to Spend. Settings and Welcome are at the foot of every
+page. Older addresses (`/today`, `/worth-a-look`, `/meter`, and the old
+Overview's `/?days=`) redirect with their query, so bookmarks still land.
+Labeling and sync stay on the CLI for now. Stop the dashboard with Ctrl-C.
 
 **More than one Mac user.** `127.0.0.1` is shared by every account on the
 Mac, so each user's dashboard gets its own port: 4920 for the first account,
@@ -1248,7 +1279,12 @@ receipt:
   saw. The step might be your override, the PR's title, or a guess from the
   branch name.
 - **A feature or project** receipt groups its spend by session, attribution
-  step and model. **A PR** receipt lists the sessions and commits behind it.
+  step and model.
+- **A PR** opens its own page, `/pr/<owner>/<repo>/<number>`: what it cost
+  to make (the spend of the sessions that made its commits, up to each
+  commit and its merge), whether it counts toward the cost per PR yet, and
+  tabs for those sessions, its commits and how the figure was made. Older
+  `/receipt/pr` links redirect to it.
 
 Claude Code deletes transcripts after `cleanupPeriodDays` (30 days by
 default). Older calls say **Transcript gone**. Their tokens and cost stay in
@@ -1257,8 +1293,8 @@ calls say **No transcript**, because Tokentrail reads only Claude Code's.
 
 ### Running now
 
-The Overview opens with the Claude Code sessions running now: any with a
-call in the last half hour, or whose prompt cache is still warm. Each row
+Today lists the Claude Code sessions running now: any with a call in the
+last half hour, or whose prompt cache is still warm. Each row
 shows the session's feature, its estimated cost so far and in the last hour,
 and how long its prompt cache has left. When a cache lapses, the next call
 writes the whole prompt again, so the row prices that rebuild: the write,
@@ -1296,25 +1332,26 @@ and applies before first paint, so there's no flash on reload.
 The whole palette is driven by CSS custom properties in
 [`src/dashboard/tokens.ts`](src/dashboard/tokens.ts) — one place to adjust
 either theme. Both the light "paper" and dark palettes mirror
-benjaminloschen.com's canonical values, and the trend-chart / burn-path band
-hues are lifted on dark (raised HSL lightness) to stay luminous on the dark
-ground. (The illustrated onboarding map at `/welcome` keeps its parchment look
-in both themes by design.)
+benjaminloschen.com's canonical values. Chart colours (each project's, the
+calendar's shades, what the spend built) have their own steps on dark, each
+checked to stay apart, colour-blind vision included. (The illustrated
+onboarding map at `/welcome` keeps its parchment look in both themes by
+design.)
 
 ### Per-harness views
 
-The Overview has a **Source** picker (top-right, beside the time Window) that
-re-scopes the whole page — trend chart, burn-path projects, this-week, and
-unattributed — to a single harness: **Claude Code**, **GitHub Copilot**, or
-**Cursor**. **All sources** (the default) shows the blended total. The picker
-only lists sources that have data, and the choice rides in the URL
-(`/?source=claude&days=30`) so scoped views are linkable.
+Spend has a **Source** row beside its Window that narrows the page to a
+single harness: **Claude Code**, **GitHub Copilot**, or **Cursor**. **All**
+(the default) shows the blended total. The row lists only sources that have
+data, and the choice rides in the address (`/spend?source=claude&days=30`),
+so scoped views are linkable.
 
 Claude and Copilot are re-aggregated from `usage_events` with the *same*
-attribution the blended rollup uses (so a project's scoped spend always sums
-back to its share of the total). Cursor is metered per day, so its scoped view
-is a single "Cursor (metered)" spend band over time. Anomalies aren't
-source-tagged, so the "Worth a look" panel only populates on **All sources**.
+attribution the blended rollup uses, so a project's scoped spend always sums
+back to its share of the total. Cursor is metered per day, so its view has
+each day's total but nothing to break down by project or feature, and says
+so. What each PR cost always counts every source: a PR's sessions can use
+more than one.
 
 ### Menu bar app (native)
 
@@ -1335,9 +1372,8 @@ burn days. Click it for:
   breakdown row to focus a project (every other band dims; the focused one
   is redrawn from the baseline with a day/value tooltip).
 - Today / Yesterday / Last 7d / Last 30d totals, a 30-day per-project
-  breakdown with an expandable tail, and a `⚠ Worth a look` row that links
-  to `/worth-a-look` when there are current anomalies (see
-  [Anomalies](#anomalies)).
+  breakdown with an expandable tail, and a `⚠ Worth a look` row that opens
+  Findings when there are current findings (see [Anomalies](#anomalies)).
 - **Running now**: the live Claude Code sessions, with their cost so far,
   the last hour, and each prompt cache's countdown and rebuild cost (see
   [Running now](#running-now)).
@@ -1387,8 +1423,9 @@ daemon up across reboots; manage it with `launchctl unload`/`load` on
 ### Anomalies
 
 Anomalies are recomputed at the end of every `tokentrail rollup` and surfaced
-both in the dashboard sidebar / `/worth-a-look` page and in Notion (`Anomaly` /
-`Anomaly reason` columns + the weekly digest page). There are two sorts:
+on the dashboard (Findings at `/findings`, with the top few beside Today) and
+in Notion (`Anomaly` / `Anomaly reason` columns + the weekly digest page).
+There are two sorts:
 
 - **Unusual spend**: a day well above the prior week's typical day
   (`spike_day`), a feature spending much faster than the week before
@@ -1442,18 +1479,18 @@ snoozed rows alongside the active ones. `anomaly list --json` and the MCP
 
 ### Meter audit
 
-`tokentrail meter` (and `/meter` on the dashboard, or click **Limits** in
-the menu-bar panel) shows what a point of the weekly limit bought, week by
-week: the week's peak, Claude Code's share of it, the estimated API-priced
-Claude Code spend in the window, dollars and tokens per point, how much of
-the cache was written with the 1-hour lifetime, the model mix, and how much
-came from interactive sessions (`cli`) versus `claude -p` and the Agent SDK
-(`sdk-cli`). Known changes to the limits are marked in the week they
+`tokentrail meter` (and Limits on the dashboard, `/limits`, or click
+**Limits** in the menu-bar panel) shows what a point of the weekly limit
+bought, week by week: the week's peak, Claude Code's share of it, the
+estimated API-priced Claude Code spend in the window, dollars and tokens per
+point, how much of the cache was written with the 1-hour lifetime, the model
+mix, and how much came from interactive sessions (`cli`) versus `claude -p`
+and the Agent SDK (`sdk-cli`). Known changes to the limits are marked in the week they
 happened, as are new rates in the rate book.
 
 When a finished week buys 25% less per point than the median of up to four
-weeks before it, a `meter_drift` anomaly appears in `/worth-a-look` and the
-menu bar. It's a correlation, not proof: Anthropic doesn't publish how it
+weeks before it, a `meter_drift` anomaly appears in Findings and the menu
+bar. It's a correlation, not proof: Anthropic doesn't publish how it
 weighs tokens against the limit, a shift toward pricier models or more cache
 writes can explain part of it, and use from other machines isn't counted.
 `tokentrail meter --markdown` (or `--csv`) prints the same figures as an
@@ -1466,7 +1503,7 @@ claude.ai included, and read low.
 
 ### Plan fit
 
-`tokentrail plan` (and the card at the top of `/meter`) asks whether your
+`tokentrail plan` (and the card at the top of `/limits`) asks whether your
 Claude plan is the right size, judged only from your own use: what Claude
 Code's last 30 days would cost at API list prices against the plan's price,
 and how close each recent week came to the weekly limit. The verdict is one

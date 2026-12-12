@@ -13,7 +13,6 @@ import { buildFeatureDetail } from '../src/dashboard/data/feature.js';
 import { buildProjectDetail } from '../src/dashboard/data/project.js';
 import { renderFeature } from '../src/dashboard/render/feature.js';
 import { renderProject } from '../src/dashboard/render/project.js';
-import { renderProjectRows } from '../src/dashboard/render/project-rows.js';
 import { shortTitle, tokens, usd } from '../src/dashboard/render/receipt.js';
 import { findCallLines, TranscriptLocator } from '../src/services/transcripts.js';
 import { describeModelPricing } from '../src/lib/rate-book.js';
@@ -288,7 +287,7 @@ describe('costs link to their receipts', () => {
     assert.doesNotMatch(html, /<a [^>]*fp-pr-row[^>]*>(?:(?!<\/a>).)*<a /s);
   });
 
-  test('project page and project rows', () => {
+  test('project page', () => {
     const vm = buildProjectDetail(db, { projectKey: 'repo:me/app', days: 30 })!;
     const html = renderProject({ vm, tab: 'features', all: false, findings: { items: [], active: 0, fresh: 0 } });
     assert.match(html, /href="\/receipt\/project\/repo%3Ame%2Fapp\?days=30"/);
@@ -296,9 +295,6 @@ describe('costs link to their receipts', () => {
     // Its sessions open their receipts; its merged PRs, theirs.
     assert.match(renderProject({ vm, tab: 'sessions', all: false, findings: { items: [], active: 0, fresh: 0 } }), /href="\/session\/s1"/);
     assert.match(renderProject({ vm, tab: 'prs', all: false, findings: { items: [], active: 0, fresh: 0 } }), /href="\/pr\/me\/app\/9\?days=30"/);
-    const rows = renderProjectRows([{ key: 'repo:me/app', name: 'app', totalUsd: 34, pct: 100, featureCount: 2, color: '#000' }], { days: 7 });
-    assert.match(rows, /href="\/receipt\/project\/repo%3Ame%2Fapp\?days=7"/);
-    assert.doesNotMatch(renderProjectRows([{ key: 'repo:me/app', name: 'app', totalUsd: 34, pct: 100, featureCount: 2, color: '#000' }]), /receipt/);
   });
 });
 

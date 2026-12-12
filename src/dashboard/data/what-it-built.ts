@@ -11,7 +11,8 @@ import {
   type SpendOutcome,
   type StepExplanation,
 } from '../../lib/attribution.js';
-import { resolveFeatureWithLevel } from '../../lib/feature-aggregate.js';
+import { resolveFeatureWithLevel, SOURCE_VALUES, type UsageSource } from '../../lib/feature-aggregate.js';
+import { localYmd } from './spend.js';
 import { canonicalModelId } from '../../lib/rate-book.js';
 import { loadRateBook } from '../../db/model-rates.js';
 import type { CostedRow } from '../../db/reprice.js';
@@ -68,6 +69,8 @@ export type BuiltProject = {
   sessions: number;
   features: number;
   byOutcome: Record<SpendOutcome, number>;
+  /** Spend by local day (YYYY-MM-DD), for a window's small multiples. */
+  byDay: Record<string, number>;
 };
 
 export type BuiltModel = { model: string; usd: number; calls: number; tokens: number };
@@ -113,17 +116,27 @@ type FeatureAcc = {
   shippedTo: Map<string, BuiltPr & { atMs: number }>;
 };
 
-type ProjectAcc = BuiltProject & { sessionSet: Set<string>; featureSet: Set<string> };
+type ProjectAcc = Omit<BuiltProject, 'byDay'> & { sessionSet: Set<string>; featureSet: Set<string>; dayMap: Map<string, number> };
 
+/**
+ * Today's calls by default. Spend passes a window of local days (`from` and
+ * `to`, inclusive, YYYY-MM-DD) and, under a source view, the source.
+ */
 export function buildWhatItBuilt(
   db: DatabaseType.Database,
-  opts: { now?: Date; hidden?: string[] } = {}
+  opts: { now?: Date; hidden?: string[]; from?: string; to?: string; source?: UsageSource } = {}
 ): WhatItBuilt {
   const now = opts.now ?? new Date();
   const hidden = opts.hidden ?? [];
   const visible = eventsVisiblePredicate(hidden, hiddenFeatureKeys(db, hidden), 'e');
-  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const dayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const day = (ymd: string | undefined, plus: number) => {
+    if (!ymd) return new Date(now.getFullYear(), now.getMonth(), now.getDate() + plus);
+    const [y, m, d] = ymd.split('-').map(Number) as [number, number, number];
+    return new Date(y, m - 1, d + plus);
+  };
+  const start = day(opts.from, 0);
+  const end = day(opts.to ?? opts.from, 1);
+  const bySource = opts.source ? `AND e.source IN (${SOURCE_VALUES[opts.source].map((v) => `'${v}'`).join(', ')})` : '';
 
   const rows = db
     .prepare(
@@ -133,10 +146,10 @@ export function buildWhatItBuilt(
               e.cache_read_tokens, e.speed, e.inference_geo, e.web_search_requests,
               e.refusal_category, e.iterations_json
          ${SIGNAL_JOINS}
-        WHERE e.timestamp >= ? AND e.timestamp < ? AND ${visible}
+        WHERE e.timestamp >= ? AND e.timestamp < ? AND ${visible} ${bySource}
         ORDER BY e.timestamp, e.id`
     )
-    .all(dayStart.toISOString(), dayEnd.toISOString()) as EventRow[];
+    .all(start.toISOString(), end.toISOString()) as EventRow[];
 
   const prsByBranch = branchPrs(db, hidden);
   const gitMerged = gitMerges(db, hidden);
@@ -215,12 +228,14 @@ export function buildWhatItBuilt(
       p = {
         key: projectKey, name: projectName, usd: 0, sessions: 0, features: 0,
         byOutcome: { shipped: 0, 'in-flight': 0, exploring: 0, main: 0 },
-        sessionSet: new Set(), featureSet: new Set(),
+        sessionSet: new Set(), featureSet: new Set(), dayMap: new Map(),
       };
       projects.set(projectKey, p);
     }
     p.usd += usd;
     p.byOutcome[outcome] += usd;
+    const ymd = localYmd(new Date(r.timestamp));
+    p.dayMap.set(ymd, (p.dayMap.get(ymd) ?? 0) + usd);
     p.sessionSet.add(r.session_id);
     p.featureSet.add(res.key);
 
@@ -246,12 +261,13 @@ export function buildWhatItBuilt(
     }),
     features: [...features.values()].map((f) => toFeature(f, prsByBranch)).sort(byUsd),
     projects: [...projects.values()]
-      .map(({ sessionSet, featureSet, ...p }) => ({
+      .map(({ sessionSet, featureSet, dayMap, ...p }) => ({
         ...p,
         usd: round2(p.usd),
         sessions: sessionSet.size,
         features: featureSet.size,
         byOutcome: Object.fromEntries(SPEND_OUTCOMES.map((o) => [o, round2(p.byOutcome[o])])) as Record<SpendOutcome, number>,
+        byDay: Object.fromEntries([...dayMap].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([d, v]) => [d, round2(v)])),
       }))
       .sort(byUsd),
     models: [...models.values()].map((m) => ({ ...m, usd: round2(m.usd) })).sort(byUsd),

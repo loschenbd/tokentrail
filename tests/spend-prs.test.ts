@@ -393,9 +393,9 @@ describe('Spend on the demo ledger', () => {
     }
   });
 
-  test('the page: calendar beside its trail, then the strip, then the rest', async () => {
+  test('the page: calendar beside its trail, then the strip, then the breakdown', async () => {
     const page = await get('/spend?days=365');
-    const order = ['class="spend-row"', 'id="calendar"', 'id="month-trail"', 'id="prs"', 'class="layout"'].map((s) => page.indexOf(s));
+    const order = ['class="spend-row"', 'id="calendar"', 'id="month-trail"', 'id="prs"', 'id="breakdown"'].map((s) => page.indexOf(s));
     assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1]!)), JSON.stringify(order));
   });
 

@@ -1,8 +1,7 @@
 // Series colours on a dark page. The server emits each project or feature
 // colour as its LIGHT hex (it can't know the theme), and this module swaps it
-// for the dark one at paint time, for BOTH the uPlot canvas (dashboard.ts's
-// renderTrend) and the DOM swatches (liftDomBands), so a band and its legend
-// swatch always match.
+// for the dark one at paint time, for both canvas charts (darkFor) and the
+// DOM swatches (liftDomBands), so a band and its legend swatch always match.
 //
 // A colour on the validated series palette gets its own validated dark step
 // (tokens.ts SERIES). Anything else (a long-tail project hue, a feature's
@@ -89,12 +88,12 @@ export function rgbToHex(c: string): string {
 // Recolour every server- or JS-rendered band swatch and sub-bar segment for
 // the current theme. Idempotent: the untouched base colour is stashed in
 // data-base on first pass, so toggling back to light restores it exactly.
-// The chart tooltip is skipped: renderTrend already colours those at source.
+// Chart tooltips are skipped: they colour their swatches at source.
 export function liftDomBands(): void {
   const dark = isDark();
   // background-color carriers. .pfeat-fill (project feature bars) and
   // .hour-seg (today's hour strip) paint a project hue exactly like a swatch.
-  document.querySelectorAll<HTMLElement>('.swatch, .subbar-segment, .pfeat-fill, .hour-seg').forEach((el) => {
+  document.querySelectorAll<HTMLElement>('.swatch, .pfeat-fill, .hour-seg').forEach((el) => {
     if (el.closest('.chart-tooltip')) return;
     let base = el.getAttribute('data-base');
     if (base == null) {
@@ -120,12 +119,5 @@ export function liftDomBands(): void {
     const next = dark ? darkFor(rgbToHex(base)) : base;
     if (prop === 'stroke') el.style.stroke = next;
     else el.setAttribute('fill', next);
-  });
-  // Sub-bar hover tips read data-swatch: keep it in step with the segment.
-  document.querySelectorAll<HTMLElement>('.subbar-segment[data-swatch]').forEach((el) => {
-    let base = el.getAttribute('data-swatch-base');
-    if (base == null) { base = el.getAttribute('data-swatch') || ''; el.setAttribute('data-swatch-base', base); }
-    if (!base) return;
-    el.setAttribute('data-swatch', dark ? darkFor(rgbToHex(base)) : base);
   });
 }

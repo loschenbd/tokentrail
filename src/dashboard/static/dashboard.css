@@ -215,19 +215,11 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   /* Single column: flatten both columns into one flow (display:contents) so
      cards from the main and side columns can be interleaved into a sensible
      mobile reading order via `order`, instead of "all main cards, then all
-     side cards". Order: running now → budget → trend → burn paths →
-     this week → unattributed → findings → recent commits. */
+     side cards". */
   .layout { display: flex; flex-direction: column; gap: var(--space-l); }
   .main-col, .side-col { display: contents; }
   .running-card { order: 1; }
   .today-layout .running-card { order: -1; }   /* Today on a phone: the live panel, then the trail */
-  .budget-card  { order: 2; }
-  .chart-card   { order: 3; }
-  .burn-card    { order: 4; }
-  .week-card    { order: 5; }
-  .unatt-card   { order: 6; }
-  .worth-card   { order: 7; }
-  .commits-card { order: 8; }
 }
 
 /* Cards: stamps on paper — hairline border, 2px corners, whisper shadow. */
@@ -250,11 +242,7 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   margin-bottom: var(--space-s);
 }
 .hero { font-family: var(--font-serif); font-size: var(--size-hero); font-weight: 400; letter-spacing: -0.01em; }
-.kicker { font-family: var(--font-serif); font-size: var(--size-h1); font-weight: 400; }
 .muted { color: var(--color-ink-muted); font-size: var(--size-small); }
-.delta { font-size: var(--size-small); }
-.delta.up { color: var(--color-accent); }
-.delta.down { color: var(--color-warm-deep); }
 
 
 .feature-row {
@@ -277,27 +265,7 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 }
 .feature-row.sub:last-child { border-bottom: none; }
 
-.project-row {
-  display: grid;
-  grid-template-columns: 24px 12px 1fr auto;
-  grid-template-rows: auto auto auto;
-  gap: 4px 8px;
-  align-items: center;
-  padding: 6px 0;
-  text-decoration: none;
-  color: var(--color-ink);
-  font-family: var(--font-serif);
-  font-weight: 400;
-  border-bottom: 1px solid var(--color-card-border);
-}
-.project-row:hover { background: var(--color-hover-bg); }
-.project-row .rank { grid-column: 1; grid-row: 1; }
-.project-row .swatch { grid-column: 2; grid-row: 1; }
-.project-row .name-col { grid-column: 3; grid-row: 1; }
-.project-row .amt-col { grid-column: 4; grid-row: 1; text-align: right; }
-.project-row .subbar { grid-column: 1 / -1; grid-row: 2; }
-.feature-row .mile,
-.project-row .mile {
+.feature-row .mile {
   color: var(--color-ink-subtle);
   font-family: var(--font-sans);
   font-size: var(--size-small);
@@ -334,11 +302,6 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 .anomaly-date { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
 .anomaly-reason { text-align: right; color: var(--color-ink); }
 
-.commit-row { font-size: var(--size-small); padding: 3px 0; }
-.commit-row .sha { font-family: var(--font-mono); color: var(--color-ink-subtle); margin-right: var(--space-s); }
-.commit-row .sha:hover { color: var(--color-ink); }
-.commit-row .subject { color: var(--color-ink); }
-
 .footer-link { margin-top: var(--space-s); text-align: right; }
 .footer-link a { color: var(--color-ink-muted); font-size: var(--size-small); text-decoration: none; border-bottom: 2px solid var(--color-border); }
 .footer-link a:hover { color: var(--color-accent-hover); border-bottom-color: var(--color-accent); }
@@ -374,43 +337,6 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 .chart-tooltip-date { font-family: var(--font-serif); color: var(--color-ink-subtle); font-size: 12px; letter-spacing: 0; margin-bottom: 2px; }
 .chart-tooltip-value { font-weight: 600; font-size: var(--size-body); }
 .chart-tooltip-meta { color: var(--color-ink-muted); font-size: var(--size-caption); margin-top: 2px; font-family: var(--font-sans); }
-.chart-tooltip-link {
-  display: grid;
-  grid-template-columns: 12px 1fr auto;
-  gap: 6px;
-  align-items: center;
-  text-decoration: none;
-  color: inherit;
-  padding: 2px 0;
-  /* Inherit pointer-events: none from the tooltip container so hit-testing
-     doesn't steal mousemove events from uPlot's cursor tracker. The tooltip
-     is a hover-preview; navigation is via the chart click (project drill-down)
-     and the burn-paths section below. */
-}
-.chart-tooltip-link:hover { background: var(--color-hover-bg-soft); }
-.chart-tooltip-label {
-  font-family: var(--font-serif);
-  font-size: var(--size-caption);
-  letter-spacing: 0;
-  color: var(--color-ink-subtle);
-  margin-top: 4px;
-  margin-bottom: 2px;
-}
-.chart-tooltip-row--active {
-  background: var(--color-hover-bg-mid);
-  border-radius: 2px;
-}
-.chart-tooltip-subhead {
-  font-family: var(--font-serif);
-  font-size: var(--size-caption);
-  letter-spacing: 0;
-  color: var(--color-ink-subtle);
-  margin-top: 8px;
-  border-top: 1px solid var(--color-card-border);
-  padding-top: 6px;
-}
-.chart-tooltip-more { font-size: var(--size-caption); color: var(--color-ink-muted); margin-top: 2px; }
-
 
 .single-col { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-l); }
 .session-row {
@@ -563,66 +489,6 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
   r: 7;
 }
 
-.trend-layout {
-  display: flex;
-  gap: 16px;
-  align-items: stretch;
-}
-.trend-layout #trend-chart {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-/* One cursor across the whole plot — otherwise `cursor: auto` on canvas/u-over
-   flips to the I-beam when the mouse crosses text nodes (tooltip spans, label
-   heading), producing a text-cursor ↔ pointer-cursor flicker as the user
-   sweeps between the plot and clickable legend rows. */
-#trend-chart .u-over,
-#trend-chart canvas {
-  cursor: crosshair;
-}
-.trend-legend {
-  flex: 0 0 200px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  font-size: 13px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 280px;
-  overflow-y: auto;
-}
-.trend-legend-row {
-  display: grid;
-  grid-template-columns: 14px 1fr auto;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 4px;
-  border-radius: 2px;
-  cursor: default;
-}
-.trend-legend-row[data-clickable="1"] { cursor: pointer; }
-.trend-legend-row:hover { background: var(--color-hover-bg-soft); }
-.trend-legend-row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.trend-legend-row .amt { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
-.trend-legend-row .chevron { color: var(--color-ink-subtle); font-size: var(--size-caption); }
-/* Mobile-only nav chevron (opens the project page). Hidden on desktop, where
-   the whole row is the click target. */
-.legend-nav { display: none; }
-.trend-legend-subrow {
-  display: none;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 4px 2px 24px;   /* indent past the swatch column */
-  border-radius: 2px;
-  cursor: pointer;
-  color: var(--color-ink-muted);
-}
-.trend-legend.other-expanded .trend-legend-subrow { display: grid; }
-.trend-legend-subrow:hover { background: var(--color-hover-bg-soft); }
-.trend-legend-subrow .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.trend-legend-subrow .amt { font-variant-numeric: tabular-nums; }
 .swatch {
   display: inline-block;
   width: 12px;
@@ -636,19 +502,6 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
     var(--color-stripe-fg) 0 4px,
     var(--color-stripe-hi) 4px 6px
   );
-}
-.chart-tooltip-rows {
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 12px;
-}
-.chart-tooltip-row {
-  display: grid;
-  grid-template-columns: 10px 1fr auto;
-  align-items: center;
-  gap: 6px;
 }
 .tooltip-swatch {
   display: inline-block;
@@ -664,8 +517,6 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 
 /* Hover-highlight: dim the whole canvas when a band/legend row is active */
 canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
-.trend-legend-row.active { background: var(--color-hover-bg-strong); }
-.trend-legend-row.inactive { opacity: 0.45; }
 
 .chart-hint {
   margin-top: 12px;
@@ -677,63 +528,7 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 }
 .chart-hint code { background: var(--color-hairline); padding: 1px 5px; border-radius: 2px; font-family: var(--font-code); }
 
-/* Burn-paths inline feature sub-bars */
-/*
- * Sub-bar. Width = project's % of workspace grand total (via --pct);
- * segments inside sum to 100% of THIS project's spend (feature mix).
- * One bar, two dimensions: outer length = share of total; inner segmentation = internal mix.
- */
-.subbar {
-  display: flex;
-  height: 10px;
-  margin-top: 4px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: var(--color-fill-track);
-  width: calc(var(--pct, 100) * 1%);
-  min-width: 12px;
-}
-/* min-width keeps every segment hoverable — on narrow bars the trailing
-   "other features" bucket can otherwise round below 1px and lose its
-   hit area entirely. */
-.subbar-segment { height: 100%; min-width: 2px; }
-.subbar-segment:hover { filter: brightness(0.85); }
-/*
- * Shared hover tooltip for subbar segments. Lives on <body> (the subbar
- * clips overflow), so position:fixed to match getBoundingClientRect's
- * viewport coordinates. pointer-events:none — it renders directly above
- * the hovered segment and must not steal the hover that opened it.
- */
-.subbar-tooltip {
-  position: fixed; /* body-appended + viewport coords from getBoundingClientRect — fixed, not absolute, or scroll offsets the tip */
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.subbar-tooltip .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-.subbar-tooltip .name { font-weight: 600; }
-.subbar-tooltip .amt { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
-.subbar-segment--striped {
-  background: repeating-linear-gradient(
-    45deg,
-    var(--color-stripe-fg) 0 4px,
-    var(--color-stripe-hi) 4px 6px
-  );
-}
-
-/* Unattributed sidebar card (Task 6) */
-.unatt-card { }
-.unatt-hero { font-family: var(--font-serif); font-size: 22px; font-weight: 400; margin-top: 4px; }
-.unatt-hero .muted { font-family: var(--font-sans); font-size: 12px; font-weight: 400; }
-.unatt-sparkline { margin: 8px 0; }
-.unatt-sparkline svg { width: 100%; height: 40px; }
-.unatt-projects { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
-.unatt-project-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.unatt-project-head .name { flex: 1; }
-.unatt-project-head .amt { color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }
-.unatt-project-bar { height: 4px; background: var(--color-fill-track); border-radius: 2px; overflow: hidden; }
-.unatt-project-bar > div { height: 100%; background: repeating-linear-gradient(45deg, var(--color-stripe-fg) 0 4px, var(--color-stripe-hi) 4px 6px); }
+/* The "run infer-mainline" button (project pages). */
 .unatt-cta {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 10px; border: 1px solid var(--color-rule-accent); background: transparent;
@@ -743,9 +538,6 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   box-shadow: var(--color-shadow-card);
 }
 .unatt-cta:hover { border-color: var(--color-accent); background: rgba(95,111,94,0.1); color: var(--color-accent-hover); }
-.unatt-hero-empty { font-family: var(--font-serif); font-size: 20px; font-weight: 400; margin-top: 4px; color: var(--color-accent); }
-.unatt-hero-empty .muted { font-family: var(--font-sans); font-size: 12px; font-weight: 400; color: var(--color-ink-muted); }
-.unatt-empty-note { font-size: 12px; margin-top: 4px; }
 .unatt-cta[disabled] { opacity: 0.7; cursor: progress; }
 .unatt-cta-status { font-size: var(--size-caption); margin-top: 6px; color: var(--color-ink-muted); }
 
@@ -1039,7 +831,7 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 
 /* --- Hour-bar tooltip (Today strip): column variant of the shared tip --- */
 .hour-tooltip {
-  position: fixed; /* viewport coords — see .subbar-tooltip */
+  position: fixed; /* appended to <body>, placed from getBoundingClientRect's viewport coords: fixed, or scrolling offsets the tip */
   flex-direction: column;
   align-items: stretch;
   gap: 3px;
@@ -1058,25 +850,6 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 .hour-tip-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hour-tip-row .amt { font-variant-numeric: tabular-nums; font-weight: 600; }
 
-/* Budget sidebar card (Overview). The projection caret is a sibling of
-   .budget-bar rather than a child, sitting inside .budget-bar-wrap (which
-   stays overflow:visible) — .budget-bar itself keeps overflow:hidden to
-   clip the fill's rounded corners, but that would also clip the caret if
-   the caret lived inside it. */
-.budget-card .budget-bar-wrap { position: relative; height: 6px; margin: 6px 0; }
-.budget-card .budget-bar { position: relative; height: 6px; border-radius: 3px;
-  background: var(--color-fill-track); overflow: hidden; }
-.budget-card .budget-fill { position: absolute; inset: 0 auto 0 0; height: 100%;
-  background: var(--color-accent); }
-.budget-state-warn .budget-fill { background: var(--color-warm); }
-.budget-state-over .budget-fill { background: var(--color-warm-deep); }
-.budget-card .budget-caret { position: absolute; top: -1px; width: 2px; height: 8px;
-  background: var(--color-ink); transform: translateX(-1px); }
-.budget-card .budget-figs { font-family: var(--font-mono); font-size: var(--size-small); }
-.budget-sources { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.budget-source { display: grid; grid-template-columns: 1fr; gap: 2px; font-size: var(--size-small); }
-.budget-source-label { color: var(--color-ink-muted); }
-.budget-source-figs { font-family: var(--font-mono); color: var(--color-ink-subtle); }
 .hour-tip-more { color: var(--color-ink-muted); }
 
 /* ── Today: the day in a sentence, the figures that say whether it's
@@ -1188,22 +961,6 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   .page-filters { gap: var(--space-s); }
   .range-form { gap: 6px; min-width: 0; }
   .range-form select { padding: 3px 6px; font-size: var(--size-small); }
-
-  /* Legend gets a 4th column for the mobile nav chevron. */
-  .trend-legend-row { grid-template-columns: 14px 1fr auto auto; }
-  .legend-nav {
-    display: inline-flex; align-items: center; justify-content: flex-end;
-    padding-left: 6px; color: var(--color-ink-subtle);
-    text-decoration: none; font-size: 16px; line-height: 1;
-  }
-
-  /* Trend chart: stack legend below a full-width, taller chart. */
-  .trend-layout { flex-direction: column; }
-  .trend-layout #trend-chart { width: 100%; height: 220px; }
-  .trend-legend {
-    flex: 1 1 auto; max-height: none; overflow: visible;
-    display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px;
-  }
 
   /* Worth a look: rigid grid -> stacked cards. */
   .anomaly-full {
@@ -1729,7 +1486,38 @@ a.b-pill:hover { text-decoration: underline; }
 .b-fold .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .b-note { margin: 10px 0 0; font-size: var(--size-caption); color: var(--color-ink-muted); }
 
+/* Spend's "Where it went": the window cut five ways on the same folder tabs
+   and sheets. Projects are small multiples, each one's spend by day on one
+   shared scale. */
+.spend-breakdown { margin: 0 0 var(--space-l); }
+.spend-breakdown > .built-head { margin-bottom: 0; }
+.mp-ledger { table-layout: fixed; }
+.mp-ledger .mp-name-h { width: 168px; }
+.mp-ledger .mp-cost-h { width: 104px; }
+.mp-ledger .mp-built-h { width: 180px; }
+.mp-ledger .mp-vs-h { width: 136px; }
+.mp-ledger .b-name > div { min-width: 0; }
+.mp-ledger .b-name a { overflow-wrap: anywhere; }
+.mp-svg { display: block; width: 100%; height: 40px; overflow: visible; }
+.mp-svg rect { fill: var(--c); }
+.mp-svg rect.mp-future { fill: var(--color-border); }
+.mp-svg .mp-base { stroke: var(--color-hairline); stroke-width: 1; }
+.mp-cost b, .mp-vs b { display: block; font-family: var(--font-serif); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--color-ink); }
+.mp-cost b { font-size: 17px; }
+.mp-cost b a { color: inherit; }
+.mp-vs b { font-size: 15px; }
+.mp-cost span, .mp-vs span { display: block; margin-top: 1px; font-size: var(--size-caption); color: var(--color-ink-muted); }
+.mp-vs .up { color: var(--color-warm-deep); }
+.mp-vs .down { color: var(--color-sage-ink); }
+.mp-ledger .b-mini + .b-sub { margin-top: 6px; }
+.mp-loose a { color: inherit; }
+
 @media (max-width: 600px) {
+  /* Small multiples: the name and cost take the room the range gives up. */
+  .mp-ledger .mp-name-h { width: 38%; }
+  .mp-ledger .mp-cost-h { width: 76px; }
+  .mp-cost b { font-size: 15px; }
+  .mp-range { display: none; }
   /* The labels become a list: every slice says itself, the thin ones too. */
   .flow-labels { display: grid; gap: 8px; margin-top: 12px; }
   .flow-label { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 0; }

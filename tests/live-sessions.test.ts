@@ -320,15 +320,13 @@ describe('the API and the Overview', () => {
       assert.equal(c.running[0].cache.ttl, '1h');
 
       await runRollup({ cluster: false }); // past Spend's empty state
-      const page = await app.inject({ url: '/spend' });
-      assert.match(page.body, /Running now/);
-      // Claude Code sessions only: the Copilot view leaves the card out.
-      seed(db, [{ session: 'cop', at: NOW - MIN, source: 'copilot' }]);
-      await runRollup({ cluster: false });
-      const copilot = await app.inject({ url: '/spend?source=copilot' });
-      assert.equal(copilot.statusCode, 200);
-      assert.doesNotMatch(copilot.body, /running-slot/);
-      // The card the Overview fetches again each minute.
+      // Running now lives on Today; Spend is about a window, so it leaves the card out.
+      const today = await app.inject({ url: '/' });
+      assert.match(today.body, /Running now/);
+      const spend = await app.inject({ url: '/spend' });
+      assert.equal(spend.statusCode, 200);
+      assert.doesNotMatch(spend.body, /running-slot/);
+      // The card Today fetches again each minute.
       const frag = await app.inject({ url: '/fragment/running' });
       assert.equal(frag.statusCode, 200);
       assert.match(frag.body, /id="running-card"/);

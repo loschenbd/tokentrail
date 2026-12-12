@@ -33,33 +33,6 @@ export type SessionTrailRun = {
   usd: number;
 };
 
-/** The Overview's stacked trend chart (render/overview.ts #trend-data). */
-export type TrendPayload = {
-  days: Array<{
-    date: string;
-    total: number;
-    /** projectKey -> $ that day */
-    bands: Record<string, number>;
-    /** projectKey -> featureKey (or "__unattributed__") -> $ that day */
-    featureBands?: Record<string, Record<string, number>>;
-  }>;
-  projects: Array<{ key: string; name: string; color: string; clickable: boolean; stackPosition: number }>;
-  /** Canonical light colours by project key (see canonicalProjectColors). */
-  projectColors?: Record<string, string>;
-  unattributed: {
-    totalUsd: number;
-    pctOfTrail: number;
-    sparkline: Array<{ date: string; usd: number }>;
-    topProjects: Array<{ key: string; name: string; color: string; unattributedUsd: number; projectTotalUsd: number }>;
-  } | null;
-};
-
-/** Burn-path sub-bars (#burn-paths-data on Overview and Today). */
-export type BurnPathsPayload = Array<{
-  projectKey: string;
-  features: Array<{ key: string; name: string; color: string; totalUsd: number }>;
-}>;
-
 /** Today's hour strip tooltips (#hour-burn-data); hours with spend only. */
 export type HourBurnPayload = Array<{
   hour: number;

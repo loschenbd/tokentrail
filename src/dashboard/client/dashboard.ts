@@ -1,12 +1,11 @@
-// Every dashboard page: links that carry the window, receipts, the Overview
-// trend chart, burn-path sub-bars, tooltips, Running now, the theme control
-// and anomaly actions. Page-specific bundles (session-trail, settings,
-// trail-map) load after this one.
-import { shadeForFeature } from '../lib/feature-colors.js';
+// Every dashboard page: links that carry the window, receipts, the feature
+// activity chart, tooltips, Running now, the theme control and anomaly
+// actions. Page-specific bundles (session-trail, settings, trail-map) load
+// after this one.
 import { escapeHtml } from '../ui/html.js';
-import { darkFor, liftDomBands } from './palette.js';
-import type { BurnPathsPayload, FeatureActivityPayload, HourBurnPayload, TrendPayload } from './payload-types.js';
-import { cssVar, isDark } from './theme.js';
+import { liftDomBands } from './palette.js';
+import type { FeatureActivityPayload, HourBurnPayload } from './payload-types.js';
+import { cssVar } from './theme.js';
 
 function main(): void {
   // Keep the chosen window (?days=) when following a link to a feature or a
@@ -57,417 +56,6 @@ function main(): void {
     e.stopPropagation();
     openReceipt(e, el);
   }, true);
-
-  // The trend chart's node carries its live uPlot so a re-render can tear it
-  // down first.
-  type ChartNode = HTMLElement & { __uplot?: uPlot | null };
-
-  function renderTrend(): void {
-    const node = document.getElementById('trend-chart') as ChartNode | null;
-    const dataNode = document.getElementById('trend-data');
-    if (!node || !dataNode || typeof uPlot === 'undefined') return;
-    // Narrowed copy for the hoisted function declarations below, which don't
-    // see the null check above.
-    const chartNode: ChartNode = node;
-    // Re-entrant: a theme toggle calls renderTrend again to recolor axes/grid.
-    // Tear down the prior uPlot (it owns appended canvas + a resize listener)
-    // before rebuilding, or they'd stack.
-    if (node.__uplot) { try { node.__uplot.destroy(); } catch (e) { /* noop */ } node.__uplot = null; }
-    node.innerHTML = '';
-    let payload: TrendPayload | null;
-    try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
-    if (!payload || !Array.isArray(payload.days) || payload.days.length === 0) {
-      node.innerHTML = '<div class="muted" style="padding:24px;text-align:center">No data in window.</div>';
-      return;
-    }
-    const days = payload.days;
-    // Read project-first payload (Task 3). Ignore any legacy `features` key.
-    const projects = payload.projects || [];
-    if (projects.length === 0) {
-      node.innerHTML = '<div class="muted" style="padding:24px;text-align:center">No data in window.</div>';
-      return;
-    }
-
-    // In dark mode, every colour the chart paints (bands, tooltip swatches,
-    // feature shades) goes through `lift`, the same darkFor that liftDomBands
-    // applies to the DOM swatches, so chart and page always match. Re-runs on
-    // toggle (renderTrend is re-entrant).
-    const dark = isDark();
-    const lift = (c: string) => (dark ? darkFor(c) : c);
-
-    // Server-resolved LIGHT project colours, the base for feature shades.
-    const rawProjectColors = payload.projectColors || {};
-    for (const p of projects) p.color = lift(p.color);
-    // Feature dots in the tooltip take the same path as the burn-path
-    // sub-bars: shade the server-resolved LIGHT project colour, then swap for
-    // dark. So the two always match. (This used to be a hand-copied twin that
-    // had drifted to a wider ±18 spread.)
-    function colorForFeatureInProject(projectKey: string, featureKey: string): string {
-      const base = rawProjectColors[projectKey];
-      if (!base) return cssVar('--color-swatch-fallback', '#a8a29a');
-      return lift(shadeForFeature(base, featureKey));
-    }
-
-    // Stack order: bottom first (lowest stackPosition = largest project = bottom of stack).
-    type Project = TrendPayload['projects'][number];
-    const stackOrder = projects.slice().sort((a, b) => a.stackPosition - b.stackPosition);
-    const xs = days.map((d) => new Date(d.date + 'T00:00:00').getTime() / 1000);
-
-    // Per-series cumulative ys (each series carries the running sum up to its band, inclusive).
-    const seriesYs = stackOrder.map((_proj, idx) => {
-      return days.map((d) => {
-        let sum = 0;
-        for (let i = 0; i <= idx; i++) sum += d.bands[stackOrder[i]!.key] || 0;
-        return sum;
-      });
-    });
-
-    const tooltip = document.createElement('div');
-    tooltip.className = 'chart-tooltip';
-    tooltip.style.display = 'none';
-    node.style.position = 'relative';
-    node.appendChild(tooltip);
-
-    function fmtDate(unixSec: number): string {
-      return new Date(unixSec * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-    }
-    function hexToRgba(hex: string, alpha: number): string {
-      const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-      if (!m) return hex;
-      return `rgba(${parseInt(m[1],16)},${parseInt(m[2],16)},${parseInt(m[3],16)},${alpha})`;
-    }
-
-    // Helper: determine which project band (if any) the y-value falls into at a given x-index.
-    function hitBand(yVal: number, idx: number): Project | null {
-      for (let i = 0; i < stackOrder.length; i++) {
-        const bandTop = seriesYs[i]![idx]!;
-        const bandBot = i === 0 ? 0 : seriesYs[i - 1]![idx]!;
-        if (yVal >= bandBot && yVal <= bandTop) return stackOrder[i];
-      }
-      return null;
-    }
-
-    // Build tooltip HTML.
-    // Top block: per-project $ totals for the hovered day, sorted $ desc.
-    // Bottom block (only when activeProjectKey is a real project): up to 3 feature rows
-    //   for that project on that day, with clickable <a> links.
-    function renderTooltip(idx: number, activeProjectKey: string | null): string {
-      const day = days[idx];
-      if (!day || day.total === 0) {
-        return `<div class="chart-tooltip-header">${esc(fmtDate(xs[idx]!))}</div>`;
-      }
-      const perProject = Object.entries(day.bands)
-        .filter(([, usd]) => usd > 0)
-        .sort((a, b) => b[1] - a[1])
-        .map(([key, usd]) => {
-          const proj = stackOrder.find((p) => p.key === key);
-          const color = proj ? proj.color : cssVar('--color-swatch-fallback','#a8a29a');
-          const name = proj ? proj.name : key;
-          const activeCls = key === activeProjectKey ? ' chart-tooltip-row--active' : '';
-          return `<div class="chart-tooltip-row${activeCls}"><span class="swatch" style="background:${esc(color)}"></span>${esc(name)}<span class="amt">${fmtUsd(usd)}</span></div>`;
-        }).join('');
-
-      // Bottom block skips when the active project has ≤1 feature — that case
-      // would just duplicate the top row's total, adding no information.
-      let bottom = '';
-      if (activeProjectKey && activeProjectKey !== '__other__') {
-        const active = stackOrder.find((p) => p.key === activeProjectKey);
-        const feats = (day.featureBands && day.featureBands[activeProjectKey]) || {};
-        const entries = Object.entries(feats)
-          .filter(([, usd]) => usd > 0)
-          .sort((a, b) => b[1] - a[1]);
-        if (entries.length > 1) {
-          const shown = entries.slice(0, 3);
-          const more = entries.length - shown.length;
-          const rows = shown.map(([key, usd]) => {
-            if (key === '__unattributed__') {
-              return `<div class="chart-tooltip-row chart-tooltip-row--unatt"><span class="swatch swatch--striped"></span>unattributed<span class="amt">${fmtUsd(usd)}</span></div>`;
-            }
-            return `<a class="chart-tooltip-row chart-tooltip-link" href="/feature/${encodeURIComponent(key)}"><span class="swatch" style="background:${esc(colorForFeatureInProject(activeProjectKey, key))}"></span>${esc(key)}<span class="amt">${fmtUsd(usd)}</span></a>`;
-          }).join('');
-          const label = active ? `${active.name}'s features` : `${activeProjectKey}'s features`;
-          bottom = `<div class="chart-tooltip-subhead">${esc(label)}</div>${rows}${more > 0 ? `<div class="chart-tooltip-more">+ ${more} more</div>` : ''}`;
-        }
-      }
-      return `<div class="chart-tooltip-header">${esc(fmtDate(xs[idx]!))}</div><div class="chart-tooltip-label">Projects</div><div class="chart-tooltip-rows">${perProject}</div>${bottom}`;
-    }
-
-    // uPlot series + bands wiring.
-    // series[0] is the x-axis pseudo-series. Real series start at 1.
-    // Trend chart uses solid hex fills only (no stripes — makeStripePattern lives on in Task 5/6).
-    // stroke/fill are FUNCTIONS so hover isolation re-resolves them per
-    // draw: when a project is active (legend hover or cursor inside its
-    // band), every other band ghosts to low opacity in place.
-    let activeKey: string | null = null;
-    const colorByKey: Record<string, string> = {};
-    stackOrder.forEach((proj) => { colorByKey[proj.key] = proj.color; });
-    // Fills/strokes are FUNCTIONS of activeKey. uPlot re-resolves them via its
-    // internal cacheStrokeFill on setData/setSize (e.g. a mobile-layout resize),
-    // so those paths recompute the focus effect correctly instead of reverting
-    // to a static default. Plain redraw() does NOT re-run them — the drawClear
-    // hook (applyFocusFills) covers that path. Between the two, no uPlot redraw
-    // can clobber the effect. When a project is focused, EVERY stacked band
-    // ghosts to ~12% (the focused project is redrawn on the overlay below).
-    //
-    // Monotone-cubic spline paths (matching the native menubar chart's
-    // `.interpolationMethod(.monotone)`) round the day-to-day peaks into
-    // flowing bands instead of jagged linear segments. uPlot's spline is
-    // monotone — it never overshoots, so stacked bands stay ordered and no
-    // band dips below the one under it.
-    const splinePaths = uPlot.paths.spline ? uPlot.paths.spline() : undefined;
-    // No per-band stroke: the stacked bands are pure fills, matching the native
-    // menu-bar chart's stroke-less AreaMark. A 1px stroke in each band's own
-    // color used to trace the stack's top silhouette — and since the topmost
-    // band is usually the gray "Other" project, that read as a light-gray
-    // outline on the chart in dark mode. Only the focused overlay (below) draws
-    // a crisp top line, exactly like the menu-bar chart's LineMark.
-    const series: uPlot.Series[] = [{} as uPlot.Series].concat(stackOrder.map((proj) => ({
-      label: proj.name,
-      stroke: () => 'rgba(0,0,0,0)',
-      fill: () => (activeKey ? hexToRgba(proj.color, 0.12) : hexToRgba(proj.color, 0.92)),
-      width: 0,
-      paths: splinePaths,
-      points: { show: false },
-    })));
-    // Focus overlay: the active project's own daily $ (un-stacked, from zero),
-    // drawn last so it sits on top of the ghosted stack; transparent until a
-    // project is focused.
-    series.push({
-      label: '__focus__',
-      stroke: () => (activeKey ? hexToRgba(colorByKey[activeKey] || '#888888', 0.95) : 'rgba(0,0,0,0)'),
-      fill: () => (activeKey ? hexToRgba(colorByKey[activeKey] || '#888888', 0.85) : 'rgba(0,0,0,0)'),
-      width: 1.5,
-      paths: splinePaths,
-      points: { show: false },
-    });
-    // Bands: each band fills between series idx and idx-1 (stacked area). The
-    // overlay series is intentionally outside every band so uPlot fills it to
-    // the zero baseline.
-    const bands: uPlot.Band[] = [];
-    for (let i = 1; i < stackOrder.length; i++) {
-      bands.push({ series: [i + 1, i] });
-    }
-
-    // The overlay column: the focused project's raw daily values, or nulls
-    // (uPlot draws nothing) when nothing is focused.
-    const focusYs = (): (number | null)[] => {
-      const key = activeKey;
-      return key ? days.map((d) => d.bands[key] || 0) : days.map(() => null);
-    };
-    const data: uPlot.AlignedData = [xs, ...seriesYs, focusYs()];
-
-    // Re-resolve every series' cached _fill/_stroke by re-invoking its
-    // fill/stroke FUNCTION (which reads activeKey). Runs from the uPlot
-    // `drawClear` hook on every draw, so plain redraw() — which otherwise
-    // reuses the stale cached value — re-derives the focus effect. Paired with
-    // the fill functions (which uPlot re-resolves on resize/setData), this
-    // makes the effect robust to every redraw path. (Writing _fill once in
-    // setActiveKey was fragile: hover masked it via continuous re-assertion on
-    // every mouse move, but a single touch tap had none and a later resize
-    // reverted it.)
-    // _fill/_stroke are uPlot's resolved-value caches: internal, so untyped.
-    type CachedSeries = uPlot.Series & { _fill?: unknown; _stroke?: unknown };
-    function applyFocusFills(u: uPlot): void {
-      for (let i = 1; i < u.series.length; i++) {
-        const s = u.series[i] as CachedSeries;
-        if (typeof s.fill === 'function') s._fill = s.fill(u, i);
-        if (typeof s.stroke === 'function') s._stroke = s.stroke(u, i);
-      }
-    }
-
-    // Declare setActiveKey before opts so it can be safely called from hooks.
-    let chartCanvas: HTMLCanvasElement | null = null;
-    function setActiveKey(key: string | null): void {
-      if (!chartCanvas) return;
-      if (key !== activeKey) {
-        activeKey = key;
-        const u = chartNode.__uplot;
-        if (u) {
-          // Swap the overlay column in place (the focused project's daily $,
-          // un-stacked from the baseline) and repaint. Fills are re-derived by
-          // the drawClear hook, so we only own the data + the redraw here.
-          // Rebuild paths but DON'T recompute scales: the stack total always
-          // sets y-max and the overlay can never exceed it.
-          (u.data as (number | null)[][])[stackOrder.length + 1] = focusYs();
-          u.redraw(true, false);
-        }
-      }
-      if (legend) {
-        legend.querySelectorAll('.trend-legend-row').forEach((li) => {
-          li.classList.toggle('active', li.getAttribute('data-project-key') === key);
-          li.classList.toggle('inactive', !!key && li.getAttribute('data-project-key') !== key);
-        });
-      }
-    }
-
-    // Hover vs touch: cursor-driven focus (below, in setCursor) and legend
-    // hover are desktop affordances. On touch there is no persistent cursor,
-    // so a phantom setCursor firing after a legend tap would clobber the
-    // tap-driven focus — hence gate cursor focus on canHover.
-    const canHover = window.matchMedia('(hover: hover)').matches;
-
-    const opts: uPlot.Options = {
-      width: node.clientWidth,
-      height: 280,
-      legend: { show: false },     // we render our own
-      cursor: { drag: { x: false, y: false }, points: { size: 5 } },
-      scales: { x: { time: true } },
-      series: series,
-      bands: bands,
-      axes: (() => {
-        // Themed at build time (and rebuilt on toggle via renderTrend re-entry).
-        const axisStroke = cssVar('--color-chart-axis', '#524d46');
-        const gridStroke = cssVar('--color-chart-grid', 'rgba(60,58,54,0.09)');
-        return [
-          { stroke: axisStroke, grid: { stroke: gridStroke } },
-          { stroke: axisStroke, grid: { stroke: gridStroke }, values: (_s: uPlot, ticks: number[]) => ticks.map((t) => '$' + Math.round(t)) },
-        ];
-      })(),
-      hooks: {
-        // Re-derive focus fills from activeKey before every draw, so no
-        // internal uPlot redraw can revert the ghost/overlay effect.
-        drawClear: [(u: uPlot) => applyFocusFills(u)],
-        setCursor: [
-          (() => {
-            // Track prior state so we only re-render on real changes. Every
-            // mouse move fires setCursor, but tooltip content only depends
-            // on (idx, activeProjectKey) — re-rendering on every rAF makes
-            // the tooltip flicker/rewrite while the user tries to reach a
-            // drill-down link, and the link disappears out from under them.
-            let lastIdx: number | null = null;
-            let lastKey: string | null = null;
-            return (self: uPlot) => {
-              const idx = self.cursor.idx;
-              if (idx == null || idx < 0 || idx >= days.length) {
-                // Don't hide the tooltip — cursor.idx = null also fires when
-                // the mouse crosses onto a .chart-tooltip-link (pointer-events:
-                // auto). Hiding here kills the link before the click lands.
-                // node.mouseleave owns actual dismissal.
-                return;
-              }
-              const yVal = self.posToVal(self.cursor.top!, 'y');
-              const band = hitBand(yVal, idx);
-              const activeProjectKey = band ? band.key : null;
-              // Only let the chart cursor drive focus on hover devices. On
-              // touch, focus is owned by legend taps; a phantom cursor update
-              // here (fired after the tap's redraw) would otherwise reset it.
-              if (canHover) setActiveKey(activeProjectKey);
-
-              // Skip re-render if content unchanged — keeps drill-down link
-              // positions stable so the user can reach them.
-              if (idx === lastIdx && activeProjectKey === lastKey) return;
-              lastIdx = idx; lastKey = activeProjectKey;
-
-              tooltip.innerHTML = renderTooltip(idx, activeProjectKey);
-              tooltip.style.display = 'block';
-
-              // Position tooltip pinned to the TOP of the plot area, offset
-              // horizontally to the current x. It never moves in y, so it
-              // never overlaps the cursor and the drill-down link never
-              // steals mouseleave events from u-over as the user reaches it.
-              const left = self.valToPos(xs[idx]!, 'x');
-              const rect = chartNode.getBoundingClientRect();
-              const tw = tooltip.offsetWidth;
-              let px = left + 12;
-              if (px + tw > rect.width) px = left - tw - 12;
-              // Clamp inside the chart node: near the left edge the flip
-              // above goes negative and a wide tooltip flows out of view.
-              px = Math.max(8, Math.min(px, rect.width - tw - 8));
-              tooltip.style.left = px + 'px';
-              tooltip.style.top = '8px';
-            };
-          })(),
-        ],
-      },
-    };
-    const u = new uPlot(opts, data, node);
-    node.__uplot = u;
-
-    const legend: HTMLElement | null = document.getElementById('trend-legend');
-    chartCanvas = node.querySelector('canvas');
-
-    if (legend) {
-      legend.querySelectorAll('.trend-legend-row').forEach((li) => {
-        const key = li.getAttribute('data-project-key');
-        const clickable = li.getAttribute('data-clickable') === '1';
-        const expandable = li.getAttribute('data-expandable') === '1';
-        // Desktop: hover focuses (brings the project to the front). On touch,
-        // hover events are unreliable, so focus is driven by tap below.
-        li.addEventListener('mouseenter', () => { if (canHover) setActiveKey(key); });
-        li.addEventListener('mouseleave', () => { if (canHover) setActiveKey(null); });
-        if (canHover) {
-          // Desktop click navigates (the nav chevron is hidden on desktop).
-          if (clickable && key) {
-            li.addEventListener('click', (e) => {
-              if ((e.target as Element).closest('.legend-nav')) return;
-              window.location.href = withWindow('/project/' + encodeURIComponent(key));
-            });
-          }
-        } else if (key && !expandable) {
-          // Touch: tapping a project row toggles its focus; tapping it again
-          // (or another row) clears/switches. The chevron (.legend-nav) still
-          // navigates to the project page.
-          li.addEventListener('click', (e) => {
-            if ((e.target as Element).closest('.legend-nav')) return;
-            setActiveKey(activeKey === key ? null : key);
-          });
-        }
-      });
-      // Expandable Other row: toggle the tail-project sub-list.
-      const legendEl = legend;
-      const otherRow = legend.querySelector('[data-expandable="1"]');
-      if (otherRow) {
-        const toggleOther = (): void => {
-          const expanded = legendEl.classList.toggle('other-expanded');
-          otherRow.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-          const chevron = otherRow.querySelector('.chevron');
-          if (chevron) chevron.textContent = expanded ? '▾' : '▸';
-        };
-        otherRow.addEventListener('click', toggleOther);
-        otherRow.addEventListener('keydown', (e: Event) => {
-          if (!(e instanceof KeyboardEvent)) return;
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleOther(); }
-        });
-      }
-      // Sub-rows navigate to their project page. No band highlight on hover:
-      // the Other band is an aggregate — there is nothing to isolate.
-      legend.querySelectorAll('.trend-legend-subrow').forEach((li) => {
-        const key = li.getAttribute('data-project-key');
-        if (!key) return;
-        li.addEventListener('click', () => {
-          window.location.href = withWindow('/project/' + encodeURIComponent(key));
-        });
-      });
-    }
-
-    // Chart click: derive the active project band from cursor position and navigate.
-    node.addEventListener('click', () => {
-      const cu = node.__uplot;
-      if (!cu) return;
-      const clickIdx = cu.cursor.idx;
-      if (clickIdx == null) return;
-      const yVal = cu.posToVal(cu.cursor.top!, 'y');
-      const active = hitBand(yVal, clickIdx);
-      if (active && active.clickable !== false && active.key !== '__other__') {
-        window.location.href = withWindow('/project/' + encodeURIComponent(active.key));
-      }
-    });
-
-    // Mouseleave guard: skip tooltip dismissal if the cursor entered the legend OR the tooltip itself.
-    // Symmetric listener on the tooltip lets the user click the feature <a> links inside it.
-    node.addEventListener('mouseleave', () => {
-      if (legend && legend.matches(':hover')) return;
-      if (tooltip && tooltip.matches(':hover')) return;
-      setActiveKey(null);
-      tooltip.style.display = 'none';
-    });
-    tooltip.addEventListener('mouseleave', () => {
-      if (legend && legend.matches(':hover')) return;
-      if (node && node.matches(':hover')) return;
-      setActiveKey(null);
-      tooltip.style.display = 'none';
-    });
-  }
 
   function featureDayMs(d: string): number { return new Date(String(d) + 'T12:00:00').getTime(); }
   // Semver-ish compare so "v0.9.0" sorts before "v0.10.0" (lexicographic wouldn't).
@@ -597,58 +185,6 @@ function main(): void {
     node.innerHTML = svg + featureLegend();
   }
 
-  function renderBurnPathsSubBars(): void {
-    const dataNode = document.getElementById('burn-paths-data');
-    if (!dataNode) return;
-    let payload: BurnPathsPayload | null;
-    try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
-    if (!Array.isArray(payload)) return;
-
-    payload.forEach((entry) => {
-      const container = document.querySelector<HTMLElement>(`.subbar[data-project-key="${cssEscape(entry.projectKey)}"]`);
-      if (!container) return;
-      const total = entry.features.reduce((s, f) => s + f.totalUsd, 0);
-      if (total <= 0) return;
-
-      // Enforce minimum visible segment width (2px). Small segments aggregate into a
-      // trailing "other-features" neutral bucket to preserve legibility.
-      const minPct = 2 / (container.clientWidth || 480) * 100;
-      const kept: Array<{ key: string; name: string; color: string; totalUsd: number; pct: number }> = [];
-      let otherUsd = 0;
-      entry.features.forEach((f) => {
-        const pct = (f.totalUsd / total) * 100;
-        if (pct >= minPct) kept.push({ ...f, pct });
-        else otherUsd += f.totalUsd;
-      });
-      if (otherUsd > 0) {
-        kept.push({ key: '__other_features__', name: 'other features', color: cssVar('--color-swatch-fallback','#a8a29a'), totalUsd: otherUsd, pct: (otherUsd / total) * 100 });
-      }
-
-      container.innerHTML = kept.map((f) => {
-        const striped = f.color === '__striped__' ? ' subbar-segment--striped' : '';
-        const bg = f.color === '__striped__' ? '' : `background:${esc(f.color)};`;
-        const swatch = f.color === '__striped__' ? cssVar('--color-stripe-fg', '#78716a') : f.color;
-        return `<div class="subbar-segment${striped}" style="${bg}width:${f.pct.toFixed(2)}%" data-feature-name="${esc(f.name)}" data-usd="${f.totalUsd.toFixed(0)}" data-swatch="${esc(swatch)}"></div>`;
-      }).join('');
-      container.querySelectorAll<HTMLElement>('.subbar-segment').forEach(attachSubbarSegmentTip);
-    });
-  }
-
-  // One shared tooltip for all subbar segments, appended to <body> so the
-  // subbar's overflow:hidden can't clip it. It sits directly above the
-  // hovered segment, so it must be pointer-events:none (set in CSS) or it
-  // would intercept the very hover that opened it.
-  let subbarTip: HTMLDivElement | null = null;
-  function ensureSubbarTip(): HTMLDivElement {
-    if (!subbarTip) {
-      subbarTip = document.createElement('div');
-      subbarTip.className = 'chart-tooltip subbar-tooltip';
-      subbarTip.style.display = 'none';
-      document.body.appendChild(subbarTip);
-    }
-    return subbarTip;
-  }
-
   // Position a body-appended fixed tip near its target rect: centered
   // horizontally (viewport-clamped), above the target — flipped below it
   // when the viewport top would clip the tip. Measure after display:flex.
@@ -660,23 +196,6 @@ function main(): void {
     const above = rect.top - tip.offsetHeight - 6;
     tip.style.left = x + 'px';
     tip.style.top = (above >= 8 ? above : rect.bottom + 6) + 'px';
-  }
-
-  function attachSubbarSegmentTip(seg: HTMLElement): void {
-    seg.addEventListener('mouseenter', () => {
-      const tip = ensureSubbarTip();
-      tip.innerHTML = `<span class="swatch" style="background:${esc(seg.dataset.swatch || cssVar('--color-swatch-fallback','#a8a29a'))}"></span>` +
-        `<span class="name">${esc(seg.dataset.featureName || '')}</span>` +
-        `<span class="amt">$${esc(seg.dataset.usd || '0')}</span>`;
-      // Display before measuring — offsetWidth is 0 while display:none.
-      // 'flex', not 'block': the inline style overrides the stylesheet's
-      // display:flex, and block layout drops the swatch/name/amt gap.
-      tip.style.display = 'flex';
-      positionChartTip(tip, seg.getBoundingClientRect());
-    });
-    seg.addEventListener('mouseleave', () => {
-      if (subbarTip) subbarTip.style.display = 'none';
-    });
   }
 
   // Honest-state reasons (render/honest.ts): one shared tip for every
@@ -731,7 +250,7 @@ function main(): void {
   window.addEventListener('scroll', hideWhy, { passive: true });
 
   // Hour-bar tooltips (Today page). Payload: [{hour, usd, projects:[{name,usd,color}]}].
-  // Same conventions as the subbar tip: shared body-level singleton,
+  // One shared body-level singleton,
   // pointer-events:none via .chart-tooltip, display-before-measure,
   // viewport-clamped. Zero-spend hours are absent from the payload and
   // get no listeners.
@@ -786,18 +305,10 @@ function main(): void {
     });
   }
 
-  function fmtUsd(n: number | string): string {
-    return '$' + (typeof n === 'number' ? n.toFixed(2) : n);
-  }
   // Text and attribute escaping (ui/html.ts); takes numbers too.
   function esc(s: unknown): string {
     return escapeHtml(String(s));
   }
-  // For a value inside a double-quoted CSS attribute selector.
-  function cssEscape(s: string): string {
-    return String(s).replace(/["\\]/g, '\\$&');
-  }
-
   function niceTicks(min: number, max: number, n: number): number[] {
     const range = max - min;
     const step = Math.pow(10, Math.floor(Math.log10(range / n)));
@@ -902,64 +413,6 @@ function main(): void {
     });
   }
 
-  function renderUnattributedCard(): void {
-    const card = document.getElementById('unattributed-card');
-    const dataNode = document.getElementById('trend-data');
-    if (!card || !dataNode) return;
-    let payload: TrendPayload | null;
-    try { payload = JSON.parse(dataNode.textContent || 'null'); } catch (e) { return; }
-    const u = payload && payload.unattributed;
-    if (!u) {
-      card.innerHTML = `
-        <div class="label">Unattributed</div>
-        <div class="unatt-hero-empty">$0 <span class="muted">· all sessions attributed</span></div>
-        <div class="muted unatt-empty-note">Every session in this window is tied to a project. Nothing to reconcile.</div>
-      `;
-      return;
-    }
-
-    const spark = drawSparkline(u.sparkline);
-    const projRows = u.topProjects.map((p) => {
-      const pct = p.projectTotalUsd > 0 ? (p.unattributedUsd / p.projectTotalUsd) * 100 : 0;
-      return `<div class="unatt-project">
-        <div class="unatt-project-head">
-          <span class="swatch" style="background:${esc(p.color)}"></span>
-          <span class="name">${esc(p.name)}</span>
-          <span class="amt">${fmtUsd(p.unattributedUsd)}</span>
-        </div>
-        <div class="unatt-project-bar"><div style="width:${pct.toFixed(1)}%"></div></div>
-      </div>`;
-    }).join('');
-
-    card.innerHTML = `
-      <div class="label">Unattributed</div>
-      <div class="unatt-hero">${fmtUsd(u.totalUsd)} <span class="muted">· ${u.pctOfTrail.toFixed(0)}% of trail</span></div>
-      <div class="unatt-sparkline">${spark}</div>
-      <div class="unatt-projects">${projRows}</div>
-      <button class="unatt-cta" type="button">Run <code>tokentrail infer-mainline</code> →</button>
-      <div class="unatt-cta-status" role="status" aria-live="polite" hidden></div>
-    `;
-
-    const btn = card.querySelector<HTMLButtonElement>('.unatt-cta');
-    const status = card.querySelector<HTMLElement>('.unatt-cta-status');
-    wireInferMainlineCta(btn, status);
-  }
-
-  function drawSparkline(points: Array<{ date: string; usd: number }>): string {
-    if (!points || points.length === 0) return '';
-    const w = 220, h = 40, pad = 2;
-    const max = Math.max(1, ...points.map((p) => p.usd));
-    const stepX = (w - pad * 2) / Math.max(1, points.length - 1);
-    const pts = points.map((p, i) => {
-      const x = pad + i * stepX;
-      const y = h - pad - (p.usd / max) * (h - pad * 2);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points="${pts}" fill="none" stroke="${cssVar('--color-stripe-fg', '#78716a')}" stroke-width="1.5" />
-    </svg>`;
-  }
-
   function wireProjectUnattCta(): void {
     const btn = document.querySelector<HTMLButtonElement>('.project-page [data-project-cta]');
     if (!btn) return;
@@ -968,12 +421,7 @@ function main(): void {
     wireInferMainlineCta(btn, status);
   }
 
-  // Let the theme toggle recolor the uPlot axes/grid (which are baked at build
-  // time) by rebuilding the chart after a theme flip.
-  window.__ttRerenderChart = renderTrend;
-
   document.addEventListener('DOMContentLoaded', () => {
-    renderTrend();
     renderFeatureActivity();
 
     // Generic expand/collapse for any folded tail (features list, branch table).
@@ -992,9 +440,7 @@ function main(): void {
       });
     });
 
-    renderBurnPathsSubBars();
     renderHourBarTips();
-    renderUnattributedCard();
     setupRowExpanders();
     setupClusterJumps();
     wireProjectUnattCta();
@@ -1046,7 +492,8 @@ function main(): void {
   // The inline <head> script applies light/dark before first paint; 'system'
   // (or absent) leaves no data-theme so the CSS follows prefers-color-scheme.
   // The control lives on the Settings page (Appearance) — there is no header
-  // toggle. applyTheme also rebuilds the uPlot chart, which bakes its colors.
+  // toggle. applyTheme also rebuilds any chart that bakes its colours into a
+  // canvas (the session trail registers window.__ttRerenderChart).
   function applyTheme(pref: string): void {
     const root = document.documentElement;
     if (pref === 'light' || pref === 'dark') root.setAttribute('data-theme', pref);
@@ -1071,7 +518,7 @@ function main(): void {
   })();
 
   // In 'system' mode a live OS light/dark flip recolors the CSS on its own, but
-  // the uPlot canvas bakes its colors — so rebuild it when the OS theme changes.
+  // a canvas chart bakes its colours, so rebuild it when the OS theme changes.
   try {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
       let pref = 'system';

@@ -32,8 +32,8 @@ function built(over: Partial<WhatItBuilt> = {}): WhatItBuilt {
       feature({ key: 'main', name: 'atlas (main)', branch: null, outcome: 'main', usd: 5 }),
     ],
     projects: [
-      { key: 'repo:acme/atlas', name: 'atlas', usd: 90, sessions: 5, features: 4, byOutcome: { shipped: 40, 'in-flight': 30, exploring: 15, main: 5 } },
-      { key: 'feature:outside:scratch', name: 'Scratch folders', usd: 10, sessions: 1, features: 1, byOutcome: { shipped: 0, 'in-flight': 5, exploring: 5, main: 0 } },
+      { key: 'repo:acme/atlas', name: 'atlas', usd: 90, sessions: 5, features: 4, byOutcome: { shipped: 40, 'in-flight': 30, exploring: 15, main: 5 }, byDay: {} },
+      { key: 'feature:outside:scratch', name: 'Scratch folders', usd: 10, sessions: 1, features: 1, byOutcome: { shipped: 0, 'in-flight': 5, exploring: 5, main: 0 }, byDay: {} },
     ],
     models: [
       { model: 'claude-opus-5-5', usd: 90, calls: 300, tokens: 12_000_000 },

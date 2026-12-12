@@ -29,6 +29,20 @@ export type BuiltView = {
   prs: Unknown | null;
 };
 
+/** The period a sheet covers, in its captions, column heads and receipt links.
+ *  Today's sheets cover the day; Spend's cover its window. */
+export type SheetPeriod = {
+  /** "Today's", "The window's" */
+  possessive: string;
+  /** "today", "the window" */
+  noun: string;
+  /** The receipt pages' query for the same period ("days=1"), or null when a receipt wouldn't show the same figure. */
+  receipt: string | null;
+  /** Rows shown before the rest fold into one line. */
+  rows?: number;
+};
+export const TODAY_PERIOD: SheetPeriod = { possessive: "Today's", noun: 'today', receipt: 'days=1' };
+
 /** Rows shown before the rest fold into one line. */
 export const BUILT_ROWS = 6;
 /** Under this share of the day a slice's label leaves the row under the bar
@@ -158,7 +172,9 @@ function renderSheet(v: BuiltView): SafeHtml {
   }
 }
 
-function colorOf(v: BuiltView, projectKey: string): string {
+type SheetInput = Pick<BuiltView, 'built' | 'colors'>;
+
+function colorOf(v: SheetInput, projectKey: string): string {
   return v.colors[projectKey] ?? colorForProject(projectKey);
 }
 
@@ -168,10 +184,11 @@ function hue(color: string, cls: string, width?: string): SafeHtml {
   return html`<i class="swatch ${cls}" style="${`background:${color}${width ? `;width:${width}` : ''}`}" aria-hidden="true"></i>`;
 }
 
-function featuresSheet(v: BuiltView): SafeHtml {
+export function featuresSheet(v: SheetInput, p: SheetPeriod = TODAY_PERIOD): SafeHtml {
   const list = v.built.features;
   const top = list[0]?.usd || 1;
-  const rows = list.slice(0, BUILT_ROWS).map((f) => {
+  const max = p.rows ?? BUILT_ROWS;
+  const rows = list.slice(0, max).map((f) => {
     const color = colorOf(v, f.projectKey);
     const href = `/feature/${encodeURIComponent(f.key)}`;
     const name = f.inferred ? raw(inferred(html`${f.name}`.value, f.inferred.how, { inLink: true })) : html`${f.name}`;
@@ -179,15 +196,15 @@ function featuresSheet(v: BuiltView): SafeHtml {
       <td><div class="b-name">${hue(color, 'b-dot')}<div><a href="${href}">${name}</a><span class="b-sub">${f.projectName} · ${f.branch ?? placeOf(f)}</span><span class="b-pill-phone">${outcomePill(f)}</span></div></div></td>
       <td class="b-desk">${outcomePill(f)}</td>
       <td class="b-wide b-share-cell">${share(hue(color, 'b-fill', pct(f.usd / top)), f.usd / v.built.totalUsd)}</td>
-      <td class="r">${raw(receiptLink(`/receipt/feature/${encodeURIComponent(f.key)}?days=1`, usd(f.usd)))}</td>
+      <td class="r">${p.receipt ? raw(receiptLink(`/receipt/feature/${encodeURIComponent(f.key)}?${p.receipt}`, usd(f.usd))) : usd(f.usd)}</td>
       <td class="r b-wide">${f.sessions}</td>
     </tr>`;
   });
   return html`<table class="b-ledger">
-    <caption class="sr-only">Today's spend by feature, costliest first</caption>
-    <thead><tr><th scope="col">Feature</th><th scope="col" class="b-desk">Outcome</th><th scope="col" class="b-wide">Share of today</th><th scope="col" class="r">Cost</th><th scope="col" class="r b-wide">Sessions</th></tr></thead>
+    <caption class="sr-only">${p.possessive} spend by feature, costliest first</caption>
+    <thead><tr><th scope="col">Feature</th><th scope="col" class="b-desk">Outcome</th><th scope="col" class="b-wide">Share of ${p.noun}</th><th scope="col" class="r">Cost</th><th scope="col" class="r b-wide">Sessions</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>${fold(list.slice(BUILT_ROWS).map((f) => ({ name: f.name, usd: f.usd })))}`;
+  </table>${fold(list.slice(max).map((f) => ({ name: f.name, usd: f.usd })))}`;
 }
 
 const PLACE_TEXT: Record<BuiltFeature['place'], string> = {
@@ -221,11 +238,7 @@ function projectsSheet(v: BuiltView): SafeHtml {
   const list = v.built.projects;
   const rows = list.slice(0, BUILT_ROWS).map((p) => {
     const color = colorOf(v, p.key);
-    const parts = SPEND_OUTCOMES.filter((o) => p.byOutcome[o] > 0);
-    const words = parts.map((o) => `${SPEND_OUTCOME_TEXT[o].label} ${money(p.byOutcome[o])}`).join(', ');
-    const mini = html`<span class="b-mini" role="img" aria-label="${words}" title="${words}">${parts.map(
-      (o) => html`<i data-outcome="${o}" style="--g:${grow(p.byOutcome[o] / p.usd)}"></i>`
-    )}</span>`;
+    const mini = outcomeMini(p.byOutcome, p.usd);
     const href = p.key.startsWith('__') ? null : `/project/${encodeURIComponent(p.key)}`;
     return html`<tr>
       <td><div class="b-name">${hue(color, 'b-dot')}<div>${href ? html`<a href="${href}">${p.name}</a>` : html`${p.name}`}<span class="b-sub">${p.features} ${p.features === 1 ? 'feature' : 'features'}</span></div></div></td>
@@ -241,7 +254,7 @@ function projectsSheet(v: BuiltView): SafeHtml {
   </table>${fold(list.slice(BUILT_ROWS).map((p) => ({ name: p.name, usd: p.usd })))}`;
 }
 
-function modelsSheet(b: WhatItBuilt): SafeHtml {
+export function modelsSheet(b: WhatItBuilt, p: SheetPeriod = TODAY_PERIOD): SafeHtml {
   const top = b.models[0]?.usd || 1;
   const rows = b.models.map(
     (m) => html`<tr>
@@ -253,13 +266,13 @@ function modelsSheet(b: WhatItBuilt): SafeHtml {
     </tr>`
   );
   return html`<table class="b-ledger">
-    <caption class="sr-only">Today's spend by model, costliest first</caption>
-    <thead><tr><th scope="col">Model</th><th scope="col" class="r b-wide">Calls</th><th scope="col" class="r">Tokens</th><th scope="col" class="b-wide">Share of today</th><th scope="col" class="r">Cost</th></tr></thead>
+    <caption class="sr-only">${p.possessive} spend by model, costliest first</caption>
+    <thead><tr><th scope="col">Model</th><th scope="col" class="r b-wide">Calls</th><th scope="col" class="r">Tokens</th><th scope="col" class="b-wide">Share of ${p.noun}</th><th scope="col" class="r">Cost</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }
 
-function kindsSheet(b: WhatItBuilt): SafeHtml {
+export function kindsSheet(b: WhatItBuilt, p: SheetPeriod = TODAY_PERIOD): SafeHtml {
   const rows = [...b.kinds.rows].sort((x, y) => y.usd - x.usd);
   const split = rows.reduce((a, k) => a + k.usd, 0);
   const top = rows[0]?.usd || 1;
@@ -273,17 +286,26 @@ function kindsSheet(b: WhatItBuilt): SafeHtml {
     </tr>`;
   });
   const unsplit = b.kinds.unsplitUsd > 0
-    ? html`<p class="b-note">${usd(b.kinds.unsplitUsd)} of today came from models the rate card doesn't price, so it isn't split by kind.</p>`
+    ? html`<p class="b-note">${usd(b.kinds.unsplitUsd)} of ${p.noun} came from models the rate card doesn't price, so it isn't split by kind.</p>`
     : null;
   return html`<table class="b-ledger">
-    <caption class="sr-only">Today's tokens by kind, and the part of the cost each carried</caption>
+    <caption class="sr-only">${p.possessive} tokens by kind, and the part of the cost each carried</caption>
     <thead><tr><th scope="col">Kind</th><th scope="col" class="r">Tokens</th><th scope="col" class="b-wide">Share of the cost</th><th scope="col" class="r">Cost</th></tr></thead>
     <tbody>${body}</tbody>
   </table>${unsplit}<p class="b-note">Each call's cost is split by the rate card's prices for its tokens. Estimated.</p>`;
 }
 
+/** A project's spend split by outcome, as one small bar that names its parts. */
+export function outcomeMini(byOutcome: Record<SpendOutcome, number>, total: number): SafeHtml {
+  const parts = SPEND_OUTCOMES.filter((o) => byOutcome[o] > 0);
+  const words = parts.map((o) => `${SPEND_OUTCOME_TEXT[o].label} ${money(byOutcome[o])}`).join(', ');
+  return html`<span class="b-mini" role="img" aria-label="${words}" title="${words}">${parts.map(
+    (o) => html`<i data-outcome="${o}" style="--g:${grow(byOutcome[o] / total)}"></i>`
+  )}</span>`;
+}
+
 /** "3 more: a, b, c" and what they come to, for the rows past the fold. */
-function fold(rest: Array<{ name: string; usd: number }>): SafeHtml | null {
+export function fold(rest: Array<{ name: string; usd: number }>): SafeHtml | null {
   if (rest.length === 0) return null;
   const names = rest.slice(0, 3).map((r) => r.name).join(', ') + (rest.length > 3 ? ', …' : '');
   const sum = rest.reduce((a, r) => a + r.usd, 0);

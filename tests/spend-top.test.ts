@@ -30,7 +30,7 @@ import {
   type SpendHeadVM,
 } from '../src/dashboard/data/spend.js';
 import { dollars, near, rangeLabel, renderCalendar, renderSpendFilters, renderSpendHead, spendHref } from '../src/dashboard/render/spend.js';
-import { renderOverview } from '../src/dashboard/render/overview.js';
+import { renderLedgerEmpty } from '../src/dashboard/render/ledger-empty.js';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3') as typeof DatabaseType;
@@ -471,11 +471,10 @@ describe('renderCalendar', () => {
   });
 });
 
-describe('renderOverview below the calendar', () => {
-  const empty = { totalUsd: 0, weekUsd: 0, topProjects: [] } as unknown as Parameters<typeof renderOverview>[0];
-  test('an empty ledger gets the onboarding; a quiet window of a real ledger gets nothing', () => {
-    assert.match(renderOverview(empty), /Don't see your trail\?/);
-    assert.equal(renderOverview(empty, { ledger: true }), '');
+describe('renderLedgerEmpty', () => {
+  test('an empty ledger gets the onboarding', () => {
+    assert.match(renderLedgerEmpty(), /Don't see your trail\?/);
+    assert.match(renderLedgerEmpty(), /class="card empty-state"/);
   });
 });
 
@@ -524,9 +523,9 @@ describe('GET /spend', () => {
     return res.body;
   };
 
-  test('the masthead, then the filters, then the calendar, then the rest', async () => {
+  test('the masthead, then the filters, then the calendar, then the breakdown', async () => {
     const page = await get('/spend');
-    const order = ['class="mast spend-mast"', 'class="spend-filters"', 'id="calendar"', 'class="layout"'].map((s) => page.indexOf(s));
+    const order = ['class="mast spend-mast"', 'class="spend-filters"', 'id="calendar"', 'id="breakdown"'].map((s) => page.indexOf(s));
     assert.ok(order.every((i) => i > 0), JSON.stringify(order));
     assert.deepEqual([...order].sort((a, b) => a - b), order);
     assert.doesNotMatch(page, /hero-card|Trail so far|name="days"|page-filters/, 'the old total card and the shell selects are gone');

@@ -5,12 +5,13 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { getDb } from '../db/db.js';
-import { buildOverview } from './data/overview.js';
 import { materializeScopedRollup, presentScopes, isSourceScope, type SourceScope } from './data/scoped-rollup.js';
-import { renderOverview } from './render/overview.js';
+import { renderLedgerEmpty } from './render/ledger-empty.js';
 import { buildCalendar, buildSpendHead, localYmd, monthTrail, parseCalendarMonth, parseSpendWindow, windowRange } from './data/spend.js';
+import { buildSpendBreakdown, spendTab } from './data/spend-breakdown.js';
 import { buildPrStrip } from './data/spend-prs.js';
 import { renderSpendTop } from './render/spend.js';
+import { renderSpendBreakdown } from './render/spend-breakdown.js';
 import { escapeHtml, renderShell, type Crumb, type ShellOptions } from './render/shell.js';
 import { tokensCss } from './tokens.js';
 import { CLIENT_ENTRIES, clientEntryFor, devClientBundle } from './client-bundle.js';
@@ -185,7 +186,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   // decide (`tokentrail doctor --network`). Booleans and reasons only.
   app.get('/api/network', async () => ({ app: 'tokentrail', uid, ...daemonNetworkView() }));
 
-  // Breadcrumbs. Deeper pages start at the Overview, in the window they were
+  // Breadcrumbs. Deeper pages start at Spend, in the window they were
   // opened in, so going back up keeps it.
   const daysQuery = (days: number) => (days === opts.defaultDays ? '' : `?days=${days}`);
   const spendCrumb = (days: number): Crumb => ({ label: 'Spend', href: `/spend${daysQuery(days)}` });
@@ -202,8 +203,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   const sessionName = (title: string | null, copilot: boolean) =>
     title ? shortTitle(title, 60) : copilot ? 'Copilot session' : 'Session';
 
-  // Spend: any window of the ledger. The masthead, filters and calendar sit
-  // on top; below them, until the rest is rebuilt, the old Overview.
+  // Spend: any window of the ledger. The masthead, filters, calendar and PR
+  // strip sit on top; below them, the window broken down five ways (?by=).
   app.get('/spend', async (req, reply) => {
     const query = (typeof req.query === 'object' && req.query !== null ? req.query : {}) as Record<string, unknown>;
     const now = new Date();
@@ -219,12 +220,16 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const scope: SourceScope = requested && scopes.includes(requested) ? requested : 'all';
     const rollupTable = materializeScopedRollup(db, scope);
     const hidden = hiddenProjectPatterns();
-    const vm = buildOverview({ db, days, hidden, rollupTable });
+    const range = windowRange(window, now);
+    const by = spendTab(query.by);
+    const breakdown = buildSpendBreakdown(db, { window, from: range.from, to: range.to, scope, rollupTable, hidden, now });
     // The budget sentence is about the calendar month, so only a budget
     // whose cycle is the calendar month joins it.
     const cfg = getConfig();
     const budgetUsd = cfg.budgetCycleStartDay !== 1 ? null : scope === 'all' ? cfg.monthlyBudgetUsd : cfg.sourceBudgets[scope];
-    const head = buildSpendHead(db, { window, now, rollupTable, hidden, scope, budgetUsd, projects: vm.topProjects });
+    // The masthead's lead project is the breakdown's first row.
+    const projects = breakdown.built?.projects.map((p) => ({ key: p.key, name: p.name, totalUsd: p.usd }));
+    const head = buildSpendHead(db, { window, now, rollupTable, hidden, scope, budgetUsd, projects });
     const month = parseCalendarMonth(query.month, now);
     const calendar = buildCalendar(db, { month: month ?? localYmd(now).slice(0, 7), now, rollupTable, hidden });
     const trail = monthTrail(calendar, { forecast: head.month.forecast, budgetUsd });
@@ -235,12 +240,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         : null;
     // PRs have no source: the strip prices each one from all of its sessions.
     const prs = buildPrStrip(db, { from: head.from, to: head.to, hidden, now });
-    // Receipts are all-source, so a source-scoped total doesn't link to one.
-    // "Running now" lists Claude Code sessions, so the Copilot and Cursor
-    // views leave it out (no slot, so no refresh either).
-    const live = scope === 'all' || scope === 'claude' ? runningHtml() : undefined;
-    const rest = renderOverview(vm, { receiptDays: scope === 'all' ? days : undefined, running: live, ledger: head.hasData });
-    const body = head.hasData ? `${renderSpendTop({ head, calendar, trail, prs, budgetNote, scopes, month, days })}\n${rest}` : rest;
+    // An empty ledger gets the onboarding; a quiet window is just quiet.
+    const body = head.hasData
+      ? `${renderSpendTop({ head, calendar, trail, prs, budgetNote, scopes, month, days, by }).value}\n${renderSpendBreakdown({ vm: breakdown, by, window, scope, month, days, prs }).value}`
+      : renderLedgerEmpty();
     reply.type('text/html; charset=utf-8');
     return shell({ title: 'Spend · Tokentrail', activeTab: 'spend', days }, body);
   });
@@ -295,7 +298,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       `<div class="card"><div class="hero">Not found</div><div class="muted">${escapeHtml(what)}</div></div>`
     );
   };
-  // `crumbs` runs from the Overview to the page; the last is the page itself.
+  // `crumbs` runs from Spend to the page; the last is the page itself.
   const receiptPage = (reply: FastifyReply, title: string, body: string, crumbs: Crumb[], scripts?: string[]) => {
     reply.type('text/html; charset=utf-8');
     return shell({ title: `${title} · Receipt · Tokentrail`, days: opts.defaultDays, activeTab: 'receipt', crumbs, scripts }, body);

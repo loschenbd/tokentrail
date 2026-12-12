@@ -110,7 +110,7 @@ describe('dark-mode series colors', () => {
     const selector = /querySelectorAll(?:<[^>]*>)?\('([^']*\.swatch[^']*)'\)/.exec(js)?.[1];
     assert.ok(selector, 'could not find the liftDomBands background selector');
     // Each of these renders a project/feature hue as an inline background.
-    for (const cls of ['.swatch', '.subbar-segment', '.pfeat-fill', '.hour-seg']) {
+    for (const cls of ['.swatch', '.pfeat-fill', '.hour-seg']) {
       assert.ok(
         selector!.includes(cls),
         `${cls} paints a project hue but liftDomBands does not select it`,

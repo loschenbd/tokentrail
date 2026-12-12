@@ -10,6 +10,7 @@ import {
   type SpendHeadVM,
   type SpendWindow,
 } from '../data/spend.js';
+import { SPEND_TABS, type SpendTab } from '../data/spend-breakdown.js';
 import type { PrStripVM, StripPr, StripRow } from '../data/spend-prs.js';
 import type { SourceScope } from '../data/scoped-rollup.js';
 import { money } from '../ui/day-trail-svg.js';
@@ -28,10 +29,12 @@ const SOURCE_NAMES: Record<SourceScope, string> = { all: 'All', claude: 'Claude 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 /** A Spend address: its window, its source, and the calendar's month when it isn't the current one. */
-export function spendHref(o: { window: SpendWindow; scope?: SourceScope; month?: string | null }): string {
+export function spendHref(o: { window: SpendWindow; scope?: SourceScope; month?: string | null; by?: SpendTab | null }): string {
   const q = new URLSearchParams({ days: o.window.kind === 'month' ? 'month' : String(o.window.days) });
   if (o.scope && o.scope !== 'all') q.set('source', o.scope);
   if (o.month) q.set('month', o.month);
+  // The breakdown's first tab is the default, so its address leaves it out.
+  if (o.by && o.by !== SPEND_TABS[0]) q.set('by', o.by);
   return `/spend?${q.toString()}`;
 }
 
@@ -139,7 +142,7 @@ function windowText(w: SpendWindow): string {
  * Window and source, as one row of links above what they change. A window
  * the row doesn't offer (an old ?days=14 link) shows as its own, selected.
  */
-export function renderSpendFilters(o: { window: SpendWindow; scope: SourceScope; scopes: readonly SourceScope[]; month?: string | null }): SafeHtml {
+export function renderSpendFilters(o: { window: SpendWindow; scope: SourceScope; scopes: readonly SourceScope[]; month?: string | null; by?: SpendTab | null }): SafeHtml {
   const w = o.window;
   const windows: SpendWindow[] = [{ kind: 'days', days: 7 }, { kind: 'days', days: 30 }, { kind: 'month' }, { kind: 'days', days: 90 }, { kind: 'days', days: 365 }];
   if (w.kind === 'days' && !(WINDOW_PRESETS as readonly number[]).includes(w.days)) windows.push(w);
@@ -147,11 +150,11 @@ export function renderSpendFilters(o: { window: SpendWindow; scope: SourceScope;
   const window = segment(
     'Window',
     'spend-window',
-    windows.map((x) => ({ text: windowText(x), href: spendHref({ window: x, scope: o.scope, month: o.month }), on: same(x) }))
+    windows.map((x) => ({ text: windowText(x), href: spendHref({ window: x, scope: o.scope, month: o.month, by: o.by }), on: same(x) }))
   );
   const source =
     o.scopes.length > 1
-      ? segment('Source', 'spend-source', o.scopes.map((s) => ({ text: SOURCE_NAMES[s], href: spendHref({ window: w, scope: s, month: o.month }), on: s === o.scope })))
+      ? segment('Source', 'spend-source', o.scopes.map((s) => ({ text: SOURCE_NAMES[s], href: spendHref({ window: w, scope: s, month: o.month, by: o.by }), on: s === o.scope })))
       : null;
   return html`<div class="spend-filters">${window}${source}</div>`;
 }
@@ -221,15 +224,17 @@ export function renderSpendTop(o: {
   month: string | null;
   /** The window in days, for links to pages that take a number of days. */
   days: number;
+  /** The breakdown's tab, so the filters and the calendar keep it. */
+  by?: SpendTab | null;
 }): SafeHtml {
   const { head, calendar } = o;
   const thisYear = head.to.slice(0, 4);
-  const cal = renderCalendar(calendar, { window: head.window, scope: head.scope, thisYear });
+  const cal = renderCalendar(calendar, { window: head.window, scope: head.scope, thisYear, by: o.by });
   const row = o.trail
     ? html`<div class="spend-row">${cal}${renderMonthTrail(o.trail, { thisYear, budgetNote: o.budgetNote ?? null })}</div>`
     : cal;
   return html`${renderSpendHead(head, o.days, o.prs?.cost)}
-${renderSpendFilters({ window: head.window, scope: head.scope, scopes: o.scopes, month: o.month })}
+${renderSpendFilters({ window: head.window, scope: head.scope, scopes: o.scopes, month: o.month, by: o.by })}
 ${row}
 ${o.prs ? renderPrStrip(o.prs, { scope: head.scope }) : null}`;
 }
@@ -411,21 +416,27 @@ export function renderPrStrip(s: PrStripVM, o: { scope: SourceScope }): SafeHtml
   }
 
   parts.push(html`<details class="trail-table"><summary>Show as a table</summary>
-    <table><caption class="sr-only">PRs merged ${range}, what each cost to make, estimated, and whether the cost per PR counts it</caption>
-      <thead><tr><th scope="col">PR</th><th scope="col">Merged</th><th scope="col" class="r">Cost</th><th scope="col">In the cost per PR</th></tr></thead>
-      <tbody>${s.prs.map(
-        (p) => html`<tr><td><a href="${prReceiptHref(p.repo, p.number)}">${prName(p)}</a>${p.title ? html` <span class="muted">${p.title}</span>` : null}</td><td>${shortDate(p.mergedOn)}</td><td class="r">${p.usd === null ? 'unknown' : dollars(p.usd)}</td><td>${standingText(p, c.survivalDays)}</td></tr>`
-      )}</tbody>
-    </table>
+    ${prTable(s)}
   </details>`);
 
   return html`<section class="card prs-card" id="prs" aria-labelledby="prs-h">${head}${parts}</section>`;
 }
 
-export function renderCalendar(cal: CalendarVM, o: { window: SpendWindow; scope: SourceScope; thisYear: string }): SafeHtml {
+/** Every PR merged in the window, dearest first: the strip as a table, and Spend's PRs tab. */
+export function prTable(s: PrStripVM, cls?: string): SafeHtml {
+  const range = rangeLabel(s.from, s.to);
+  return html`<table${cls ? html` class="${cls}"` : null}><caption class="sr-only">PRs merged ${range}, what each cost to make, estimated, and whether the cost per PR counts it</caption>
+      <thead><tr><th scope="col">PR</th><th scope="col">Merged</th><th scope="col" class="r">Cost</th><th scope="col">In the cost per PR</th></tr></thead>
+      <tbody>${s.prs.map(
+        (p) => html`<tr><td><a href="${prReceiptHref(p.repo, p.number)}">${prName(p)}</a>${p.title ? html` <span class="muted">${p.title}</span>` : null}</td><td>${shortDate(p.mergedOn)}</td><td class="r">${p.usd === null ? 'unknown' : dollars(p.usd)}</td><td>${standingText(p, s.cost.survivalDays)}</td></tr>`
+      )}</tbody>
+    </table>`;
+}
+
+export function renderCalendar(cal: CalendarVM, o: { window: SpendWindow; scope: SourceScope; thisYear: string; by?: SpendTab | null }): SafeHtml {
   const name = monthName(cal.month, cal.month.slice(0, 4) !== o.thisYear);
   const link = (m: string, text: string, rel: string) =>
-    html`<a href="${`${spendHref({ window: o.window, scope: o.scope, month: m })}#calendar`}" rel="${rel}">${text}</a>`;
+    html`<a href="${`${spendHref({ window: o.window, scope: o.scope, month: m, by: o.by })}#calendar`}" rel="${rel}">${text}</a>`;
   const nav =
     cal.prev || cal.next
       ? html`<nav class="cal-nav" aria-label="Months">${cal.prev ? link(cal.prev, `‹ ${monthName(cal.prev)}`, 'prev') : null}${cal.next ? link(cal.next, `${monthName(cal.next)} ›`, 'next') : null}</nav>`

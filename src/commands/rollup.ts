@@ -1,13 +1,133 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import type DatabaseType from 'better-sqlite3';
 import { getDb } from '../db/db.js';
-import { ROLLUP_BUILT_KEY } from '../db/reprice.js';
+import { COSTS_CHANGED_KEY, ROLLUP_BUILT_KEY } from '../db/reprice.js';
+import { getConfig } from '../lib/config.js';
 import { aggregateFeatureBuckets } from '../lib/feature-aggregate.js';
+import { packageVersion } from '../lib/version.js';
 import { computeAndPersistAnomalies } from '../services/anomalies-db.js';
 import { recomputeClusters } from '../services/clustering.js';
 
+/** Why a rollup rebuilt every date instead of the ones writes touched. */
+export type FullReason =
+  | 'asked' // --full
+  | 'first' // no rows built under these marks yet
+  | 'shape' // another version, time zone, home folder or attribution config
+  | 'costs' // a reprice since the last rollup
+  | 'unplaced' // an event whose timestamp SQLite can't read
+  | 'hourly' // the hourly rebuild, in case a write ever slips past the marks
+  | 'many'; // more dates touched than a rebuild costs
+
+export type RollupScope = { full: true; reason: FullReason } | { full: false; dates: string[] };
+
 export type RollupSummary = {
   rowsUpserted: number;
+  rowsDeleted: number;
+  scope: RollupScope;
 };
+
+/** The shape the rows were last rebuilt in full under (see rollupShape). */
+export const ROLLUP_SHAPE_KEY = 'rollup_shape';
+/** When the rows were last rebuilt in full. */
+export const ROLLUP_FULL_AT_KEY = 'rollup_full_at';
+
+const FULL_EVERY_MS = 60 * 60_000;
+/** Past this many dates a full rebuild costs about the same. */
+const MAX_DATES = 31;
+
+const REASON_TEXT: Record<FullReason, string> = {
+  asked: 'as asked',
+  first: 'the first under changed-date rollups',
+  shape: 'the version, time zone or attribution settings changed',
+  costs: 'costs were repriced',
+  unplaced: 'an event has a time SQLite cannot read',
+  hourly: 'the hourly rebuild',
+  many: 'writes touched many dates',
+};
+
+export type ShapeParts = {
+  version: string;
+  tz: string;
+  home: string;
+  config: Record<string, unknown>;
+};
+
+/**
+ * What every rollup row depends on besides the database: the code (by
+ * version), the time zone that files events under local dates, the home
+ * folder project buckets are read against, and the attribution settings. A
+ * change rebuilds every date. A sha256, so the settings never land in the
+ * database as text.
+ */
+export function rollupShape(parts: ShapeParts = shapeParts()): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function shapeParts(): ShapeParts {
+  const c = getConfig();
+  const offset = (month: number) => new Date(2000, month, 1).getTimezoneOffset();
+  return {
+    version: packageVersion() ?? 'unknown',
+    tz: `${Intl.DateTimeFormat().resolvedOptions().timeZone}|${offset(0)}|${offset(6)}`,
+    home: homedir(),
+    config: {
+      featureOverrides: c.featureOverrides,
+      extraBranchPatterns: c.extraBranchPatterns,
+      extraMainlineBranches: c.extraMainlineBranches,
+      extraProjectsParentDirs: c.extraProjectsParentDirs,
+    },
+  };
+}
+
+/** Whether a rollup has anything to do: marked writes, or a reprice since the last one. */
+export function rollupPending(db: DatabaseType.Database): boolean {
+  const row = db
+    .prepare(
+      `SELECT EXISTS (SELECT 1 FROM rollup_dirty)
+           OR COALESCE((SELECT value FROM app_meta WHERE key = ?), '')
+              > COALESCE((SELECT value FROM app_meta WHERE key = ?), '') AS pending`
+    )
+    .get(COSTS_CHANGED_KEY, ROLLUP_BUILT_KEY) as { pending: number };
+  return row.pending === 1;
+}
+
+function meta(db: DatabaseType.Database, key: string): string | null {
+  return (db.prepare(`SELECT value FROM app_meta WHERE key = ?`).get(key) as { value: string } | undefined)?.value ?? null;
+}
+
+function setMeta(db: DatabaseType.Database, key: string, value: string): void {
+  db.prepare(
+    `INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(key, value);
+}
+
+/** Every date, or only the local dates the marked hours fall on. */
+function planScope(db: DatabaseType.Database, o: { full: boolean; now: Date; shape: string }): RollupScope {
+  if (o.full) return { full: true, reason: 'asked' };
+  const shape = meta(db, ROLLUP_SHAPE_KEY);
+  if (shape === null) return { full: true, reason: 'first' };
+  if (shape !== o.shape) return { full: true, reason: 'shape' };
+  if ((meta(db, COSTS_CHANGED_KEY) ?? '') > (meta(db, ROLLUP_BUILT_KEY) ?? '')) return { full: true, reason: 'costs' };
+  if (db.prepare(`SELECT 1 FROM rollup_dirty WHERE hour = 'full'`).get()) return { full: true, reason: 'unplaced' };
+  const fullAt = Date.parse(meta(db, ROLLUP_FULL_AT_KEY) ?? '');
+  if (!(o.now.getTime() - fullAt < FULL_EVERY_MS)) return { full: true, reason: 'hourly' };
+  // An hour can straddle local midnight (a half-hour zone), so both ends count.
+  const dates = (
+    db
+      .prepare(
+        `SELECT date(hour || ':00:00Z', 'localtime') AS d FROM rollup_dirty
+         UNION
+         SELECT date(hour || ':59:59Z', 'localtime') FROM rollup_dirty
+         ORDER BY d`
+      )
+      .all() as Array<{ d: string | null }>
+  )
+    .map((r) => r.d)
+    .filter((d): d is string => d !== null);
+  if (dates.length > MAX_DATES) return { full: true, reason: 'many' };
+  return { full: false, dates };
+}
 
 // Aggregate usage_events into feature_rollups grouped by (date, feature_key).
 //
@@ -16,6 +136,11 @@ export type RollupSummary = {
 //     authoritative feature_key/feature_name.
 //   - Events without a work_units row fall back to a synthetic attribution
 //     derived from (repo|null, branch|null) so usage never silently disappears.
+//
+// Only the dates writes touched since the last run are redone: triggers mark
+// the hours of every write the rows depend on (see db/rollup-marks.ts), and
+// the run turns them into local dates. Every date is rebuilt when the marks
+// can't be trusted to cover a change (see FullReason). `full` asks for that.
 //
 // Re-running is safe: rollups are upserted by (date, feature_key). The
 // upsert's WHERE clause skips rows whose values are unchanged, so
@@ -28,17 +153,23 @@ export type RollupSummary = {
 // menubar tick could trigger an LLM call — pinning a local Ollama model in
 // memory once the backend is set to ollama. Clustering is not time-sensitive,
 // so it belongs only on the explicit/manual refresh paths.
-export async function runRollup(opts: { cluster?: boolean } = {}): Promise<RollupSummary> {
+export async function runRollup(
+  opts: {
+    cluster?: boolean;
+    full?: boolean;
+    now?: Date;
+    /** Tests only: runs inside the read snapshot, after planning, as another process's write would. */
+    duringRead?: () => void;
+  } = {}
+): Promise<RollupSummary> {
   const shouldCluster = opts.cluster ?? true;
   const db = getDb();
+  const now = opts.now ?? new Date();
+  const shape = rollupShape();
 
-  // Aggregate usage_events → (date, feature) buckets. Shared with the
-  // source-scoped overview so attribution can never diverge between the two.
-  // All sources here; the overview passes a source filter.
-  // Stamped before the read: a reprice that commits while this runs is newer
+  // Stamped before the read: a reprice that commits after this run is newer
   // than the stamp, so the dashboard rebuilds again rather than missing it.
-  const readAt = new Date().toISOString();
-  const buckets = aggregateFeatureBuckets(db);
+  const readAt = now.toISOString();
 
   const upsert = db.prepare(`
     INSERT INTO feature_rollups (
@@ -82,21 +213,42 @@ export async function runRollup(opts: { cluster?: boolean } = {}): Promise<Rollu
   // run — handles attribution-rule changes that move past usage from one
   // bucket to another (e.g. an event re-bucketed from "untracked" to
   // "outside:foo"). We keep upsert semantics so notion_page_id and
-  // synced_to_notion_at survive on rows that still exist.
-  const aliveKeys = new Set<string>();
-  for (const b of buckets.values()) aliveKeys.add(`${b.date}::${b.featureKey}`);
-
-  // Single SQL anti-join instead of loading the whole table into JS and
-  // issuing per-row DELETEs.
+  // synced_to_notion_at survive on rows that still exist. A changed-dates
+  // run only judges the dates it redid.
   const deleteStale = db.prepare(`
     DELETE FROM feature_rollups
-    WHERE (date || '::' || feature_key) NOT IN (SELECT value FROM json_each(?))
+    WHERE (date || '::' || feature_key) NOT IN (SELECT value FROM json_each(@alive))
+  `);
+  const deleteStaleOnDates = db.prepare(`
+    DELETE FROM feature_rollups
+    WHERE date IN (SELECT value FROM json_each(@dates))
+      AND (date || '::' || feature_key) NOT IN (SELECT value FROM json_each(@alive))
   `);
 
-  let rowsUpserted = 0;
-  let rowsDeleted = 0;
-  const tx = db.transaction(() => {
-    rowsDeleted = deleteStale.run(JSON.stringify([...aliveKeys])).changes;
+  const writes = () => (db.prepare(`SELECT n FROM rollup_writes WHERE id = 1`).get() as { n: number } | undefined)?.n ?? 0;
+  const plan = () => {
+    const scope = planScope(db, { full: opts.full ?? false, now, shape });
+    return { scope, buckets: aggregateFeatureBuckets(db, scope.full ? {} : { dates: scope.dates }) };
+  };
+  // Planned and aggregated in a read snapshot, which holds up no writer: a
+  // full rebuild's read takes most of a second on a large ledger, and the
+  // daemon's ingest would wait it out. The writes then go in one immediate
+  // transaction, which first checks the triggers' write count. If anything
+  // the rollup reads changed since the snapshot, it plans again under the
+  // lock, so a mark is never cleared for a write this run didn't see.
+  const read = db.transaction(() => {
+    const seen = writes();
+    const planned = plan();
+    opts.duringRead?.();
+    return { seen, ...planned };
+  })();
+  const { scope, rowsUpserted, rowsDeleted } = db.transaction(() => {
+    const { scope, buckets } = writes() === read.seen ? read : plan();
+    let rowsUpserted = 0;
+    const alive = JSON.stringify([...buckets.values()].map((b) => `${b.date}::${b.featureKey}`));
+    const rowsDeleted = scope.full
+      ? deleteStale.run({ alive }).changes
+      : deleteStaleOnDates.run({ alive, dates: JSON.stringify(scope.dates) }).changes;
     for (const b of buckets.values()) {
       const reposCsv = [...b.repos].sort().join(',');
       const branchesCsv = [...b.branches].sort().join(',');
@@ -122,20 +274,26 @@ export async function runRollup(opts: { cluster?: boolean } = {}): Promise<Rollu
       });
       if (result.changes > 0) rowsUpserted++;
     }
-  });
-  tx();
-  // Lets the dashboard tell when a reprice happened after this run.
-  db.prepare(
-    `INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-  ).run(ROLLUP_BUILT_KEY, readAt);
+    db.prepare(`DELETE FROM rollup_dirty`).run();
+    // Lets the dashboard tell when a reprice happened after this run.
+    setMeta(db, ROLLUP_BUILT_KEY, readAt);
+    if (scope.full) {
+      setMeta(db, ROLLUP_FULL_AT_KEY, readAt);
+      setMeta(db, ROLLUP_SHAPE_KEY, shape);
+    }
+    return { scope, rowsUpserted, rowsDeleted };
+  }).immediate();
 
   // Verification: rollup total should equal event-level total.
   const a = (db.prepare(`SELECT SUM(estimated_cost_usd) AS s FROM usage_events`).get() as { s: number | null }).s ?? 0;
   const b = (db.prepare(`SELECT SUM(total_cost_usd) AS s FROM feature_rollups`).get() as { s: number | null }).s ?? 0;
   const deletedSuffix = rowsDeleted > 0 ? `, ${rowsDeleted} stale removed` : '';
+  const scopeText = scope.full
+    ? `every date rebuilt: ${REASON_TEXT[scope.reason]}`
+    : `${scope.dates.length} date${scope.dates.length === 1 ? '' : 's'} redone`;
   console.log(
     `Rollup written: ${rowsUpserted} (date, feature) row${rowsUpserted === 1 ? '' : 's'}` +
-      `${deletedSuffix}. ` +
+      `${deletedSuffix} (${scopeText}). ` +
       `Total: $${b.toFixed(2)} (events: $${a.toFixed(2)}; ` +
       `delta: $${Math.abs(b - a).toFixed(2)}).`
   );
@@ -171,7 +329,7 @@ export async function runRollup(opts: { cluster?: boolean } = {}): Promise<Rollu
     }
   }
 
-  return { rowsUpserted };
+  return { rowsUpserted, rowsDeleted, scope };
 }
 
 function round2(n: number): number {

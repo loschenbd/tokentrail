@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import type DatabaseType from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
-import { healLocalRepoIdentities, knownSlugForDir } from '../src/db/repo-heal.js';
+import { LOCAL_REPOS_SQL, healLocalRepoIdentities, knownSlugForDir } from '../src/db/repo-heal.js';
 
 const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3') as typeof DatabaseType;
@@ -27,6 +27,20 @@ function seedEvent(
 }
 
 describe('healLocalRepoIdentities', () => {
+  test('finds local repos through the repo index, not by reading every event', () => {
+    // It runs in every process's migrations: the daemon's first request,
+    // each rollup child, each CLI command. A case-insensitive LIKE read the
+    // whole (repo, branch) index there: 0.5 s on a 385,000-event ledger.
+    const db = makeDb();
+    const plan = (db.prepare(`EXPLAIN QUERY PLAN ${LOCAL_REPOS_SQL}`).all() as Array<{ detail: string }>).map((p) => p.detail).join('; ');
+    assert.match(plan, /SEARCH usage_events USING (COVERING )?INDEX \w+ \(repo>\? AND repo<\?\)/, plan);
+    assert.doesNotMatch(plan, /SCAN usage_events/, plan);
+    seedEvent(db, { id: 'a', repo: 'local/notes', projectDir: '/x' });
+    seedEvent(db, { id: 'b', repo: 'localhost/notes', projectDir: '/y' });
+    seedEvent(db, { id: 'c', repo: 'acme/local', projectDir: '/z' });
+    assert.deepEqual(db.prepare(LOCAL_REPOS_SQL).all(), [{ repo: 'local/notes' }], 'only the local/ stamp');
+  });
+
   test('rewrites local/X to the slug sharing its project_dir, across tables', () => {
     const db = makeDb();
     const dir = '/Users/ben/Projects/mud';

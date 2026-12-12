@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { SCHEMA_STATEMENTS } from './schema.js';
 import { healLocalRepoIdentities } from './repo-heal.js';
 import { repriceUsageEvents } from './reprice.js';
+import { ROLLUP_MARK_STATEMENTS } from './rollup-marks.js';
 import { backfillLimitWeeks } from '../services/limit-readings.js';
 
 export function runMigrations(db: Database.Database): void {
@@ -143,8 +144,15 @@ export function runMigrations(db: Database.Database): void {
          OR subject GLOB 'untracked files on *: ${sha7}*'
          OR subject GLOB 'WIP on *: ${sha7}*'
     `);
+    // Marks for the rollup's changed dates (see rollup-marks.ts). Last, so
+    // every column the triggers name exists.
+    for (const stmt of ROLLUP_MARK_STATEMENTS) db.exec(stmt);
   });
-  tx();
+  // Immediate: the write lock first, waited for under busy_timeout. Deferred,
+  // the reads above took a snapshot, and when another process committed before
+  // the first write, SQLite refused the write at once (SQLITE_BUSY): the
+  // daemon's rollup child died of it beside the commits backfill.
+  tx.immediate();
   try {
     backfillLimitWeeks(db);
   } catch (err) {

@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import { _setDbForTest } from '../src/db/db.js';
 import { runIngest } from '../src/commands/ingest.js';
-import { agentCostSummary } from '../src/services/agent-costs.js';
+import { agentCostSummary, agentRuns } from '../src/services/agent-costs.js';
 import { percentile, percentileExcluding } from '../src/lib/stats.js';
 
 const M = 1_000_000;
@@ -160,5 +160,40 @@ describe('percentileExcluding', () => {
         assert.ok(Math.abs(percentileExcluding(sorted, skip, p) - percentile(rest, p)) < 1e-9, `skip ${skip} p ${p}`);
       }
     }
+  });
+});
+
+describe('agentRuns: a workflow run is described by its first agent', () => {
+  test('the agent whose first call came earliest, among those with a description', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    db.exec(`
+      INSERT INTO agents (agent_id, session_id, workflow_id, description) VALUES
+        ('a-later', 's', 'wf1', 'Second step'),
+        ('m-undescribed', 's', 'wf1', NULL),
+        ('z-earlier', 's', 'wf1', 'First step'),
+        ('b-only', 's', 'wf2', 'Only step');
+      INSERT INTO usage_events (id, session_id, timestamp, model, estimated_cost_usd, agent_id, workflow_id) VALUES
+        ('e1', 's', '2026-11-20T10:00:00Z', 'm', 1, 'm-undescribed', 'wf1'),
+        ('e2', 's', '2026-11-20T10:05:00Z', 'm', 1, 'z-earlier', 'wf1'),
+        ('e3', 's', '2026-11-20T10:10:00Z', 'm', 1, 'a-later', 'wf1'),
+        ('e4', 's', '2026-11-20T09:00:00Z', 'm', 1, 'a-later', NULL),
+        ('e5', 's', '2026-11-21T10:00:00Z', 'm', 1, 'b-only', 'wf2'),
+        ('e6', 's', '2026-11-21T11:00:00Z', 'm', 1, 'z-earlier', 'wf1');
+    `);
+    // a-later's first call (e4, outside the workflow's own events) is the
+    // earliest of all: the description follows an agent's first call anywhere.
+    const runs = agentRuns(db, '2026-11-01T00:00:00Z').filter((r) => r.kind === 'workflow');
+    assert.deepEqual(
+      runs.map((r) => [r.id, r.description]).sort(),
+      [['wf1', 'Second step'], ['wf2', 'Only step']]
+    );
+    db.exec(`DELETE FROM usage_events WHERE id = 'e4'`);
+    const again = agentRuns(db, '2026-11-01T00:00:00Z').filter((r) => r.kind === 'workflow');
+    assert.deepEqual(
+      again.map((r) => [r.id, r.description]).sort(),
+      [['wf1', 'First step'], ['wf2', 'Only step']]
+    );
+    db.close();
   });
 });

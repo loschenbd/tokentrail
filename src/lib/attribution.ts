@@ -609,6 +609,106 @@ export function explainStep(
   }
 }
 
+// --- What the money built ----------------------------------------------------
+//
+// Each call lands in one outcome, by where it ran:
+//   shipped    on a feature branch, before that branch merged: by a PR, or,
+//              for a branch with no merged PR, a merge git history shows;
+//   in flight  on a feature branch, with no merge on record after it;
+//   exploring  named work with no branch of its own: a topic on the main
+//              line, a session you labelled, or a project folder outside git;
+//   main       the main line with no topic, a scratch or home folder, or
+//              nothing to place it by.
+// Every call lands in exactly one, so the outcomes add up to the whole.
+// Spend after a branch's last merge is in flight, not shipped: the receipt's
+// rule (sliceSessionSpend), at branch level.
+
+export type SpendOutcome = 'shipped' | 'in-flight' | 'exploring' | 'main';
+/** The order outcomes are drawn and listed in, from done to unplaced. */
+export const SPEND_OUTCOMES: readonly SpendOutcome[] = ['shipped', 'in-flight', 'exploring', 'main'];
+
+export const SPEND_OUTCOME_TEXT: Record<SpendOutcome, { label: string; how: string }> = {
+  shipped: { label: 'Shipped', how: 'Spent on a branch before it merged, by a PR or straight into the main line.' },
+  'in-flight': { label: 'In flight', how: 'Spent on a branch with no merge on record after it: its PR is still open, or there is none yet.' },
+  exploring: {
+    label: 'Exploring',
+    how: 'Named work with no branch of its own: a topic on the main line, a session you labelled, or a project folder outside git.',
+  },
+  main: { label: 'Main & unplaced', how: 'The main line with no topic, a scratch or home folder, or nothing to place it by.' },
+};
+
+/** A merge of the branch a call ran on: when, and the PR that did it, or
+ *  null for a merge git history shows with no PR (a direct merge, or a repo
+ *  the GitHub token can't see). */
+export type BranchMerge = { atMs: number; pr: string | null };
+
+export type SpendPlace = {
+  atMs: number;
+  /** It ran in a repo, on a branch that isn't the main line (isFeatureBranch). */
+  onFeatureBranch: boolean;
+  /** PRs merged from that branch, in any order. */
+  merges: readonly BranchMerge[];
+  /** How its feature was named, and the key it got. */
+  step: FeatureStep;
+  featureKey: string;
+};
+
+// Main-line spend infer-mainline couldn't sort into a topic.
+const UNSORTED_TOPIC = 'uncategorized-mainline';
+// Folders that are places to work from, not pieces of work.
+const PLACE_FOLDERS = new Set(['outside:home', 'outside:root', 'outside:projects-root']);
+
+/** Off a feature branch, whether the work still has a name of its own. */
+export function namesWork(step: FeatureStep, featureKey: string): boolean {
+  switch (step) {
+    case 'session-label':
+      return true;
+    case 'topic':
+      return featureKey !== UNSORTED_TOPIC;
+    case 'folder':
+      return !PLACE_FOLDERS.has(featureKey);
+    default:
+      return false;
+  }
+}
+
+/** A call's outcome, and when shipped the merge it led to: the first at or after it. */
+export function spendOutcome(p: SpendPlace): { outcome: SpendOutcome; merge: BranchMerge | null } {
+  if (p.onFeatureBranch) {
+    let led: BranchMerge | null = null;
+    for (const m of p.merges) if (m.atMs >= p.atMs && (!led || m.atMs < led.atMs)) led = m;
+    return led ? { outcome: 'shipped', merge: led } : { outcome: 'in-flight', merge: null };
+  }
+  return { outcome: namesWork(p.step, p.featureKey) ? 'exploring' : 'main', merge: null };
+}
+
+/** A branch of its own: in a repo, named, not detached, not the main line. */
+export function isFeatureBranch(
+  repo: string | null | undefined,
+  branch: string | null | undefined,
+  config: TokentrailConfig = getConfig()
+): boolean {
+  const b = (branch ?? '').trim().replace(/^origin\//, '');
+  if (!repo || !b || b === 'HEAD') return false;
+  return !isMainline(b.toLowerCase(), config);
+}
+
+/** Where spend with no branch of its own ran: on a main line, in a folder
+ *  outside git (a scratchpad, home), or nowhere on record. */
+export type OffBranchPlace = 'main-line' | 'outside-git' | 'unplaced';
+export function offBranchPlace(step: FeatureStep): OffBranchPlace {
+  switch (step) {
+    case 'mainline':
+    case 'topic':
+      return 'main-line';
+    case 'scratch':
+    case 'folder':
+      return 'outside-git';
+    default:
+      return 'unplaced';
+  }
+}
+
 // Claude Code names a session's project folder after the directory it ran
 // in, with every character other than a letter or digit turned into "-".
 export function projectFolderFor(cwd: string): string {

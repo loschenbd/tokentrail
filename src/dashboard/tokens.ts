@@ -49,6 +49,8 @@ export const TOKENS = {
     // Pill washes: a status as a dot and a word on a faint tint.
     sageWash:      'rgba(95,111,94,0.11)',
     warnWash:      'rgba(184,138,58,0.15)',
+    // Folder tabs: the tabs behind the open one, a step darker than paper.
+    tabBack:       '#e9e6de',
     // Page atmosphere glow washes (body::before). Kept as full gradient
     // strings so the two themes can diverge completely.
     glow:          'radial-gradient(ellipse 100% 55% at 50% -15%, rgb(255 252 247 / 0.95), transparent 52%), radial-gradient(ellipse 55% 40% at 0% 100%, rgb(236 233 224 / 0.55), transparent 50%), radial-gradient(ellipse 45% 45% at 100% 60%, rgb(232 236 229 / 0.4), transparent 48%)',
@@ -130,6 +132,7 @@ export const DARK_COLORS: Record<keyof typeof TOKENS.color, string> = {
   sheen:         'linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0) 42%)',
   sageWash:      'rgba(154,171,151,0.13)',
   warnWash:      'rgba(216,176,106,0.13)',
+  tabBack:       '#2a2926',
   // Site --page-glow (dark): faint warm halos on charcoal.
   glow:          'radial-gradient(ellipse 100% 55% at 50% -15%, rgb(45 44 40 / 0.9), transparent 52%), radial-gradient(ellipse 55% 40% at 0% 100%, rgb(55 52 46 / 0.45), transparent 50%), radial-gradient(ellipse 45% 45% at 100% 60%, rgb(48 52 46 / 0.35), transparent 48%)',
   dotOpacity:    '0.46',               // site keeps the .page-grid-overlay layer opacity in both themes
@@ -151,6 +154,22 @@ export const SERIES = {
   otherDark:  '#524e47',
 } as const;
 
+// What the money built: shipped, in flight and exploring. Shipped and in
+// flight are two steps of one sage (work on its way to done), exploring is
+// the brand clay; main & unplaced is the stripe texture unattributed spend
+// already wears, so it never needs a fourth hue. An outcome with no spend
+// drops out of the bar, so every pair is checked. Light: every pair at
+// least OKLab dE 22.9 apart under normal vision and 10.6 under simulated
+// protan and deutan. Dark: 18.6 and 7.7. The dark lightness band leaves no
+// room for more at these hues, and under 8 a palette needs secondary
+// encoding: the bar has gaps and a named, swatched label for each segment.
+// In flight sits under 3:1 on the card in both modes, for the same reason
+// labelled. tests/series-palette.test.ts reruns the checks.
+export const OUTCOME = {
+  light: { shipped: '#23602c', inFlight: '#89c88e', exploring: '#b36e46' },
+  dark:  { shipped: '#69ae78', inFlight: '#2b703e', exploring: '#c57133' },
+} as const;
+
 // Map a token camelCase key to its CSS custom-property name.
 // paper -> --color-paper, hoverBgStrong -> --color-hover-bg-strong.
 function cssVarName(key: string): string {
@@ -163,6 +182,7 @@ function colorVars(source: Record<string, string>, mode: 'light' | 'dark'): stri
     ...Object.entries(source).map(([k, v]) => `    ${cssVarName(k)}: ${v};`),
     ...series.map((hex, i) => `    --series-${i + 1}: ${hex};`),
     `    --series-other: ${mode === 'light' ? SERIES.otherLight : SERIES.otherDark};`,
+    ...Object.entries(OUTCOME[mode]).map(([k, v]) => `    ${cssVarName(k).replace('--color-', '--outcome-')}: ${v};`),
   ].join('\n');
 }
 

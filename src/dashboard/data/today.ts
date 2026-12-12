@@ -42,6 +42,9 @@ export type TodayVM = {
   anomalies: OverviewVM['anomalies'];
   hourly: { hour: number; usd: number; projects: { name: string; usd: number; color: string }[] }[];
   projectFeatureMix: OverviewVM['projectFeatureMix'];
+  /** Project hues from the 30-day ranking, so a project wears one colour
+   *  everywhere on the page. */
+  projectColors: Record<string, string>;
   shipped: {
     prCount: number;
     /** Of prCount: merged today (the rest are open). */
@@ -248,6 +251,7 @@ export function buildTodayVM(
     anomalies: overview.anomalies,
     hourly,
     projectFeatureMix: overview.projectFeatureMix,
+    projectColors: colorRef,
     shipped,
   };
 }

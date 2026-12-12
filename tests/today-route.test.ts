@@ -10,7 +10,7 @@ import { runMigrations } from '../src/db/migrations.js';
 import { _setDbForTest } from '../src/db/db.js';
 import { _setSettingsDirForTest } from '../src/lib/settings.js';
 import { resetConfigCache } from '../src/lib/config.js';
-import { seedDemoLedger } from '../src/demo/ledger.js';
+import { DEMO_HIDDEN_PATTERN, seedDemoLedger } from '../src/demo/ledger.js';
 import { buildServer } from '../src/dashboard/server.js';
 
 const require = createRequire(import.meta.url);
@@ -26,6 +26,7 @@ before(() => {
   dir = mkdtempSync(join(tmpdir(), 'tt-today-route-'));
   _setSettingsDirForTest(dir);
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ monthlyBudgetUsd: 600 }));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hiddenProjects: [DEMO_HIDDEN_PATTERN] }));
   process.env.TOKENTRAIL_CONFIG = join(dir, 'config.json');
   resetConfigCache();
   const db = new Database(':memory:');
@@ -56,7 +57,7 @@ describe('GET / (Today)', () => {
     const res = await app.inject({ url: '/' });
     assert.equal(res.statusCode, 200);
     const page = res.body;
-    const order = ['<div class="mast">', '<section class="figs"', '<section class="card trail-card"', "Today's burn paths"];
+    const order = ['<div class="mast">', '<section class="figs"', '<section class="card trail-card"', '<section class="built" id="built"'];
     const at = order.map((s) => page.indexOf(s));
     assert.ok(at.every((i) => i > 0), `missing: ${order.filter((_, i) => at[i]! < 0).join(', ')}`);
     assert.deepEqual([...at].sort((a, b) => a - b), at, 'in that order');
@@ -69,6 +70,33 @@ describe('GET / (Today)', () => {
     // The demo has a usual weekday to draw: it never takes the day off on today's
     // weekday, so the band (drawn when a usual day reaches $1) is always there.
     assert.match(page, /<span class="lg-band"><\/span>a usual \w+day \(middle half of the last 8\)/);
+  });
+
+  test('What it built places the same dollars the masthead counts', async () => {
+    const page = (await app.inject({ url: '/' })).body;
+    const head = /<h1>(\$[\d,.]+) so far today/.exec(page)?.[1];
+    const aside = /<span class="built-aside">(\$[\d,.]+) today, every dollar placed<\/span>/.exec(page)?.[1];
+    assert.ok(head && aside, 'both figures drawn');
+    assert.equal(aside, head);
+    assert.match(page, /<a class="ftab" href="\?by=features#built" aria-current="page">Features/);
+    // The hidden project spends today too, and stays off every tab.
+    const built = page.slice(page.indexOf('<section class="built"'), page.indexOf('</section>', page.indexOf('class="fsheet"')));
+    assert.doesNotMatch(built, /garden|[Pp]lanner/);
+    const projects = (await app.inject({ url: '/?by=projects' })).body;
+    assert.doesNotMatch(projects.slice(projects.indexOf('<section class="built"')), /secret-garden/);
+  });
+
+  test('?by= opens that cut; a bad one falls back to Features', async () => {
+    const models = (await app.inject({ url: '/?by=models' })).body;
+    assert.match(models, /href="\?by=models#built" aria-current="page">Models/);
+    assert.match(models, /<th scope="col">Model<\/th>/);
+    assert.match(models, /<code class="b-model">claude-/);
+    const kinds = (await app.inject({ url: '/?by=kinds' })).body;
+    assert.match(kinds, /<div class="b-kind">Cache reads/);
+    const bad = (await app.inject({ url: '/?by=%3Cscript%3E' })).body;
+    assert.match(bad, /href="\?by=features#built" aria-current="page">Features/);
+    // The value is matched against the four tabs, never echoed.
+    assert.doesNotMatch(bad, /by=<script|by=%3Cscript|by=&lt;script/i);
   });
 
   test('the figures carry the budget and both plan limits', async () => {

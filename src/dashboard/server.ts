@@ -16,6 +16,7 @@ import { renderFeature } from './render/feature.js';
 import { buildProjectDetail } from './data/project.js';
 import { buildRunning, observeCacheReport, type CacheReport } from './data/running.js';
 import { buildRailFindings, prCosts } from './data/today-rail.js';
+import { buildWhatItBuilt } from './data/what-it-built.js';
 import { renderRunning } from './render/running.js';
 import { buildSessionTrail } from './data/session-trail.js';
 import { renderSessionTrail } from './render/session-trail.js';
@@ -32,6 +33,7 @@ import { buildStatusline } from './data/statusline.js';
 import type { LimitsWithForecast } from '../services/limit-forecast.js';
 import { buildTodayVM } from './data/today.js';
 import { renderToday } from './render/today.js';
+import { builtTab } from './render/what-it-built.js';
 import { renderTrailMap } from './render/trail-map.js';
 import { weekLook } from './data/first-look.js';
 import { freshenIfStale, freshnessReadings } from './freshen.js';
@@ -370,6 +372,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       trail: buildDayTrail(db, { now, hidden }),
       figures: buildTodayFigures(db, { now, hidden, budget, limits }),
       now,
+      built: { built: buildWhatItBuilt(db, { now, hidden }), by: builtTab(q?.by) },
       rail: {
         running: runningHtml(),
         findings: buildRailFindings(db, { hidden, now, muted: mutedAnomalyKinds() }),

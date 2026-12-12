@@ -18,6 +18,22 @@ const head: TodayHead = {
     weekly: null,
     session: null,
   },
+  built: {
+    by: 'features',
+    built: {
+      totalUsd: 28,
+      flow: [
+        { outcome: 'shipped', usd: 0, count: 0, gitMerges: 0 },
+        { outcome: 'in-flight', usd: 20, count: 1, gitMerges: 0 },
+        { outcome: 'exploring', usd: 8, count: 1, gitMerges: 0 },
+        { outcome: 'main', usd: 0, count: 0, gitMerges: 0 },
+      ],
+      features: [],
+      projects: [],
+      models: [],
+      kinds: { rows: [], unsplitUsd: 0 },
+    },
+  },
   rail: { running: '', findings: { items: [], active: 0, fresh: 0 }, costs: new Map() },
 };
 
@@ -58,8 +74,8 @@ describe('renderProjectRows', () => {
   });
 });
 
-describe('renderToday project rows', () => {
-  test('Today page uses the shared grammar (drift tripwire)', () => {
+describe('renderToday', () => {
+  test('What it built takes the place of the burn paths', () => {
     const vm: TodayVM = {
       todayUsd: 28,
       yesterdayUsd: 25,
@@ -70,12 +86,15 @@ describe('renderToday project rows', () => {
       anomalies: [],
       hourly: [],
       projectFeatureMix: [],
+      projectColors: {},
       shipped: { prCount: 0, commitCount: 0, items: [] },
     };
     const html = renderToday(vm, head);
-    for (const cls of ['rank', 'swatch', 'name-col', 'amt-col', 'subbar']) {
-      assert.match(html, new RegExp(`class="${cls}`), `Today drifted: missing .${cls}`);
-    }
+    assert.match(html, /<section class="built" id="built"/);
+    assert.doesNotMatch(html, /Today's burn paths|class="project-row"|id="burn-paths-data"/);
+    // After the trail, before the sessions.
+    const at = (s: string) => html.indexOf(s);
+    assert.ok(at('trail-card') < at('id="built"') && at('id="built"') < at('Sessions today'));
   });
 
   test('renders the hour bars, sessions, and shipped modules', () => {
@@ -88,6 +107,7 @@ describe('renderToday project rows', () => {
         projects: hour === 9 ? [{ name: 'Research', usd: 5, color: '#8b6f47' }] : []
       })),
       projectFeatureMix: [{ projectKey: 'research', features: [{ key: 'f', name: 'F', color: '#8b6f47', totalUsd: 17 }] }],
+      projectColors: {},
       sessions: [{
         sessionId: 's1', title: 'deep research', projectName: 'Research',
         featureKey: 'research', startedAt: '09:02', endedAt: '10:14', usd: 11,
@@ -118,9 +138,7 @@ describe('renderToday project rows', () => {
     assert.match(html, /href="\/receipt\/pr\?repo=acme%2Flanterns&amp;n=88"><b>#88 Today page redesign<\/b>/);
     assert.match(html, /≈ \$38\.10/);
     assert.match(html, /lanterns · merged 10:40 · <span class="hv"[^>]*>joined by session, list price on the day/);
-    assert.match(html, /id="burn-paths-data"/);
     assert.match(html, /id="hour-burn-data"/);
-    assert.match(html, /"projectKey":"research"/);
     assert.match(html, /"hour":9/);
     assert.doesNotMatch(html, /"hour":3/);            // zero hours excluded from payload
     assert.match(html, /class="hour-bar" data-hour="9"/);
@@ -136,6 +154,7 @@ describe('renderToday project rows', () => {
       topProjects: [item], anomalies: [],
       hourly: Array.from({ length: 24 }, (_, hour) => ({ hour, usd: 0, projects: [] })),
       projectFeatureMix: [],
+      projectColors: {},
       sessions: [],
       shipped: { prCount: 0, commitCount: 0, items: [] },
     };

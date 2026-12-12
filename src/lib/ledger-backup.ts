@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type DatabaseType from 'better-sqlite3';
 import { compareVersions } from './version.js';
@@ -34,6 +34,36 @@ export type BackupRecord = {
 
 const BACKUP_NAME = /^tracker\.before-.+\.db$/;
 const TMP_NAME = /^tracker\.before-.+\.db\.tmp-\d+$/;
+
+/** A file this module writes in backups/: a copy, or one still being written. */
+export function isLedgerBackupName(name: string): boolean {
+  return BACKUP_NAME.test(name) || TMP_NAME.test(name);
+}
+
+// backups/ tells git to leave it alone, so a ledger kept in a git checkout (a
+// dev checkout's data/, a dotfiles repo) never has a copy staged by `git add
+// -A`: each copy holds every call and prompt in the ledger. It's written when
+// a copy is made and backups/ has no .gitignore yet, never over one that's
+// there, and not into a folder that holds anyone else's files.
+export const BACKUPS_GITIGNORE = '# Copies of the Tokentrail ledger, made before each upgrade. Never commit them.\n*\n';
+
+/** True for the .gitignore this module writes into backups/. */
+export function isBackupsGitignore(path: string): boolean {
+  try {
+    return basename(path) === '.gitignore' && readFileSync(path, 'utf8') === BACKUPS_GITIGNORE;
+  } catch {
+    return false;
+  }
+}
+
+function keepOutOfGit(dir: string): void {
+  try {
+    if (readdirSync(dir).some((n) => !isLedgerBackupName(n) && n !== '.DS_Store' && n !== '.gitignore')) return;
+    writeFileSync(join(dir, '.gitignore'), BACKUPS_GITIGNORE, { flag: 'wx' });
+  } catch {
+    // There already, or it can't be written: the copy still goes ahead.
+  }
+}
 
 export function backupDir(ledgerPath: string): string {
   return join(dirname(ledgerPath), BACKUP_DIR);
@@ -97,6 +127,7 @@ export function backupBeforeUpgrade(
   const started = performance.now();
   try {
     mkdirSync(backupDir(ledgerPath), { recursive: true });
+    keepOutOfGit(backupDir(ledgerPath));
     rmSync(tmp, { force: true });
     // Wait out another process's write, as the migrations will.
     db.pragma('busy_timeout = 5000');

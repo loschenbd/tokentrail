@@ -61,7 +61,8 @@ function page(over: Partial<ProjectDetailVM> = {}, view: Partial<Omit<ProjectPag
 const finding = (over: Partial<RailFinding> = {}): RailFinding => ({
   id: 1,
   kind: 'spike_day',
-  reason: 'atlas spent more than usual on Jun 16',
+  title: 'atlas spent more than usual on Jun 16',
+  detail: '',
   extraUsd: null,
   multiplier: 4,
   fix: null,

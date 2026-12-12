@@ -6,7 +6,9 @@ import { findPlan, planFit } from '../src/services/plan-fit.js';
 import { normalizePlans } from '../src/lib/config.js';
 import { DEFAULT_PLANS } from '../config/plans.js';
 import { renderPlanFit } from '../src/commands/plan.js';
-import { renderMeter, renderPlanFitCard } from '../src/dashboard/render/meter.js';
+import { renderPlanFitCard } from '../src/dashboard/render/meter.js';
+import { renderLimits } from '../src/dashboard/render/limits.js';
+import { buildLimitsPage } from '../src/dashboard/data/limits-page.js';
 import { meterAudit } from '../src/services/meter-audit.js';
 
 const NOW = Date.parse('2026-12-09T12:00:00Z');
@@ -140,14 +142,15 @@ describe('plan-fit output', () => {
     assert.match(text, /- Plan limits are unpublished/);
   });
 
-  test('the dashboard card escapes what it prints and leads the meter page', () => {
+  test('the dashboard card escapes what it prints and comes before the meter audit on Limits', () => {
     const db = seed({ plan: '<b>Odd</b>', weeks: [40, 50, 60] });
     const f = planFit(db, { now: NOW, plans: DEFAULT_PLANS, configuredPlan: null });
     const card = renderPlanFitCard(f);
     assert.equal(card.includes('<b>Odd</b>'), false);
     assert.match(card, /&lt;b&gt;Odd&lt;\/b&gt;/);
-    const page = renderMeter(meterAudit(db, { now: NOW }), f);
-    assert.ok(page.indexOf('Plan fit') < page.indexOf('Meter audit'));
-    assert.match(renderMeter(meterAudit(seed({ weeks: [] }), { now: NOW }), f), /Plan fit/);
+    const vm = buildLimitsPage({ now: new Date(NOW) });
+    const page = renderLimits(vm, { planFit: f, audit: meterAudit(db, { now: NOW }) });
+    assert.ok(page.indexOf('id="fit-h">Plan fit') < page.indexOf('id="audit-h">Meter audit'));
+    assert.match(renderLimits(vm, { planFit: f, audit: meterAudit(seed({ weeks: [] }), { now: NOW }) }), /Plan fit/);
   });
 });

@@ -6,6 +6,9 @@ import { rebuildCalls } from './context-costs.js';
 import { retryLoops } from './retry-loops.js';
 import { meterAudit } from './meter-audit.js';
 
+/** app_meta key: when persistAnomalies last ran (ISO). */
+export const FINDINGS_CHECKED_KEY = 'findings_checked_at';
+
 // Pull the inputs detectAnomalies needs from feature_rollups + sessions, run
 // detection, and record the result in the anomalies table (persistAnomalies).
 export function computeAndPersistAnomalies(db: DatabaseType.Database, now: Date = new Date()): {
@@ -116,6 +119,10 @@ export function persistAnomalies(
     }
     const keepFrom = new Date(opts.now.getTime() - SETTLED_KEEP_DAYS * 86_400_000).toISOString();
     db.prepare(`DELETE FROM anomalies WHERE resolved_at IS NOT NULL AND resolved_at < ? AND dismissed_at IS NULL`).run(keepFrom);
+    // When the checks last ran, so the Findings page's "calm" can't mean "not running".
+    db.prepare(
+      `INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+    ).run(FINDINGS_CHECKED_KEY, now);
   });
   tx();
 
@@ -205,7 +212,7 @@ function buildAnomalyInput(db: DatabaseType.Database, now: Date): AnomalyInput {
       hasOverride: s.hasOverride === 1,
     })),
     labeledWorkUnitBranches,
-    agentRuns: agentRuns(db, new Date(now.getTime() - 30 * 86_400_000).toISOString()),
+    agentRuns: agentRuns(db, new Date(now.getTime() - ANOMALY.runawayAgent.windowDays * 86_400_000).toISOString()),
     meter: meterComparison(db),
     rebuilds: rebuildCalls(db, { since: new Date(now.getTime() - ANOMALY.cacheRebuild.windowDays * 86_400_000), now }),
     retryLoops: retryLoops(db, { since: new Date(now.getTime() - ANOMALY.retryLoop.windowDays * 86_400_000), now }),

@@ -27,7 +27,8 @@ import { renderSessionTrail } from './render/session-trail.js';
 import { projectTab, renderProject } from './render/project.js';
 import { buildWorthALook } from './data/worth-a-look.js';
 import { renderWorthALook } from './render/worth-a-look.js';
-import { renderMeter } from './render/meter.js';
+import { renderLimits } from './render/limits.js';
+import { buildLimitsPage } from './data/limits-page.js';
 import { meterAudit } from '../services/meter-audit.js';
 import { planFit } from '../services/plan-fit.js';
 import { buildToday, type TodayPayload } from './data/api.js';
@@ -509,17 +510,25 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const showDismissed = parseShowDismissed(req.query);
     const vm = buildWorthALook(getDb(), { showDismissed, hidden: hiddenProjectPatterns(), muted: mutedAnomalyKinds() });
     reply.type('text/html; charset=utf-8');
-    return shell(
-      { title: 'Findings · Tokentrail', activeTab: 'findings', days: opts.defaultDays, showDismissed },
-      renderWorthALook(vm)
+    // The trail's own health heads the page when something's wrong; the
+    // header's dot links here.
+    const trail = health();
+    return renderShell(
+      { title: 'Findings · Tokentrail', activeTab: 'findings', days: opts.defaultDays, health: trail },
+      renderWorthALook(vm, { health: trail })
     );
   });
 
   app.get('/limits', async (_req, reply) => {
+    const db = getDb();
+    const cfg = getConfig();
+    const budget = buildBudget(db, { budgetUsd: cfg.monthlyBudgetUsd, cycleStartDay: cfg.budgetCycleStartDay, sourceBudgets: cfg.sourceBudgets });
+    const limits = opts.limits ? await opts.limits().catch(() => null) : null;
+    const vm = buildLimitsPage({ now: new Date(), limits, budget });
     reply.type('text/html; charset=utf-8');
     return shell(
       { title: 'Limits · Tokentrail', activeTab: 'limits', days: opts.defaultDays },
-      renderMeter(meterAudit(getDb()), planFit(getDb()))
+      renderLimits(vm, { planFit: planFit(db), audit: meterAudit(db) })
     );
   });
 

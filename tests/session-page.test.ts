@@ -412,12 +412,13 @@ describe('GET /session/:id', () => {
         `INSERT INTO anomalies (kind, date, session_id, amount, baseline, multiplier, reason, severity, first_seen_at, last_seen_at)
          VALUES ('cache_rebuild', '2026-12-01', ?, 2, 1, 2, ?, 'medium', ?, ?)`
       );
-      add.run('s-page', 'This session rebuilt its cache after a pause', iso(T0), iso(T0));
-      add.run('s-other-0', 'Another session’s finding', iso(T0), iso(T0));
+      const mine = add.run('s-page', 'This session rebuilt its cache after a pause', iso(T0), iso(T0)).lastInsertRowid;
+      const theirs = add.run('s-other-0', 'Another session’s finding', iso(T0), iso(T0)).lastInsertRowid;
       const body = (await app.inject({ url: '/session/s-page' })).body;
       assert.match(body, /<h2 class="label" id="find-h">Worth a look here<\/h2>/);
-      assert.match(body, /This session rebuilt its cache after a pause/);
-      assert.doesNotMatch(body, /Another session’s finding/);
+      // Shown by its title, as everywhere findings are listed.
+      assert.match(body, new RegExp(`data-anomaly-id="${mine}"[^]*?The cache was re-written instead of read`));
+      assert.doesNotMatch(body, new RegExp(`data-anomaly-id="${theirs}"`));
       assert.doesNotMatch(body, /Open the session/);
       // A session with none shows no findings card at all.
       assert.doesNotMatch((await app.inject({ url: '/session/s-bare' })).body, /id="find-h"/);

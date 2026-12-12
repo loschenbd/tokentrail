@@ -140,6 +140,9 @@ describe('runaway agents', () => {
     near(a!.extra_usd!, 40 - a!.baseline);
     near(a!.impact_usd, a!.extra_usd!);
     assert.match(a!.reason, /above a typical big run/);
+    // The Findings page names the run from its evidence.
+    assert.equal(a!.evidence!.agentType, 'general-purpose');
+    assert.equal(a!.evidence!.description, 'task');
   });
 });
 
@@ -170,6 +173,15 @@ describe('persistAnomalies: the lifecycle', () => {
     assert.equal(r!.last_seen_at, t(1).toISOString());
     assert.equal(r!.amount, 90);
     assert.equal(r!.severity, 'high');
+  });
+
+  test('records when the checks ran, found something or not, so "calm" can be told from "not running"', () => {
+    const checked = () => buildWorthALook(db, { showDismissed: false }).checkedAt;
+    assert.equal(checked(), null);
+    persist([det()], 0);
+    assert.equal(checked(), t(0).toISOString());
+    persist([], 2);
+    assert.equal(checked(), t(2).toISOString());
   });
 
   test('settles when no longer detected, and reopens when it returns', () => {

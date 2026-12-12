@@ -27,7 +27,6 @@ export type ShellOptions = {
   days: number;          // current time-window selection
   // Deeper pages: the trail from a main section down to this page.
   crumbs?: Crumb[];
-  showDismissed?: boolean;
   // Page-only scripts from /static, loaded after dashboard.js.
   scripts?: string[];
   // Whether the ledger is keeping up, shown in the header. Absent: no dot.
@@ -60,10 +59,12 @@ const ICONS: Record<NavKey | 'settings', SafeHtml> = {
 // links above what they change (render/spend.ts).
 const WINDOWED: ReadonlySet<ShellPage> = new Set<ShellPage>(['feature', 'project']);
 
-/** The header's trail-health readout: a dot, and its words beside it on wider screens. */
+/** The header's trail-health readout: a dot, and its words beside it on wider
+ *  screens. It opens Findings, where anything wrong is listed first. */
 function healthBadge(health: TrailHealth | null | undefined): SafeHtml | null {
   if (!health) return null;
-  return html`<span class="trail-health" data-state="${health.state}" role="status" title="${health.detail ?? health.label}"><span class="health-dot" aria-hidden="true"></span><span class="health-label">${health.label}</span></span>`;
+  const href = (health.issues?.length ?? 0) > 0 ? '/findings#trail-health' : '/findings';
+  return html`<a class="trail-health" href="${href}" data-state="${health.state}" title="${health.detail ?? health.label}" aria-label="Trail health: ${health.label}"><span class="health-dot" aria-hidden="true"></span><span class="health-label">${health.label}</span></a>`;
 }
 
 /** "atlas · Tokentrail" or "Tokentrail · Spend" → the page's own name. */
@@ -153,7 +154,7 @@ export function renderShell(opts: ShellOptions, body: string): string {
 <link rel="stylesheet" href="/static/uPlot.min.css">
 <link rel="stylesheet" href="/static/dashboard.css">
 </head>
-<body${raw(opts.showDismissed ? ' data-show-dismissed="1"' : '')}>
+<body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="header">
   <div class="header-left">

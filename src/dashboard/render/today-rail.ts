@@ -5,47 +5,13 @@ import { prKey } from '../data/feature-shipped.js';
 import { countInWords, notFetched, notRecorded } from './honest.js';
 import { prReceiptHref, usd } from './receipt.js';
 import { escapeHtml } from './shell.js';
+import { findingValue, glyphOf, setAsideButtons } from './finding-row.js';
+import { openText } from '../lib/finding-words.js';
 
 // Today's right-hand rail, under Running now: the findings worth a look and
 // what shipped today, each PR with what it cost to make.
 
-/** A mark per kind of finding, so a list of them scans by shape. */
-const GLYPH: Record<string, string> = {
-  cache_rebuild: '↻',
-  retry_loop: '⟲',
-  runaway_agent: '⤒',
-  spike_day: '▴',
-  burning_feature: '▴',
-  hot_session: '▴',
-  meter_drift: '≈',
-  run_out: '◔',
-  use_it_or_lose_it: '◔',
-  reset: '↺',
-};
-
-/** Where a finding's "Open" goes, said plainly. */
-function openText(href: string, sessions: number): string {
-  if (href.startsWith('/feature/')) return 'Open the feature';
-  if (href.startsWith('/session/')) return sessions > 1 ? `Open the costliest of ${sessions} sessions` : 'Open the session';
-  if (href === '/limits') return 'Open limits';
-  return 'Open';
-}
-
-/** Past this a multiplier means "nothing to compare with" (a feature new this
- *  week is stored as 9999×), not a real ratio; the reason already says so. */
-export const NO_BASELINE_MULT = 999;
-
-/** The figure beside a finding: what a fix would have saved, or how far
- *  past the usual it ran. Nothing when it has neither. */
-export function findingValue(f: RailFinding): string {
-  if (f.extraUsd !== null && f.extraUsd > 0) {
-    return `<span class="v num" title="Estimated: what a mechanical fix would have saved">${usd(f.extraUsd)}</span>`;
-  }
-  if (f.multiplier > 1 && f.multiplier < NO_BASELINE_MULT) {
-    return `<span class="v num" title="Against the usual">${f.multiplier.toFixed(1)}×</span>`;
-  }
-  return '';
-}
+export { findingValue } from './finding-row.js';
 
 /**
  * The findings card. On a session's page (`sessionId`) it is headed "Worth a
@@ -66,9 +32,10 @@ export function renderRailFindings(f: RailFindings, opts: { here?: string } = {}
         .map((a) => {
           const open = a.href && a.href !== here ? `<a href="${escapeHtml(a.href)}">${openText(a.href, a.sessions)}</a>` : '';
           return `<div class="find" data-anomaly-id="${a.id}">
-        <span class="g" aria-hidden="true">${GLYPH[a.kind] ?? '◇'}</span><span class="t">${escapeHtml(a.reason)}</span>${findingValue(a)}
+        <span class="g" aria-hidden="true">${glyphOf(a.kind)}</span><span class="t">${escapeHtml(a.title)}</span>${findingValue(a)}
+        ${a.detail ? `<span class="d">${escapeHtml(a.detail)}</span>` : ''}
         ${a.fix ? `<span class="d">${escapeHtml(a.fix)}</span>` : ''}
-        <span class="acts">${open}<span class="acts-set"><button type="button" class="anomaly-action" data-action="snooze" title="Hide it for 7 days; it comes back on its own">Snooze a week</button><button type="button" class="anomaly-action" data-action="dismiss">Dismiss</button></span></span>
+        <span class="acts">${open}<span class="acts-set">${setAsideButtons()}</span></span>
       </div>`;
         })
         .join('');

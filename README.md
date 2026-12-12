@@ -513,10 +513,10 @@ tokentrail welcome     # That first run again.
 tokentrail setup       # Each change to this Mac, one at a time: what it writes, why, and the undo.
 tokentrail init        # Every set-up step at once: daemon, Claude skills, hook, menu-bar app.
 tokentrail uninstall   # Undo everything set up on this Mac; its data goes to the Trash (--dry-run, --keep-data).
-tokentrail doctor      # Check the install (will `brew upgrade` update Tokentrail?) and trail health.
+tokentrail doctor      # Check the install (will `brew upgrade` update Tokentrail?), trail health, and that the menu-bar app runs.
                        # --network lists every host Tokentrail can contact, and which are on.
 tokentrail smoke       # Check this install end to end on made-up data in a temporary folder.
-tokentrail footprint   # Measure the daemon's CPU and memory on made-up data against its budget.
+tokentrail footprint   # Measure the daemon's CPU and memory on made-up data against its budget (--app: the menu-bar app's too).
 tokentrail network     # Turn a network switch on or off: offline, claude-limits, rates, cursor-cloud.
 tokentrail ingest      # Load new usage events into the local ledger.
 tokentrail cursor      # Track Cursor AI usage (local lines, plus cloud account spend when it's on).
@@ -1165,8 +1165,11 @@ under another name, list that name in `TOKENTRAIL_ALLOWED_HOSTS`
 
 Upgrades reach every account. After `brew upgrade` (run from any account),
 each account's daemon restarts onto the new version within a minute and
-replaces that account's copy of the menu-bar app. An account that's logged
-out catches up at its next login.
+replaces that account's copy of the menu-bar app. If the app was running, the
+daemon opens the new copy and checks that it started. If it didn't, the
+daemon's log says so, and `tokentrail doctor` shows the app as not running,
+with the command that opens it. An account that's logged out catches up at
+its next login.
 
 Since an upgrade reaches everyone within a minute, a release reaches the tap
 only after it passes on a clean Mac: the tests, the formula's install steps,
@@ -1176,7 +1179,7 @@ into an empty ledger and checks they give back exactly the calls, sessions
 and cost they were written from. Then it runs the rollup, asks the dashboard
 for Today, times a real statusline run (the limit is a second), and checks
 the app is the same version and passes its own self-test. Last, `tokentrail
-footprint` holds the daemon to its [budget](#footprint). Run the smoke
+footprint --app` holds the daemon and the app to their [budget](#footprint). Run the smoke
 yourself after an upgrade:
 
 ```bash
@@ -1282,6 +1285,32 @@ A ledger with years of history holds more in memory than the demo's.
 `tokentrail doctor` shows your own daemon's figures under Footprint: its memory
 now and its CPU over the last ten minutes, its rollups included. The daemon
 adds them to `status.json` as `footprint`.
+
+The menu-bar app has its own lines in the budget, measured on the release
+gate's macOS runner:
+
+| | Limit | Measured |
+|---|---|---|
+| CPU, after its panel has opened and closed five times | 0.5% of one core | 0.18% |
+| Memory | 150 MB | 90 MB at most, 85 MB at the end |
+| Asking for Today | once a minute, plus once at launch, once per opening, and one spare | 9 times in five minutes, of 11 allowed |
+
+`tokentrail footprint --app` measures them, beside the idle daemon. It copies
+the app this install built, or the one you name, into the temporary folder and
+gives the copy its own bundle id. The copy's settings stay apart from your
+app's and are deleted afterwards, and the copy posts no notifications. It asks
+the idle daemon for Today through a proxy that counts each request. In its
+first two minutes it opens and closes its own panel five times, as you would.
+Its CPU is judged over the minutes after that, when nothing but the
+once-a-minute request should run. Its icon shows in the menu bar while it runs,
+and it needs at least three minutes. The release gate runs it on the app the
+formula builds. The app at 0.24.1 would fail the count: it added a timer each
+time its panel opened, so after a day of use it asked dozens of times a minute.
+
+```bash
+tokentrail footprint --app                          # the app this install built
+tokentrail footprint --app ~/Applications/Tokentrail.app
+```
 
 ### Reading the numbers
 

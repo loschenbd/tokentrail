@@ -1,8 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { envelope } from '../lib/output-format.js';
-import { runningVersion } from './self-update.js';
+import { currentUid } from '../lib/daemon-identity.js';
+import { compareVersions } from '../lib/version.js';
+import { APP_NAME, MENUBAR_LABEL } from './init.js';
+import { appProcessMatch, bundleVersion, runQuietly, runningVersion, type Runner } from './self-update.js';
 import { getDb } from '../db/db.js';
 import { isStale, readStatus, statusPath, type TrailStatus } from '../lib/status-file.js';
 import { asFootprintReading, footprintLines, type FootprintReading } from '../lib/footprint.js';
@@ -264,17 +268,67 @@ function brewLines(version: string, b: BrewTrust): string[] {
   }
 }
 
+// The last: is the menu-bar app running? The daemon replaces it after an
+// upgrade and reopens it. When that reopen fails, or the app was quit,
+// nothing else says so: the total just isn't in the menu bar.
+
+export type AppReading = {
+  app: string;
+  /** The LaunchAgent `tokentrail init` writes, which opens the app at login. */
+  agent: boolean;
+  bundle: boolean;
+  version: string | null;
+  running: boolean;
+};
+
+export type AppCheck = { status: CheckStatus; lines: string[]; result: AppReading };
+
+export function appCheck(r: AppReading, install: string | null, home: string = homedir()): AppCheck {
+  const shown = r.app.startsWith(`${home}/`) ? `~${r.app.slice(home.length)}` : r.app;
+  const check = (status: CheckStatus, lines: string[]): AppCheck => ({ status, lines, result: r });
+  if (!r.bundle) {
+    return r.agent
+      ? check('warn', [`  ! Its LaunchAgent is here, but ${shown} isn't.`, '    Fix: tokentrail init'])
+      : check('skip', ['  - Not installed for this account; `tokentrail init` installs it.']);
+  }
+  if (!r.running) {
+    return check('warn', ["  ! Not running. It may have been quit, or it didn't reopen after an update.", `    Fix: open ${shown}`]);
+  }
+  if (r.version && install && compareVersions(r.version, install) < 0) {
+    return check('warn', [`  ! Running version ${r.version}, but Tokentrail is ${install}.`, '    Fix: tokentrail init']);
+  }
+  return check('ok', [`  ✓ Running${r.version ? `, version ${r.version}` : ''}.`]);
+}
+
+/** This account's app on this Mac; null off macOS, where there is none. */
+export function checkApp(o: { home?: string; uid?: number | null; run?: Runner; platform?: NodeJS.Platform } = {}): AppReading | null {
+  if ((o.platform ?? process.platform) !== 'darwin') return null;
+  const home = o.home ?? homedir();
+  const app = join(home, 'Applications', APP_NAME);
+  const bundle = existsSync(app);
+  const uid = o.uid === undefined ? currentUid() : o.uid;
+  return {
+    app,
+    agent: existsSync(join(home, 'Library', 'LaunchAgents', `${MENUBAR_LABEL}.plist`)),
+    bundle,
+    version: bundle ? bundleVersion(app) : null,
+    running: bundle && (o.run ?? runQuietly)('/usr/bin/pgrep', appProcessMatch(app, uid)),
+  };
+}
+
 export function renderDoctor(r: {
   version: string; brew: BrewTrust; trail?: TrailCheck; upgrade?: UpgradeCheck | null;
   /** undefined: no daemon to ask (no fresh status file); null: it hasn't measured yet. */
   footprint?: FootprintReading | null;
+  app?: AppCheck | null;
 }): string {
   const trail = r.trail
     ? ['', `Trail health${r.trail.asOf !== null ? ` (as of ${clockOf(r.trail.asOf)})` : ''}`, ...r.trail.lines]
     : [];
   const upgrade = r.upgrade ? ['', 'Last upgrade', ...upgradeLines(r.upgrade)] : [];
   const footprint = r.footprint !== undefined ? ['', 'Footprint', ...footprintLines(r.footprint)] : [];
-  return ['Tokentrail doctor', '', `Install (Tokentrail ${r.version})`, ...brewLines(r.version, r.brew), ...trail, ...upgrade, ...footprint, ''].join('\n');
+  const app = r.app ? ['', 'Menu-bar app', ...r.app.lines] : [];
+  return ['Tokentrail doctor', '', `Install (Tokentrail ${r.version})`, ...brewLines(r.version, r.brew), ...trail, ...upgrade, ...footprint, ...app, ''].join('\n');
 }
 
 /** The daemon's own reading, from a status file it wrote lately; undefined when there's none. */
@@ -304,6 +358,8 @@ export function runDoctor(opts: { json?: boolean } = {}): void {
   const trail = checkTrail(Date.now());
   const upgrade = checkUpgrade();
   const footprint = checkFootprint(Date.now());
+  const reading = checkApp();
+  const app = reading ? appCheck(reading, runningVersion()) : null;
   if (opts.json) {
     const check: Record<string, unknown> = { id: 'brew-trust', status: brewCheckStatus(brew), result: brew };
     if (brew.kind === 'untrusted') check.fix = TRUST_FIX;
@@ -311,9 +367,10 @@ export function runDoctor(opts: { json?: boolean } = {}): void {
     const checks: Array<Record<string, unknown>> = [check, health];
     if (upgrade) checks.push({ id: 'upgrade', status: upgradeCheckStatus(upgrade), result: upgrade });
     if (footprint !== undefined) checks.push({ id: 'footprint', status: footprint ? 'ok' : 'skip', result: footprint });
+    if (app) checks.push({ id: 'menubar-app', status: app.status, result: app.result });
     console.log(JSON.stringify(envelope('doctor', { version, checks }), null, 2));
   } else {
-    process.stdout.write(renderDoctor({ version, brew, trail, upgrade, footprint }));
+    process.stdout.write(renderDoctor({ version, brew, trail, upgrade, footprint, app }));
   }
   process.exitCode = doctorExitCode(brew, trail);
 }

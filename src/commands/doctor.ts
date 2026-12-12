@@ -3,6 +3,10 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { envelope } from '../lib/output-format.js';
 import { runningVersion } from './self-update.js';
+import { getDb } from '../db/db.js';
+import { isStale, readStatus, statusPath, type TrailStatus } from '../lib/status-file.js';
+import { ledgerReadings } from '../lib/trail-readings.js';
+import { ledgerIssues, type TrailIssue } from '../dashboard/lib/trail-health.js';
 
 // `tokentrail doctor`: checks that something is set up the way Tokentrail
 // needs, and says how to fix it when it isn't.
@@ -123,7 +127,72 @@ export function brewCheckStatus(b: BrewTrust): CheckStatus {
   }
 }
 
-export const doctorExitCode = (b: BrewTrust): number => (brewCheckStatus(b) === 'fail' ? 1 : 0);
+export const doctorExitCode = (b: BrewTrust, trail?: TrailCheck): number =>
+  brewCheckStatus(b) === 'fail' || trail?.status === 'fail' ? 1 : 0;
+
+// The second check: what trail health says, as the daemon wrote it to
+// status.json (the same words the menu bar and the statusline show). With
+// no fresh file, the ledger still holds the GitHub, Notion and pricing
+// parts, so those are checked from it directly.
+
+export type TrailCheck = {
+  status: CheckStatus;
+  lines: string[];
+  /** When the status was written, for the heading; null without a fresh one. */
+  asOf: number | null;
+  result: {
+    file: string;
+    writtenAt: string | null;
+    stale: boolean;
+    state: TrailStatus['state'] | null;
+    issues: TrailIssue[];
+  };
+};
+
+const clockOf = (ms: number): string => {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+function issueLines(issues: TrailIssue[]): string[] {
+  return issues.flatMap((i) => [
+    `  ${i.level === 'bad' ? '✗' : '!'} ${i.label}. ${i.detail}`,
+    ...(i.fix ? [`    Fix: ${i.fix}`] : []),
+  ]);
+}
+
+/** `ledger` is what the ledger says is wrong, for when there is no fresh status; null when not read. */
+export function trailCheck(
+  input: { path: string; status: TrailStatus | null; ledger: TrailIssue[] | null },
+  now: number,
+): TrailCheck {
+  const { path, status } = input;
+  const result = (stale: boolean, issues: TrailIssue[]): TrailCheck['result'] => ({
+    file: path,
+    writtenAt: status?.writtenAt ?? null,
+    stale,
+    state: status && !stale ? status.state : null,
+    issues,
+  });
+  if (status && !isStale(status, now)) {
+    const issues = status.issues;
+    const lines = issues.length > 0 ? issueLines(issues) : [`  ✓ ${status.label}. ${status.detail ?? ''}`.trimEnd()];
+    const level = issues.some((i) => i.level === 'bad') ? 'fail' : issues.length > 0 ? 'warn' : 'ok';
+    return { status: level, lines, asOf: Date.parse(status.writtenAt), result: result(false, issues) };
+  }
+  const ledger = input.ledger ?? [];
+  const head = status
+    ? `  ? The daemon last wrote its status at ${clockOf(Date.parse(status.writtenAt))}; it may have stopped. ` +
+      'The menu-bar app starts it, or run `tokentrail dashboard`.'
+    : `  - No status file yet at ${path}: the daemon writes it once it runs (the menu-bar app starts it, or \`tokentrail dashboard\`).`;
+  const fromLedger = ledger.length > 0 ? ['  From the ledger:', ...issueLines(ledger)] : ['  From the ledger: nothing failing.'];
+  return {
+    status: status || ledger.length > 0 ? 'warn' : 'skip',
+    lines: [head, ...fromLedger],
+    asOf: null,
+    result: result(Boolean(status), ledger),
+  };
+}
 
 const TRUST_FIX = `brew trust --formula ${FORMULA}`;
 
@@ -151,19 +220,39 @@ function brewLines(version: string, b: BrewTrust): string[] {
   }
 }
 
-export function renderDoctor(r: { version: string; brew: BrewTrust }): string {
-  return ['Tokentrail doctor', '', `Install (Tokentrail ${r.version})`, ...brewLines(r.version, r.brew), ''].join('\n');
+export function renderDoctor(r: { version: string; brew: BrewTrust; trail?: TrailCheck }): string {
+  const trail = r.trail
+    ? ['', `Trail health${r.trail.asOf !== null ? ` (as of ${clockOf(r.trail.asOf)})` : ''}`, ...r.trail.lines]
+    : [];
+  return ['Tokentrail doctor', '', `Install (Tokentrail ${r.version})`, ...brewLines(r.version, r.brew), ...trail, ''].join('\n');
+}
+
+/** The trail check against this machine: the status file, and the ledger when it's missing or stale. */
+export function checkTrail(now: number): TrailCheck {
+  const path = statusPath();
+  const status = readStatus(path);
+  let ledger: TrailIssue[] | null = null;
+  if (!status || isStale(status, now)) {
+    try {
+      ledger = ledgerIssues(ledgerReadings(getDb(), now), now);
+    } catch {
+      ledger = null;
+    }
+  }
+  return trailCheck({ path, status, ledger }, now);
 }
 
 export function runDoctor(opts: { json?: boolean } = {}): void {
   const version = runningVersion() ?? 'unknown';
   const brew = checkBrewTrust();
+  const trail = checkTrail(Date.now());
   if (opts.json) {
     const check: Record<string, unknown> = { id: 'brew-trust', status: brewCheckStatus(brew), result: brew };
     if (brew.kind === 'untrusted') check.fix = TRUST_FIX;
-    console.log(JSON.stringify(envelope('doctor', { version, checks: [check] }), null, 2));
+    const health = { id: 'trail-health', status: trail.status, result: trail.result };
+    console.log(JSON.stringify(envelope('doctor', { version, checks: [check, health] }), null, 2));
   } else {
-    process.stdout.write(renderDoctor({ version, brew }));
+    process.stdout.write(renderDoctor({ version, brew, trail }));
   }
-  process.exitCode = doctorExitCode(brew);
+  process.exitCode = doctorExitCode(brew, trail);
 }

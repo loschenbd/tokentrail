@@ -61,13 +61,29 @@ export type RollupPagePayload = {
   type: 'Rollup' | 'Digest';
 };
 
+export type NotionServiceOptions = {
+  /** Told of each failed call. */
+  onError?: (err: unknown) => void;
+  /** The fetch the client uses; tests pass one. */
+  fetch?: typeof fetch;
+};
+
 export class NotionService {
   private readonly client: Client;
   private readonly databaseId: string;
+  private readonly onError: ((err: unknown) => void) | undefined;
+  private failures = 0;
 
-  constructor(token: string, databaseId: string) {
-    this.client = new Client({ auth: token });
+  constructor(token: string, databaseId: string, opts: NotionServiceOptions = {}) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    this.client = new Client({ auth: token, ...(opts.fetch ? { fetch: opts.fetch as any } : {}) });
     this.databaseId = databaseId;
+    this.onError = opts.onError;
+  }
+
+  private failed(err: unknown): void {
+    this.failures += 1;
+    this.onError?.(err);
   }
 
   async findExistingPage(featureKey: string, date: string): Promise<string | null> {
@@ -93,6 +109,7 @@ export class NotionService {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`  notion: lookup failed for ${featureKey}/${date}: ${msg}`);
+      this.failed(err);
       return null;
     }
   }
@@ -123,6 +140,7 @@ export class NotionService {
       console.warn(
         `  notion: upsert failed for ${payload.featureKey}/${payload.date}: ${msg}`
       );
+      this.failed(err);
       return null;
     }
   }
@@ -144,6 +162,7 @@ export class NotionService {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`  notion: digest lookup failed for ${weekStart}: ${msg}`);
+      this.failed(err);
       return null;
     }
   }
@@ -154,7 +173,11 @@ export class NotionService {
     body: NotionBlock[]
   ): Promise<string | null> {
     try {
+      const before = this.failures;
       const existing = await this.findDigestPage(weekStart);
+      // A lookup that failed can't say there's no page yet; creating one
+      // could leave two digests for the week.
+      if (this.failures > before) return null;
       const props: Record<string, unknown> = {
         [NOTION_PROPS.name]: { title: [{ type: 'text', text: { content: `Week of ${weekStart}` } }] },
         [NOTION_PROPS.date]: { date: { start: weekStart } },
@@ -178,6 +201,7 @@ export class NotionService {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`  notion: digest upsert failed for ${weekStart}: ${msg}`);
+      this.failed(err);
       return null;
     }
   }
@@ -224,6 +248,7 @@ export class NotionService {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`  notion: rebuild body failed for ${pageId}: ${msg}`);
+      this.failed(err);
       return false;
     }
   }

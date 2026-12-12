@@ -10,6 +10,8 @@ import { buildDigestBody, type DigestContext } from '../services/notion-digest.j
 import type { AnomalyKind } from '../../config/anomaly.js';
 import { chooseTopAnomaly, type DetectedAnomaly } from '../services/anomalies.js';
 import { dashboardBaseUrl } from '../lib/daemon-identity.js';
+import { recordNotionSync } from '../lib/enrichment-state.js';
+import { FailureTally, classifyNotionError, failureWords } from '../lib/lookup-failure.js';
 
 export type SyncOptions = {
   days?: number;
@@ -20,6 +22,8 @@ export type SyncOptions = {
   // per page. Use when adding the body feature for the first time or
   // after substantial data changes; not needed for routine syncs.
   rebuildBodies?: boolean;
+  /** The fetch the Notion client uses; tests pass one. */
+  fetch?: typeof fetch;
 };
 
 export type SyncSummary = {
@@ -92,11 +96,14 @@ export async function runSync(opts: SyncOptions = {}): Promise<SyncSummary> {
   }>;
 
   if (rows.length === 0) {
+    recordNotionSync(db, { at: new Date().toISOString(), pushed: 0, failure: null });
     console.log('Notion is already in step with the ledger. Nothing to sync.');
     return { scanned: 0, upserted: 0, skipped: 0 };
   }
 
-  const notion = new NotionService(token, databaseId);
+  // Each failed call is counted, so trail health can say the sync is failing.
+  const failures = new FailureTally(classifyNotionError);
+  const notion = new NotionService(token, databaseId, { onError: (err) => failures.note(err), fetch: opts.fetch });
   const markSynced = db.prepare(`
     UPDATE feature_rollups
     SET notion_page_id = @page_id,
@@ -185,7 +192,16 @@ export async function runSync(opts: SyncOptions = {}): Promise<SyncSummary> {
 
     let pageId = r.notion_page_id;
     if (!pageId) {
+      const before = failures.count;
       pageId = await notion.findExistingPage(r.feature_key, r.date);
+      // A lookup that failed can't say there's no page yet: creating one
+      // could leave two pages for the same day. Leave the row for next time.
+      if (failures.count > before) {
+        skipped++;
+        if (failures.stopped) break;
+        if (delayMs > 0) await sleep(delayMs);
+        continue;
+      }
     }
 
     // Build body context once per row — both the create path (children)
@@ -210,6 +226,7 @@ export async function runSync(opts: SyncOptions = {}): Promise<SyncSummary> {
     );
     if (!result) {
       skipped++;
+      if (failures.stopped) break;
       if (delayMs > 0) await sleep(delayMs);
       continue;
     }
@@ -242,6 +259,16 @@ export async function runSync(opts: SyncOptions = {}): Promise<SyncSummary> {
   const bodyNote = bodiesWritten > 0
     ? ` (${bodiesWritten} ${bodiesWritten === 1 ? 'body' : 'bodies'} written)`
     : '';
+  if (failures.stopped) {
+    const f = failures.summary(new Date().toISOString())!;
+    recordNotionSync(db, { at: f.at, pushed: upserted, failure: f });
+    const left = rows.length - upserted;
+    console.log(
+      `Notion sync stopped: ${failureWords('Notion', f)}. ` +
+        `${upserted} page${upserted === 1 ? '' : 's'} upserted; ${left} left for the next sync${bodyNote}.`
+    );
+    return { scanned: rows.length, upserted, skipped: left };
+  }
   console.log(
     `Notion sync complete: ${upserted} page${upserted === 1 ? '' : 's'} ` +
       `upserted, ${skipped} skipped${bodyNote}.`
@@ -252,6 +279,11 @@ export async function runSync(opts: SyncOptions = {}): Promise<SyncSummary> {
     console.log(`Weekly digest synced for week of ${digestResult.weekStart}.`);
   }
 
+  const failure = failures.summary(new Date().toISOString());
+  recordNotionSync(db, { at: new Date().toISOString(), pushed: upserted, failure });
+  if (failure) {
+    console.log(`${failure.calls} Notion call${failure.calls === 1 ? '' : 's'} failed: ${failureWords('Notion', failure)}.`);
+  }
   return { scanned: rows.length, upserted, skipped };
 }
 

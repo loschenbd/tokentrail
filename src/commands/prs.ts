@@ -7,7 +7,8 @@ import type { PrStanding } from '../lib/attribution.js';
 import { GitHubService, parseRepoOwnerName } from '../services/github.js';
 import { envelope, openDbFor, printCsv, printJson, round4, toCsv, type OutputFormat } from '../lib/output-format.js';
 import { matchSession, reportSessionMatchError } from './session-match.js';
-import { recordPrLookup } from '../lib/enrichment-state.js';
+import { readGithubHealth, readPrLookup, recordGithubHealth, recordPrLookup } from '../lib/enrichment-state.js';
+import { FailureTally, classifyGithubError, failureWords } from '../lib/lookup-failure.js';
 
 export type PrsBackfillOptions = {
   force?: boolean;
@@ -138,7 +139,15 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
   }
   const token = process.env.GITHUB_TOKEN;
   if (!token) {
-    recordPrLookup(getDb(), { at: new Date().toISOString(), token: false });
+    const db = getDb();
+    // Keep when a token was last seen, so trail health can tell a token that
+    // went missing from GitHub never being set up. A lookup recorded before
+    // this record existed counts as the last sighting.
+    const prev = readGithubHealth(db);
+    const lookup = readPrLookup(db);
+    const tokenSeenAt = prev ? prev.tokenSeenAt : lookup?.token ? lookup.at : null;
+    recordGithubHealth(db, { failure: null, tokenSeenAt });
+    recordPrLookup(db, { at: new Date().toISOString(), token: false });
     console.log(
       'GITHUB_TOKEN not set. Add it to .env to enrich sessions with PR data.'
     );
@@ -155,12 +164,15 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
   const deduped = findPrCandidateTuples(db, { force: opts.force });
 
   if (deduped.length === 0) {
-    recordPrLookup(db, { at: new Date().toISOString(), token: true });
+    const at = new Date().toISOString();
+    recordPrLookup(db, { at, token: true });
+    recordGithubHealth(db, { failure: null, tokenSeenAt: at });
     console.log('No session/repo/branch tuples need a PR lookup.');
     return;
   }
 
-  const gh = new GitHubService(token);
+  const failures = new FailureTally(classifyGithubError);
+  const gh = new GitHubService(token, { onError: (err) => failures.note(err) });
   const firstSeen = new Map(
     (db.prepare(`SELECT session_id, first_seen_at FROM sessions`).all() as Array<{
       session_id: string;
@@ -196,6 +208,9 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
       } else {
         const result = await gh.findPrByBranch(parsed.owner, parsed.repo, t.branch);
         apiCalls++;
+        // A refused token, a rate limit or no network: every call left would
+        // fail the same way.
+        if (failures.stopped) break;
         if (delayMs > 0) await sleep(delayMs);
         if (result) {
           pr = {
@@ -241,10 +256,23 @@ export async function backfillPrs(opts: PrsBackfillOptions = {}): Promise<void> 
     inserted++;
   }
 
-  recordPrLookup(db, { at: new Date().toISOString(), token: true });
+  const at = new Date().toISOString();
+  const failure = failures.summary(at);
+  recordGithubHealth(db, { failure, tokenSeenAt: at });
+  // Only a run where every lookup got an answer counts as a fresh lookup:
+  // otherwise pages would read a missed PR as "none merged".
+  if (!failure) recordPrLookup(db, { at, token: true });
+  if (failure?.stopped) {
+    console.log(
+      `PR lookups stopped: ${failureWords('GitHub', failure)}. ` +
+        `${inserted} session ↔ PR link${inserted === 1 ? '' : 's'} written before then.`
+    );
+    return;
+  }
   console.log(
     `PR backfill complete: ${inserted} session ↔ PR links written. ` +
-      `${prFound} unique PRs found across ${apiCalls} GitHub call${apiCalls === 1 ? '' : 's'}.`
+      `${prFound} unique PRs found across ${apiCalls} GitHub call${apiCalls === 1 ? '' : 's'}.` +
+      (failure ? ` ${failure.calls} failed: ${failureWords('GitHub', failure)}.` : '')
   );
 }
 

@@ -39,8 +39,8 @@ import { renderToday } from './render/today.js';
 import { builtTab } from './render/what-it-built.js';
 import { renderTrailMap } from './render/trail-map.js';
 import { weekLook } from './data/first-look.js';
-import { freshenIfStale, freshnessReadings } from './freshen.js';
-import { trailHealth, type TrailHealth } from './lib/trail-health.js';
+import { currentHealth, freshenIfStale } from './freshen.js';
+import type { TrailHealth } from './lib/trail-health.js';
 import { buildCall, buildPrReceipt, buildScopeReceipt, buildSessionReceipt, type ReceiptFilter } from './data/receipt.js';
 import { prReceiptHref, renderCallDetail, renderScopeReceipt, shortTitle } from './render/receipt.js';
 import { prTab, renderPrPage } from './render/pr.js';
@@ -191,7 +191,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   const spendCrumb = (days: number): Crumb => ({ label: 'Spend', href: `/spend${daysQuery(days)}` });
   // The header's trail-health dot. Without the live reads there is nothing
   // to report, so no dot (the demo passes its own).
-  const health = opts.health ?? (opts.freshen !== false ? () => trailHealth(freshnessReadings(), Date.now()) : () => null);
+  const health = opts.health ?? (opts.freshen !== false ? () => currentHealth(Date.now()) : () => null);
   const shell = (o: ShellOptions, body: string): string => renderShell({ ...o, health: health() }, body);
   // Old addresses (bookmarks, the menu-bar app) land on the page that
   // replaced them, query and all.

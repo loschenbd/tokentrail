@@ -152,7 +152,7 @@
 .trail-map .stat-val.red { color: var(--tm-red-bright); }
 .trail-map .stat-sub { display: block; font-size: var(--size-caption); color: var(--tm-ink-muted); margin-top: 1px; text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 /* At the 12px floor four stats don't fit a phone's width: two by two. */
-@media (max-width: 560px) {
+@media (max-width: 700px) {
   .trail-map .stats { grid-template-columns: repeat(2, 1fr); }
   .trail-map .stat:nth-child(2n) { border-right: none; }
   .trail-map .stat:nth-child(-n+2) { border-bottom: 1px dashed rgba(60,58,54,0.15); }

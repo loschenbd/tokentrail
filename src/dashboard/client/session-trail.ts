@@ -3,6 +3,7 @@
 // the pause that caused them, and lanes for subagents, Workflow runs, commits
 // and PRs. The server sends the compressed and the real x for every point, and
 // the corners ("knots") that map one onto the other.
+import { BREAKPOINTS } from '../tokens.js';
 import { escapeHtml } from '../ui/html.js';
 import { onPage } from './page.js';
 import type { SessionTrailPayload } from './payload-types.js';
@@ -25,7 +26,8 @@ function main(): (() => void) | void {
   let wall = false;   // false: compressed time; true: the real clock
   let u: uPlot | null = null;
   const MIN = 60000;
-  const HEIGHT = () => (window.innerWidth < 600 ? 180 : 230);
+  // Shorter on a phone, at the same width the page's layout changes.
+  const HEIGHT = () => (window.innerWidth <= BREAKPOINTS.phone ? 180 : 230);
 
   // Piecewise-linear maps between compressed ms and real epoch ms.
   function interp(v: number, from: 0 | 1, to: 0 | 1): number {

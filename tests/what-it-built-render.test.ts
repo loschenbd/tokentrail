@@ -170,15 +170,17 @@ describe('the sheets', () => {
     }
     assert.match(html, /<th scope="col" class="b-desk">Outcome<\/th>/);
     const css = readFileSync(new URL('../src/dashboard/static/dashboard.css', import.meta.url), 'utf8');
-    const phoneBlock = css.slice(css.lastIndexOf('@media (max-width: 600px)'));
+    // The phone block that holds the outcome pill (other phone blocks follow it).
+    const fromPhone = css.slice(css.lastIndexOf('@media (max-width: 700px)', css.indexOf('.b-desk { display: none; }')));
+    const phoneBlock = fromPhone.slice(0, fromPhone.indexOf('\n}\n'));
     assert.match(phoneBlock, /\.b-desk \{ display: none; \}/);
     assert.match(phoneBlock, /\.b-pill-phone \{ display: block;/);
-    assert.match(css, /@media \(min-width: 601px\) \{\s*\.b-pill-phone \{ display: none; \}/);
+    assert.match(css, /@media \(min-width: 701px\) \{\s*\.b-pill-phone \{ display: none; \}/);
   });
 
   test('a thin slice hides its in-place label without keeping its height', () => {
     const css = readFileSync(new URL('../src/dashboard/static/dashboard.css', import.meta.url), 'utf8');
-    assert.match(css, /@media \(min-width: 601px\) \{\s*\.flow-label\.is-small > \* \{ display: none; \}/);
+    assert.match(css, /@media \(min-width: 701px\) \{\s*\.flow-label\.is-small > \* \{ display: none; \}/);
     assert.doesNotMatch(css, /\.is-small > \* \{ visibility: hidden/);
   });
 

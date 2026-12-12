@@ -538,7 +538,7 @@ describe('the stylesheet', () => {
 
   test('on a phone the header drops its range and the name gets the width', () => {
     const blocks: string[] = [];
-    for (let i = css.indexOf('@media (max-width: 600px)'); i >= 0; i = css.indexOf('@media (max-width: 600px)', i + 1)) {
+    for (let i = css.indexOf('@media (max-width: 700px)'); i >= 0; i = css.indexOf('@media (max-width: 700px)', i + 1)) {
       let depth = 0;
       let j = css.indexOf('{', i);
       const start = j;

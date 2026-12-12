@@ -278,8 +278,12 @@ enum Api {
     }
 
     // Dashboard links carry a one-time ?tt= token; the daemon swaps it for a
-    // cookie so edits made in the browser are accepted as this user's.
-    static func link(_ url: URL) -> URL {
+    // cookie so edits made in the browser are accepted as this user's. The
+    // token goes in the query, ahead of any #fragment (/#jump), which the
+    // browser keeps across the daemon's redirect.
+    static func link(_ url: URL) -> URL { link(url, token: token) }
+
+    static func link(_ url: URL, token: String?) -> URL {
         guard let t = token, url.absoluteString.hasPrefix(base),
               var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "tt", value: t)]
@@ -1212,23 +1216,16 @@ struct PanelView: View {
         }
     }
 
-    // Open Tokentrail (⌘O), and a menu for the title, Settings and Quit.
+    // Open Tokentrail (⌘O); Jump to… (⌘K), which opens the dashboard with its
+    // search open (/#jump); and a menu for the title, Settings and Quit.
     private var footer: some View {
-        HStack(spacing: 8) {
-            Button { NSWorkspace.shared.open(Api.link("/")) } label: {
-                HStack {
-                    Text("Open Tokentrail")
-                    Spacer()
-                    Text("⌘O").foregroundStyle(.secondary)
-                }
-                .font(.system(size: 13))
-                .padding(.horizontal, 10)
-                .frame(minHeight: 30)
-                .background(RoundedRectangle(cornerRadius: 7).fill(palette.sageWash))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("o", modifiers: .command)
+        HStack(spacing: 6) {
+            // Its own width (an even split cuts "Open Tokentrail" short); Jump
+            // to… takes the rest.
+            footerKey("Open Tokentrail", key: "o", path: "/", filled: true)
+                .fixedSize(horizontal: true, vertical: false)
+            footerKey("Jump to…", key: "k", path: "/#jump", filled: false)
+                .help("Find a project, feature, PR, session or day on the dashboard")
             if bounded {
                 Menu {
                     Toggle("Today in the menu bar", isOn: $titleToday)
@@ -1249,6 +1246,25 @@ struct PanelView: View {
                 Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
             }
         }
+    }
+
+    // One of the footer's two keys: a dashboard link with its ⌘ shortcut
+    // written on it.
+    private func footerKey(_ title: String, key: Character, path: String, filled: Bool) -> some View {
+        Button { NSWorkspace.shared.open(Api.link(path)) } label: {
+            HStack(spacing: 4) {
+                Text(title).lineLimit(1)
+                Spacer(minLength: 14)
+                Text("⌘" + String(key).uppercased()).foregroundStyle(.secondary)
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 30)
+            .background(RoundedRectangle(cornerRadius: 7).fill(filled ? palette.sageWash : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(KeyEquivalent(key), modifiers: .command)
     }
 }
 
@@ -1540,6 +1556,10 @@ enum Main {
         check(Store(preloaded: decoded, fetch: { throw URLError(.cannotConnectToHost) }, readTrail: { nil }, watch: false).todayFigure == 30.51,
               "with one, the glance's: the figure and the sparkline agree")
         check(Api.link("/findings").absoluteString.hasPrefix(Api.base + "/findings"), "a path goes on this app's own base URL")
+        check(Api.link(URL(string: Api.base + "/#jump")!, token: "t").absoluteString == Api.base + "/?tt=t#jump",
+              "Jump to…: the token goes ahead of #jump, which the browser keeps across the redirect")
+        check(Api.link(URL(string: Api.base + "/spend?days=7")!, token: "t").absoluteString == Api.base + "/spend?days=7&tt=t",
+              "a token joins a query the link already has")
     }
 
     // The poll: one timer however often it's started, slower when no one can

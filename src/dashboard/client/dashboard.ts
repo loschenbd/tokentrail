@@ -1,11 +1,12 @@
 // Every dashboard page: links that carry the window, receipts, the feature
-// activity chart, tooltips, Running now, the theme control and anomaly
-// actions, and the router that swaps pages in without loading them.
+// activity chart, tooltips, Running now, the theme control, anomaly
+// actions, ⌘K, and the router that swaps pages in without loading them.
 // Page-specific bundles (session-trail, settings, trail-map) load after this
 // one, and start (and stop) on each page through page.ts.
 import { featureChartSvg, featureDaysHtml, featureLegendHtml, isFeatureChart } from '../ui/feature-activity-svg.js';
 import { escapeHtml } from '../ui/html.js';
 import { initChartTips } from './chart-tip.js';
+import { initJump } from './jump.js';
 import { go, onPage, reloadPage, startPage } from './page.js';
 import { liftDomBands } from './palette.js';
 import type { FeatureActivityPayload } from './payload-types.js';
@@ -466,6 +467,9 @@ function main(): void {
     }
   });
 
+  // ⌘K, once for the tab: before the router, so a #jump it opens on is
+  // off the address the router keeps.
+  initJump();
   startPage();
   startRouter();
 }

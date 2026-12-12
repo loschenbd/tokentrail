@@ -10,6 +10,7 @@ import { renderLedgerEmpty } from './render/ledger-empty.js';
 import { buildCalendar, buildSpendHead, monthTrail, parseCalendarMonth, parseSpendRange, parseSpendWindow, windowDays, windowRange } from './data/spend.js';
 import { buildSpendBreakdown, spendTab } from './data/spend-breakdown.js';
 import { buildPrStrip } from './data/spend-prs.js';
+import { searchJump } from './data/jump.js';
 import { renderSpendTop } from './render/spend.js';
 import { renderSpendBreakdown } from './render/spend-breakdown.js';
 import { escapeHtml, renderShell, type Crumb, type ShellOptions } from './render/shell.js';
@@ -557,6 +558,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.get('/api/meter', async () => ({ schema: 'tokentrail.meter.v1', estimated: true, ...meterAudit(getDb()) }));
 
   app.get('/api/plan-fit', async () => ({ schema: 'tokentrail.plan.v1', ...planFit(getDb()) }));
+
+  // ⌘K asks on each keystroke (client/jump.ts). Never freshens: typing
+  // shouldn't run an ingest, and what it names changes slowly.
+  app.get('/api/jump', async (req, reply) => {
+    const q = (req.query as Record<string, unknown> | null)?.q;
+    reply.header('Cache-Control', 'no-store');
+    return searchJump(getDb(), typeof q === 'string' ? q : '', { hidden: hiddenProjectPatterns(), now: new Date(now()) });
+  });
 
   app.get('/api/today', async (_req, reply) => {
     if (opts.freshen !== false) freshenIfStale();

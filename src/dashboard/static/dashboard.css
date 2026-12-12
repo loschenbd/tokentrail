@@ -135,6 +135,93 @@ body::after {
 .nav-gear:hover { color: var(--color-accent-hover); background: var(--color-card-bg); }
 .nav-gear.active { color: var(--color-accent); }
 
+/* ⌘K: "Jump to…" in the header, a field you can't type in, and the dialog
+   it opens (client/jump.ts). The keys it answers to are on the button. */
+.header-jump { flex-shrink: 0; display: flex; }
+.jump {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 34px; min-width: 168px; padding: 0 8px 0 11px; border: 0; border-radius: 9px;
+  background: var(--color-fill-track); box-shadow: inset 0 0 0 1px var(--color-border);
+  color: var(--color-ink-muted); font: inherit; font-size: var(--size-meta); cursor: pointer;
+}
+.jump:hover { color: var(--color-ink); box-shadow: inset 0 0 0 1px var(--color-card-border); }
+.jump svg { flex: none; }
+.jump-key, .jump-close-key {
+  margin-left: auto; padding: 1px 6px; border-radius: 5px;
+  font: 11px/16px var(--font-mono); color: var(--color-ink-muted);
+  box-shadow: inset 0 0 0 1px var(--color-card-border);
+}
+/* The squeeze band: the button keeps its icon and gives up its words. */
+@media (max-width: 940px) {
+  .jump { min-width: 0; width: 44px; height: 44px; padding: 0; justify-content: center; background: none; box-shadow: none; border-radius: 22px; }
+  .jump:hover { color: var(--color-accent-hover); background: var(--color-card-bg); box-shadow: none; }
+  .jump-label, .jump .jump-key { display: none; }
+  .jump svg { width: 20px; height: 20px; }
+}
+
+.jump-dialog {
+  width: min(640px, calc(100vw - 32px)); max-width: none; max-height: min(72vh, 560px);
+  margin: 12vh auto auto; padding: 0; overflow: hidden;
+  background: var(--color-card-bg); color: var(--color-ink);
+  border: 1px solid var(--color-card-border); border-radius: 10px; box-shadow: var(--color-shadow-pop);
+}
+.jump-dialog::backdrop { background: rgba(26, 25, 23, 0.32); }
+body:has(.jump-dialog[open]) { overflow: hidden; }
+.jump-panel { display: flex; flex-direction: column; max-height: inherit; }
+.jump-field {
+  display: flex; align-items: center; gap: 10px; flex: none;
+  min-height: 54px; padding: 0 10px 0 16px; color: var(--color-ink-muted);
+  border-bottom: 1px solid var(--color-hairline);
+}
+.jump-input {
+  flex: 1 1 auto; min-width: 0; padding: 10px 6px; margin-left: -6px; border: 0; border-radius: 6px; background: none;
+  font: inherit; font-size: 17px; color: var(--color-ink);
+}
+/* The ring stays (the focus rule at the top), just closer in. */
+.jump-input:focus-visible { outline-offset: 0; }
+.jump-input::placeholder { color: var(--color-ink-subtle); }
+.jump-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--size-meta); color: var(--color-ink-muted);
+}
+.jump-close:hover .jump-close-key { color: var(--color-ink); }
+.jump-close-word { display: none; }
+.jump-list { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 8px; }
+.jump-list:empty { display: none; }
+.jump-group { padding: 10px 8px 4px; font-family: var(--font-serif); font-size: var(--size-meta); color: var(--color-ink-muted); }
+.jump-item {
+  display: flex; align-items: baseline; gap: 14px; min-height: 40px; padding: 9px 8px; border-radius: 6px;
+  color: var(--color-ink); text-decoration: none; scroll-margin: 8px;
+}
+.jump-item[aria-selected="true"] { background: var(--color-hover-bg-mid); }
+.jump-item-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jump-item-detail {
+  flex: 0 1 auto; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--size-meta); color: var(--color-ink-muted);
+}
+.jump-hint {
+  flex: none; margin: 0; padding: 9px 16px; border-top: 1px solid var(--color-hairline);
+  font-size: var(--size-meta); color: var(--color-ink-muted);
+}
+.jump-hint:empty { display: none; }
+/* Phones: the button beside the health dot, the dialog a sheet from the
+   top with a Cancel word for the missing Esc key, and each result's detail
+   on its own line. */
+@media (max-width: 700px) {
+  .header-jump { margin-left: auto; }
+  .jump-dialog {
+    width: 100vw; max-height: 100dvh; margin: 0 auto auto;
+    border-width: 0 0 1px; border-radius: 0 0 12px 12px;
+    padding-top: env(safe-area-inset-top);
+  }
+  .jump-input { font-size: var(--size-lead); }
+  .jump-close-key { display: none; }
+  .jump-close-word { display: inline; color: var(--color-accent); font-size: var(--size-lead); }
+  .jump-item { flex-direction: column; align-items: stretch; gap: 2px; min-height: 44px; }
+  .jump-item-label, .jump-item-detail { max-width: none; }
+}
+
 /* The service worker's offline copy of Today says how old it is. */
 .offline-note {
   max-width: 1180px; margin: 0 auto var(--space-m); padding: 10px 14px; border-radius: 3px;

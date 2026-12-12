@@ -1150,8 +1150,14 @@ along the foot of the screen on a phone:
   by week ([Meter audit](#meter-audit)).
 
 Click a project, feature, PR or session to open its own page; the links at
-its top lead back to Spend. Settings and Welcome are at the foot of every
-page. Older addresses (`/today`, `/worth-a-look`, `/meter`, and the old
+its top lead back to Spend. Or jump straight to one: **Jump to…** in the
+header (⌘K or Ctrl-K, or `/`, from any page) searches projects, features,
+PRs, branches and sessions by name. `pr:212` or `#212` finds a PR by number,
+`project:`, `feature:`, `branch:` and `session:` keep to one kind, and a day
+(`dec 9`, `yesterday`, `monday`) opens that day on Spend. Hidden projects
+stay out of it, and `/#jump` opens the dashboard with it open. A PR still
+open has no page of its own yet, so it opens the feature its branch counts
+toward. Settings and Welcome are at the foot of every page. Older addresses (`/today`, `/worth-a-look`, `/meter`, and the old
 Overview's `/?days=`) redirect with their query, so bookmarks still land.
 Labeling and sync stay on the CLI for now. Stop the dashboard with Ctrl-C.
 

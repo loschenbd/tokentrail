@@ -107,3 +107,9 @@ export type FeatureActivityPayload = {
   featureKey?: string;
   days?: number;
 };
+
+/** What ⌘K finds (data/jump.ts → /api/jump → client/jump.ts). */
+export type JumpKind = 'day' | 'project' | 'feature' | 'pr' | 'branch' | 'session';
+export type JumpResult = { kind: JumpKind; label: string; detail: string; href: string };
+/** One answer: the query it answers (cut at 200 characters), results grouped by kind. */
+export type JumpResponse = { query: string; results: JumpResult[] };

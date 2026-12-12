@@ -158,7 +158,7 @@ export function initChartTips(): void {
       g = document.createElementNS(SVGNS, 'g');
       g.setAttribute('class', 'ct-cross');
       g.setAttribute('aria-hidden', 'true');
-      g.append(document.createElementNS(SVGNS, 'line'), document.createElementNS(SVGNS, 'circle'));
+      g.append(document.createElementNS(SVGNS, 'line'), document.createElementNS(SVGNS, 'ellipse'));
       svg.append(g);
     }
     const [line, dot] = [g.firstElementChild!, g.lastElementChild!];
@@ -166,11 +166,13 @@ export function initChartTips(): void {
     line.setAttribute('x2', String(p[0]));
     line.setAttribute('y1', String(c.y0));
     line.setAttribute('y2', String(c.y1));
-    // 4.5 screen pixels, however the SVG is scaled.
-    const k = svg.getScreenCTM()?.a || 1;
+    // A round dot 4.5 screen pixels across, however the SVG is scaled: an
+    // ellipse, because preserveAspectRatio="none" scales x and y apart.
+    const ctm = svg.getScreenCTM();
     dot.setAttribute('cx', String(p[0]));
     dot.setAttribute('cy', String(p[1]));
-    dot.setAttribute('r', String(4.5 / k));
+    dot.setAttribute('rx', String(4.5 / (Math.abs(ctm?.a ?? 1) || 1)));
+    dot.setAttribute('ry', String(4.5 / (Math.abs(ctm?.d ?? 1) || 1)));
   };
 
   const fill = (el: HTMLDivElement, t: ChartTip, pinned: boolean): void => {

@@ -34,7 +34,7 @@ export const DEMO_HIDDEN_PATTERN = 'secret-garden';
 export const DEMO_HOME = '/Users/demo';
 export const DEMO_PLAN = 'Max';
 // Claude Code keeps transcripts this many days unless cleanupPeriodDays says otherwise.
-const TRANSCRIPT_DAYS = 30;
+export const TRANSCRIPT_DAYS = 30;
 
 type Project = { repo: string | null; dir: string };
 const P = {

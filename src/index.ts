@@ -328,6 +328,18 @@ program
   });
 
 program
+  .command('smoke')
+  .description('Check this install end to end on made-up data in a temporary folder: ingest, rollup, dashboard, statusline, menu-bar app. Exits 1 when a check fails.')
+  .option('--json', 'Print JSON')
+  .option('--app <path>', 'Check this menu-bar app (default: the one this install built)')
+  .option('--statusline-budget <ms>', 'Longest a statusline run may take (default 1000)')
+  .option('--keep', 'Keep the temporary folder')
+  .action(async (opts: { json?: boolean; app?: string; statuslineBudget?: string; keep?: boolean }) => {
+    const { runSmokeCommand } = await import('./commands/smoke.js');
+    await runSmokeCommand(opts);
+  });
+
+program
   .command('network')
   .description('Show what Tokentrail may contact, or turn a switch on or off: offline, claude-limits, rates, cursor-cloud.')
   .argument('[switch]', 'offline | claude-limits | rates | cursor-cloud')

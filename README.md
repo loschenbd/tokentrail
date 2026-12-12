@@ -509,6 +509,7 @@ tokentrail init        # Every set-up step at once: daemon, Claude skills, hook,
 tokentrail uninstall   # Undo everything set up on this Mac; its data goes to the Trash (--dry-run, --keep-data).
 tokentrail doctor      # Check the install (will `brew upgrade` update Tokentrail?) and trail health.
                        # --network lists every host Tokentrail can contact, and which are on.
+tokentrail smoke       # Check this install end to end on made-up data in a temporary folder.
 tokentrail network     # Turn a network switch on or off: offline, claude-limits, rates, cursor-cloud.
 tokentrail ingest      # Load new usage events into the local ledger.
 tokentrail cursor      # Track Cursor AI usage (local lines, plus cloud account spend when it's on).
@@ -1127,6 +1128,20 @@ Upgrades reach every account. After `brew upgrade` (run from any account),
 each account's daemon restarts onto the new version within a minute and
 replaces that account's copy of the menu-bar app. An account that's logged
 out catches up at its next login.
+
+Since an upgrade reaches everyone within a minute, a release reaches the tap
+only after it passes on a clean Mac: the tests, the formula's install steps,
+and `tokentrail smoke` against the menu-bar app that install built. The smoke
+works in a temporary folder, offline. It reads the demo's made-up transcripts
+into an empty ledger and checks they give back exactly the calls, sessions
+and cost they were written from. Then it runs the rollup, asks the dashboard
+for Today, times a real statusline run (the limit is a second), and checks
+the app is the same version and passes its own self-test. Run it yourself
+after an upgrade:
+
+```bash
+tokentrail smoke
+```
 
 `brew upgrade` updates Tokentrail only while Homebrew trusts its formula, and
 Homebrew keeps that trust per macOS account. An install from before Homebrew 6

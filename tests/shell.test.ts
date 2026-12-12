@@ -198,6 +198,28 @@ describe('renderShell trail health', () => {
   });
 });
 
+describe('renderShell ⌘K', () => {
+  const html = renderShell({ title: 't', activeTab: 'today', days: 30, health: { state: 'ok', label: 'Up to date' } }, '<p>body</p>');
+  const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+
+  test('"Jump to…" is a button in its own slot, between the tabs and the health dot, naming its keys', () => {
+    assert.match(
+      header,
+      /<\/nav><\/div>\s*<div class="header-jump"><button type="button" class="jump" data-jump-open aria-haspopup="dialog" aria-controls="jump-dialog" aria-keyshortcuts="Meta\+K Control\+K \/" aria-label="Jump to a project, feature, PR or session"[^>]*>.*<span class="jump-label">Jump to…<\/span><kbd class="jump-key">⌘K<\/kbd><\/button><\/div>\s*<div class="header-right"><a class="trail-health"/s,
+    );
+  });
+
+  test('its dialog sits outside the header and <main>, so a swap replaces neither', () => {
+    const at = html.indexOf('<dialog class="jump-dialog" id="jump-dialog"');
+    assert.ok(at > html.indexOf('</header>'), 'after the header');
+    assert.ok(at < html.indexOf('<main'), 'before main');
+    const dialog = html.slice(at, html.indexOf('</dialog>', at));
+    assert.match(dialog, /<input id="jump-input" class="jump-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="jump-list"/);
+    assert.match(dialog, /<div id="jump-list" class="jump-list" role="listbox"/);
+    assert.match(dialog, /<button type="button" class="jump-close" data-jump-close aria-label="Close">/);
+  });
+});
+
 describe('renderShell PWA head', () => {
   test('links the manifest and declares iOS standalone', () => {
     const html = renderShell({ title: 't', activeTab: 'spend', days: 30 }, '');

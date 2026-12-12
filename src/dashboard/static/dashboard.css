@@ -138,8 +138,8 @@ body::after {
    section titles' serif. */
 .page-filters .label { font-family: var(--font-sans); font-size: var(--size-meta); font-weight: 400; color: var(--color-ink-muted); margin: 0; }
 /* Line the bar up with pages that centre a narrower column. */
-main:has(> .pp-page, > .fp-page, > .rc-page) > .page-bar { max-width: 1180px; margin-inline: auto; }
-body:has(> main > .pp-page, > main > .fp-page, > main > .rc-page) > .site-footer { max-width: calc(1180px + 2 * var(--space-l)); }
+main:has(> .pp-page, > .fp-page, > .rc-page, > .sp-page) > .page-bar { max-width: 1180px; margin-inline: auto; }
+body:has(> main > .pp-page, > main > .fp-page, > main > .rc-page, > main > .sp-page) > .site-footer { max-width: calc(1180px + 2 * var(--space-l)); }
 
 .site-footer { max-width: 1280px; margin: 0 auto; padding: 0 var(--space-l) var(--space-l); color: var(--color-ink-muted); }
 .site-footer a { color: var(--color-ink-muted); }
@@ -1605,7 +1605,7 @@ a .hv-inferred { cursor: inherit; }
 .rc-call-sum::-webkit-details-marker { display: none; }
 .rc-call[open] > .rc-call-sum { color: var(--color-accent); }
 .rc-call-headrow .rc-call-sum { cursor: default; font-family: var(--font-serif); font-size: var(--size-caption); color: var(--color-ink-subtle); padding-top: 0; align-items: end; }
-.rc-call-headrow .rc-c-num, .rc-call-headrow .rc-c-usd { font-family: var(--font-serif); font-weight: 400; white-space: normal; }
+.rc-call-headrow .rc-c-time, .rc-call-headrow .rc-c-num, .rc-call-headrow .rc-c-usd { font-family: var(--font-serif); font-weight: 400; white-space: normal; }
 .rc-c-time { font-family: var(--font-mono); white-space: nowrap; }
 .rc-c-model { min-width: 0; overflow-wrap: anywhere; }
 .rc-c-agent { display: block; font-size: var(--size-caption); color: var(--color-ink-subtle); }
@@ -1906,4 +1906,87 @@ a.b-pill:hover { text-decoration: underline; }
 }
 @media (min-width: 601px) {
   .b-pill-phone { display: none; }
+}
+
+/* ── The session page ─────────────────────────────────────────────────────────
+   Masthead and track, figures, the cost trail, then folder tabs (turns, calls,
+   attribution) beside a rail: where the cost went, what it counted toward,
+   and what's worth a look. Token kinds keep one series colour each, here and
+   in the turn chart: reads 1, writes 2, output 3, fresh input 4, searches 5. */
+.sp-page { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-l); }
+.sp-page > .mast, .sp-page > .figs { margin-bottom: 0; }
+.sp-mast { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px 40px; }
+.sp-mast-text { flex: 1 1 520px; min-width: 0; }
+.sp-mast h1 { overflow-wrap: anywhere; }
+.sp-deck { overflow-wrap: anywhere; }
+.sp-prompt { margin: 8px 0 0; max-width: 68ch; font-size: var(--size-meta); }
+.sp-prompt summary { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer; list-style: none; color: var(--color-sage-ink); text-decoration: underline; text-decoration-color: var(--color-hairline); text-underline-offset: 3px; }
+.sp-prompt summary::-webkit-details-marker { display: none; }
+/* A chevron that turns down when the prompt is open. */
+.sp-prompt summary::before { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform 150ms ease-out; }
+.sp-prompt[open] summary::before { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { .sp-prompt summary::before { transition: none; } }
+.sp-prompt p { margin: 6px 0 0; line-height: 1.55; color: var(--color-ink-muted); overflow-wrap: anywhere; }
+
+/* Branch → commits → PR → merged. A filled dot is done, a ring is under way,
+   a hollow grey dot is not yet; each step also says so in words. */
+.track { flex: 0 1 440px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 6px 0 0; padding: 0; list-style: none; }
+.track .step { position: relative; padding: 22px 10px 0 0; font-size: var(--size-meta); line-height: 1.35; color: var(--color-ink-subtle); overflow-wrap: anywhere; }
+.track .step small { display: block; font-size: var(--size-caption); color: var(--color-ink-muted); }
+.track .step::before { content: ""; position: absolute; top: 2px; left: 0; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--color-ink-subtle); }
+.track .step::after { content: ""; position: absolute; top: 7.5px; left: 17px; right: 5px; height: 1px; background: var(--color-hairline); }
+.track .step:last-child::after { content: none; }
+.track .done, .track .now { color: var(--color-ink); }
+.track .done::before { border-color: var(--color-accent); background: var(--color-accent); }
+.track .done::after { background: var(--color-accent); }
+.track .now::before { border: 2.5px solid var(--color-accent); background: var(--color-sage-wash); }
+
+@media (min-width: 901px) { .sp-figs { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+/* Tabs and turn links land on #detail: clear the sticky header (static on phones). */
+.sp-folder { min-width: 0; scroll-margin-top: 92px; }
+.sp-folder .ftabs { margin-top: 0; }
+.sp-folder .ftabs-note a { color: var(--color-sage-ink); }
+.sp-tn { width: 3.2em; color: var(--color-ink-muted); }
+.sp-ask { min-width: 0; overflow-wrap: anywhere; }
+.sp-ask b { font-weight: 500; }
+.sp-turns .b-fold a { color: var(--color-sage-ink); white-space: nowrap; }
+.sp-turns tr:has(+ .sp-agent) td { border-bottom: 0; }
+.sp-agent td { padding-top: 0; font-size: var(--size-caption); color: var(--color-ink-muted); }
+.sp-agent td:nth-child(2) { padding-left: 20px; overflow-wrap: anywhere; }
+.pill.sp-rebuilt { background: var(--color-warn-wash); }
+.pill.sp-rebuilt::before { background: var(--color-warm); }
+.sp-hit { display: inline-flex; align-items: center; gap: 6px; }
+.sp-hit i { display: inline-block; width: 36px; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--series-1) var(--h), var(--color-fill-track) var(--h)); }
+.rc-sheet-part + .rc-sheet-part { margin-top: var(--space-l); }
+.rc-sheet-part > .label { margin: 0 0 4px; }
+.fsheet > .rc-line:first-child { margin-top: 0; }
+.fsheet > .rc-line:last-of-type { margin-bottom: 8px; }
+
+[data-kind="cacheRead"] { --kc: var(--series-1); }
+[data-kind="cacheWrite"] { --kc: var(--series-2); }
+[data-kind="output"] { --kc: var(--series-3); }
+[data-kind="input"] { --kc: var(--series-4); }
+[data-kind="webSearch"] { --kc: var(--series-5); }
+.sp-kbar { display: flex; gap: 2px; height: 14px; margin: 2px 0 10px; border-radius: 4px; overflow: hidden; }
+.sp-kbar i { display: block; flex: var(--g) 1 0; min-width: 3px; background: var(--kc); }
+.sp-klist { margin: 0; padding: 0; list-style: none; }
+.sp-klist li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--color-hairline); }
+.sp-klist li:first-child { border-top: 0; }
+.sp-klist b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.sp-klist .b-sub { grid-column: 2 / -1; }
+.sp-sw { width: 10px; height: 10px; border-radius: 2px; align-self: center; background: var(--kc); }
+.sp-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: var(--size-meta); }
+.sp-dl dt { color: var(--color-ink-muted); }
+.sp-dl dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .sp-mast { flex-direction: column; }
+  /* In a column the 520px basis would be a height: size to the text. */
+  .sp-mast-text, .track { flex: none; width: 100%; }
+}
+@media (max-width: 700px) {
+  .track .step { font-size: var(--size-caption); padding-right: 6px; }
+  .sp-tn { width: 2.2em; }
+  .sp-folder { scroll-margin-top: 12px; }
 }

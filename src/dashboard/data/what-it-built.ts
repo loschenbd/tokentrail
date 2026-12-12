@@ -14,7 +14,8 @@ import {
 import { resolveFeatureWithLevel } from '../../lib/feature-aggregate.js';
 import { canonicalModelId } from '../../lib/rate-book.js';
 import { loadRateBook } from '../../db/model-rates.js';
-import { costPartsOfRow, type CostedRow } from '../../db/reprice.js';
+import type { CostedRow } from '../../db/reprice.js';
+import { addToKinds, emptyKinds, kindRows, type KindRow, type TokenKind } from './token-kinds.js';
 import { bucketProject } from '../lib/project-bucket.js';
 import { eventsVisiblePredicate, hiddenFeatureKeys, repoVisiblePredicate } from '../lib/hidden-projects.js';
 import { SIGNAL_COLUMNS, SIGNAL_JOINS, stepOf, tildify, type SignalRow } from './feature-provenance.js';
@@ -71,9 +72,9 @@ export type BuiltProject = {
 
 export type BuiltModel = { model: string; usd: number; calls: number; tokens: number };
 
-export type TokenKind = 'cacheRead' | 'cacheWrite' | 'output' | 'input' | 'webSearch';
+export type { TokenKind };
 /** Tokens of one kind (web search: requests), and the share of the cost they carried. */
-export type BuiltKind = { kind: TokenKind; tokens: number; usd: number };
+export type BuiltKind = KindRow;
 
 export type WhatItBuilt = {
   totalUsd: number;
@@ -114,8 +115,6 @@ type FeatureAcc = {
 
 type ProjectAcc = BuiltProject & { sessionSet: Set<string>; featureSet: Set<string> };
 
-const KINDS: readonly TokenKind[] = ['cacheRead', 'cacheWrite', 'output', 'input', 'webSearch'];
-
 export function buildWhatItBuilt(
   db: DatabaseType.Database,
   opts: { now?: Date; hidden?: string[] } = {}
@@ -147,8 +146,7 @@ export function buildWhatItBuilt(
   const features = new Map<string, FeatureAcc>();
   const projects = new Map<string, ProjectAcc>();
   const models = new Map<string, BuiltModel>();
-  const kinds = new Map(KINDS.map((k) => [k, { kind: k, tokens: 0, usd: 0 }]));
-  let unsplitUsd = 0;
+  const kinds = emptyKinds();
   let total = 0;
 
   for (const r of rows) {
@@ -234,25 +232,8 @@ export function buildWhatItBuilt(
     m.tokens += r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
     models.set(model, m);
 
-    // Token kinds. The recorded cost is split in the rate card's proportions,
-    // so the kinds add up to the ledger even where the vendor set the price.
-    // A model the card doesn't price stays unsplit.
-    kinds.get('cacheRead')!.tokens += r.cache_read_tokens;
-    kinds.get('cacheWrite')!.tokens += r.cache_write_tokens;
-    kinds.get('output')!.tokens += r.output_tokens;
-    kinds.get('input')!.tokens += r.input_tokens;
-    kinds.get('webSearch')!.tokens += r.web_search_requests ?? 0;
-    const parts = costPartsOfRow(r, book);
-    const split: Record<TokenKind, number> = {
-      cacheRead: parts.cacheRead,
-      cacheWrite: parts.cacheWrite5m + parts.cacheWrite1h,
-      output: parts.output,
-      input: parts.input,
-      webSearch: parts.webSearch,
-    };
-    const sum = KINDS.reduce((a, k) => a + split[k], 0);
-    if (sum > 0) for (const k of KINDS) kinds.get(k)!.usd += (split[k] / sum) * usd;
-    else unsplitUsd += usd;
+    // Token kinds, in the rate card's proportions (data/token-kinds.ts).
+    addToKinds(kinds, r, usd, book);
   }
 
   const byUsd = <T extends { usd: number }>(a: T, b: T) => b.usd - a.usd;
@@ -274,12 +255,7 @@ export function buildWhatItBuilt(
       }))
       .sort(byUsd),
     models: [...models.values()].map((m) => ({ ...m, usd: round2(m.usd) })).sort(byUsd),
-    kinds: {
-      rows: [...kinds.values()]
-        .map((k) => ({ ...k, usd: round2(k.usd) }))
-        .filter((k) => k.kind !== 'webSearch' || k.tokens > 0),
-      unsplitUsd: round2(unsplitUsd),
-    },
+    kinds: { rows: kindRows(kinds), unsplitUsd: round2(kinds.unsplitUsd) },
   };
 }
 

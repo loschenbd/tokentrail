@@ -108,6 +108,10 @@ export function runMigrations(db: Database.Database): void {
     // trailer naming the session) or 'activity' (made in the session's repo
     // while it was working). NULL on rows from before this column.
     addColumnIfMissing(db, 'session_commits', 'link_source', 'TEXT');
+    // The title Claude Code gives a session from its work (an ai-title line
+    // in the transcript, ingest scan v9), the latest one read. sessions.title
+    // stays the first prompt.
+    addColumnIfMissing(db, 'sessions', 'ai_title', 'TEXT');
     // An anomaly's life across rollups (services/anomalies-db.ts): when it
     // was first and last detected, when it stopped being detected, came
     // back or grew more severe, the extra a mechanical fix would have saved,

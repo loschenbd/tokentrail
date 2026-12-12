@@ -22,6 +22,7 @@ import { featureShipping } from './feature.js';
 import { prKey, type PrAssignment } from './feature-shipped.js';
 import { loadPrStandings, OTHER_COMMITS, spendBoundaries } from './pr-receipts.js';
 import { parseProjectKey, projectSpendFilter } from './project.js';
+import { indexTurns, loadPrompts } from './session-turns.js';
 
 // Receipts: the calls behind a cost on the dashboard, and how each was
 // attributed. Every receipt is built from usage_events with the rollup's own
@@ -41,6 +42,8 @@ export type ReceiptFilter = {
   // Calls on or after the first day of a `days`-long window ending today.
   days?: number;
   pr?: { repo: string; number: number };
+  // One turn of a session (data/session-turns.ts); session receipts only.
+  turn?: number;
 };
 
 export type CallRate = {
@@ -227,6 +230,7 @@ function filterText(db: DatabaseType.Database, f: ReceiptFilter, featureName: st
   if (f.projectKey) parts.push(`that count toward ${projectName(db, f.projectKey)}`);
   if (f.pr) parts.push(`that led to ${f.pr.repo}#${f.pr.number}`);
   if (f.days) parts.push(f.days === 1 ? 'today' : `in the last ${f.days} days`);
+  if (f.turn !== undefined) parts.push(f.turn === 0 ? 'before the first prompt on record' : `in turn ${f.turn}`);
   return parts.length ? parts.join(', ') : null;
 }
 
@@ -264,12 +268,14 @@ export function buildSessionReceipt(
   const wantPr = filter.pr ? prKey(filter.pr.repo, filter.pr.number) : null;
   const locator = opts.transcripts ?? new TranscriptLocator();
   const dir = session?.dir ?? rows.find((r) => r.project_dir)?.project_dir ?? null;
+  const turnOf = filter.turn !== undefined ? indexTurns(loadPrompts(db, sessionId), rows.map((r) => Date.parse(r.timestamp))).turnOfCall : null;
 
   let sessionUsd = 0;
   let filterFeatureName: string | null = null;
   const shown: Array<{ row: CallRow; res: Resolved; bucket: string }> = [];
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
     sessionUsd += row.estimated_cost_usd;
+    if (turnOf && turnOf[i] !== filter.turn) continue;
     const res = resolve(row);
     if (filter.featureKey && res.key === filter.featureKey) filterFeatureName = res.name;
     if (filter.featureKey && res.key !== filter.featureKey) continue;

@@ -220,7 +220,7 @@ describe('the session page', () => {
       const res = await app.inject({ url: '/session/s-page' });
       assert.equal(res.statusCode, 200);
       const trailAt = res.body.indexOf('id="session-trail"');
-      const callsAt = res.body.indexOf('class="card rc-calls-card"');
+      const callsAt = res.body.indexOf('class="rc-calls-card"');
       assert.ok(trailAt > 0 && callsAt > trailAt, 'trail first, receipt below');
       assert.match(res.body, /\/static\/session-trail\.js/);
       const js = await app.inject({ url: '/static/session-trail.js' });

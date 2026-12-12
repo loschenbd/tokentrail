@@ -55,6 +55,7 @@ export function receiptQuery(f: ReceiptFilter, extra: Record<string, string | nu
   if (f.projectKey) q.set('project', f.projectKey);
   if (f.pr) q.set('pr', `${f.pr.repo}#${f.pr.number}`);
   if (f.days) q.set('days', String(f.days));
+  if (f.turn !== undefined) q.set('turn', String(f.turn));
   for (const [k, v] of Object.entries(extra)) q.set(k, String(v));
   const s = q.toString();
   return s ? `?${s}` : '';
@@ -113,31 +114,26 @@ function head(kind: string, titleHtml: string, total: number, lines: string[]): 
 }
 
 // --- Session ---------------------------------------------------------------------
+// The session page (render/session-page.ts) lays these out in its Calls and
+// Attribution sheets.
 
-export function renderSessionReceipt(vm: SessionReceiptVM, opts: { afterHead?: string } = {}): string {
-  const span = `${when(vm.firstSeen)} → ${when(vm.lastSeen)}`;
+/** What the Calls sheet holds: the filter it's under, and which transcripts are gone. */
+export function sessionCallsNotes(vm: SessionReceiptVM): string {
   const lines = [
-    `${plural(vm.sessionCalls, 'call')} · ${escapeHtml(span)}${vm.folder ? ` · <span class="rc-mono">${escapeHtml(vm.folder)}</span>` : ''}`,
     vm.filter
-      ? `Showing the ${plural(vm.shownCalls, 'call')} ${escapeHtml(vm.filter.text)}: <b>${usd(vm.shownUsd)}</b> of this session's ${usd(vm.sessionUsd)}. <a href="${sessionReceiptHref(vm.sessionId)}">All its calls</a>`
+      ? `Showing the ${plural(vm.shownCalls, 'call')} ${escapeHtml(vm.filter.text)}: <b>${usd(vm.shownUsd)}</b> of this session's ${usd(vm.sessionUsd)}. <a href="${sessionReceiptHref(vm.sessionId)}?tab=calls#detail">All its calls</a>`
       : '',
     vm.transcriptsGone > 0
       ? vm.copilot
         ? `${noTranscript(true)} for these calls: Tokentrail reads Claude Code transcripts only. Their tokens and cost are here.`
         : `${noTranscript(false)} for ${vm.transcriptsGone === vm.shownCalls ? 'every one of these calls' : plural(vm.transcriptsGone, 'of these calls', 'of these calls')}. Their tokens and cost are still here.`
       : '',
-  ];
-  const total = vm.filter ? vm.shownUsd : vm.sessionUsd;
-  return `<div class="rc-page">
-    ${head('session', titleOf(vm.title, 140, vm.copilot), total, lines)}
-    ${opts.afterHead ?? ''}
-    ${renderAttribution(vm)}
-    ${renderSlices(vm)}
-    ${renderCalls(vm)}
-  </div>`;
+    vm.folder ? `Ran in <span class="rc-mono">${escapeHtml(vm.folder)}</span>.` : '',
+  ].filter(Boolean);
+  return lines.map((l) => `<p class="rc-line">${l}</p>`).join('');
 }
 
-function renderAttribution(vm: SessionReceiptVM): string {
+export function renderAttribution(vm: SessionReceiptVM): string {
   if (vm.attribution.length === 0) return '';
   const rows = vm.attribution
     .map((g) => {
@@ -155,10 +151,10 @@ function renderAttribution(vm: SessionReceiptVM): string {
       </div>`;
     })
     .join('');
-  return `<div class="card"><div class="label">How it was attributed</div>${rows}</div>`;
+  return `<section class="rc-sheet-part"><h3 class="label">How it was attributed</h3>${rows}</section>`;
 }
 
-function renderSlices(vm: SessionReceiptVM): string {
+export function renderSlices(vm: SessionReceiptVM): string {
   if (vm.shipped.length === 0) return '';
   const back = vm.filter?.query ?? {};
   const rows = vm.shipped
@@ -171,10 +167,10 @@ function renderSlices(vm: SessionReceiptVM): string {
       return `<div class="rc-row"><span class="rc-row-name">${label}</span><span class="rc-amt">${usd(s.usd)} <span class="muted">· ${plural(s.calls, 'call')}</span></span></div>`;
     })
     .join('');
-  return `<div class="card"><div class="label">What it led to</div>
+  return `<section class="rc-sheet-part"><h3 class="label">What it led to</h3>
     ${rows}
     <div class="rc-note muted">Session-joined: each call counts toward the first commit or merge after it, at ${escapeHtml(PRICE_BASIS_TEXT[vm.copilot ? 'vendor-recorded' : 'list-price'])}. Calls after the last one are exploration, or work not committed yet.</div>
-  </div>`;
+  </section>`;
 }
 
 // Whether a cost per PR counts this PR, and why not when it doesn't.
@@ -201,17 +197,18 @@ function splitPrKey(key: string): [string | null, number | null] {
   return [key.slice(0, at), Number.isInteger(n) ? n : null];
 }
 
-function renderCalls(vm: SessionReceiptVM): string {
-  if (vm.shownCalls === 0) return `<div class="card"><div class="label">Calls</div><div class="muted">No calls match.</div></div>`;
+/** The session's calls, a page of them at a time; the pager stays on the Calls sheet. */
+export function renderCalls(vm: SessionReceiptVM): string {
+  if (vm.shownCalls === 0) return `<p class="muted">No calls match.</p>`;
   const from = (vm.page - 1) * 200 + 1;
   const to = from + vm.calls.length - 1;
   const filter = vm.filter?.query ?? {};
-  const pageLink = (p: number, text: string) => `<a href="/session/${encodeURIComponent(vm.sessionId)}${receiptQuery(filter, p > 1 ? { page: p } : {})}">${text}</a>`;
+  const pageLink = (p: number, text: string) =>
+    `<a href="/session/${encodeURIComponent(vm.sessionId)}${escapeHtml(receiptQuery(filter, p > 1 ? { tab: 'calls', page: p } : { tab: 'calls' }))}#detail">${text}</a>`;
   const pager = vm.pageCount > 1
     ? `<div class="rc-pager">${vm.page > 1 ? pageLink(vm.page - 1, '‹ Earlier') : '<span></span>'}<span class="muted">Calls ${from.toLocaleString('en-US')}–${to.toLocaleString('en-US')} of ${vm.shownCalls.toLocaleString('en-US')}</span>${vm.page < vm.pageCount ? pageLink(vm.page + 1, 'Later ›') : '<span></span>'}</div>`
     : '';
-  return `<div class="card rc-calls-card">
-    <div class="label">Calls <span class="muted">· oldest first · open one for its rate and transcript</span></div>
+  return `<div class="rc-calls-card">
     ${pager}
     <div class="rc-call rc-call-headrow" aria-hidden="true">
       <div class="rc-call-sum"><span class="rc-c-time">Time</span><span class="rc-c-model">Model</span><span class="rc-c-num">Input</span><span class="rc-c-num">Output</span><span class="rc-c-num">Cache write</span><span class="rc-c-num">Cache read</span><span class="rc-c-usd">Cost</span></div>

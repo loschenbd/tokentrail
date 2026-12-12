@@ -71,7 +71,12 @@ const PRS: Pr[] = [
 type Agent = { type: string; calls: number; description: string; workflow?: string; tail?: boolean };
 
 type Session = {
+  // The first prompt, as Claude Code stores a session's title.
   title: string | null;
+  // The title Claude Code gives the session as it goes (an ai-title record).
+  aiTitle?: string;
+  // The first prompt in full, when it runs longer than the title.
+  prompt?: string;
   project: Project;
   branch: string | null;
   daysAgo: number;
@@ -123,7 +128,7 @@ const SESSIONS: Session[] = [
   { title: 'Bump dependencies and fix the build', project: P.atlas, branch: 'main', daysAgo: 20, hour: 9, calls: 60, model: SONNET, commits: ['chore: bump dependencies'], reverts: 398 },
   { title: 'Sketch the saved-searches data model', project: P.atlas, branch: 'feat/saved-searches', daysAgo: 14, hour: 10, calls: 110, commits: ['feat: saved search table'] },
   {
-    title: 'Wire saved searches into the sidebar', project: P.atlas, branch: 'feat/saved-searches', daysAgo: 12, hour: 14, calls: 240,
+    title: 'Wire saved searches into the sidebar', aiTitle: 'Saved searches in the sidebar', project: P.atlas, branch: 'feat/saved-searches', daysAgo: 12, hour: 14, calls: 240,
     agents: [{ type: 'Explore', calls: 30, description: 'Find every sidebar component' }],
     commits: ['feat: saved searches in the sidebar', 'feat: rename and delete saved searches'], pause: true,
   },
@@ -131,6 +136,11 @@ const SESSIONS: Session[] = [
   { title: 'Hotfix the login redirect', project: P.atlas, branch: 'main', daysAgo: 8, hour: 18, calls: 45, fast: 12, commits: ['fix: keep the return URL through login'] },
   {
     title: 'Cache map tiles for offline use', project: P.atlas, branch: 'feat/offline-maps', daysAgo: 6, hour: 10, calls: 300,
+    aiTitle: 'Offline map tiles with an on-disk cache',
+    prompt:
+      "Cache map tiles for offline use. The map goes blank on a plane: keep tiles on disk as they're viewed, pin the ones around the current viewport, " +
+      'and add an offline toggle in settings that serves only cached tiles. Size the cache from settings, 500 MB by default, and evict the least ' +
+      'recently used tiles past it. Before writing any code, measure how big tiles get at each zoom level so the default is a sensible one.',
     agents: [
       { type: 'workflow-subagent', calls: 40, description: 'Audit tile sizes, zoom 1–6', workflow: 'wf-tile-audit' },
       { type: 'workflow-subagent', calls: 40, description: 'Audit tile sizes, zoom 7–12', workflow: 'wf-tile-audit' },
@@ -139,7 +149,7 @@ const SESSIONS: Session[] = [
     commits: ['feat: tile cache on disk', 'feat: offline toggle'], overnight: true,
   },
   {
-    title: 'Run the tile cache benchmark across every zoom level', project: P.atlas, branch: 'feat/offline-maps', daysAgo: 5, hour: 8, calls: 420,
+    title: 'Run the tile cache benchmark across every zoom level', aiTitle: 'Tile cache benchmark by zoom level', project: P.atlas, branch: 'feat/offline-maps', daysAgo: 5, hour: 8, calls: 420,
     context: 90_000,
     agents: [{ type: 'general-purpose', calls: 620, description: 'Benchmark every zoom level' }],
   },
@@ -259,6 +269,27 @@ type Ev = CostedRow & {
   tool_error_sig?: string | null;
 };
 
+// Turns: the prompts typed in each session after its first. Main-thread calls
+// per turn cycle through these lengths, and a pause or a night away always
+// starts a new turn, with one of the RESUME prompts. Nothing here draws from
+// the seeded sequence, so no figure moves.
+const TURN_LENGTHS = [9, 14, 6, 11, 17, 8, 12, 5, 15, 10];
+const FOLLOW_UPS = [
+  'Run the tests again and fix what fails',
+  'Use the existing helper rather than a new one',
+  'Show me the diff before you commit',
+  'Now the edge case with an empty list',
+  'Why did that test flake? Make it deterministic',
+  'Rename it to match the rest of the module',
+  'Commit this with a clear message',
+  'Check the build from a clean checkout',
+  'Keep going',
+  'Add a test for the error path',
+  'Tidy the log output while you are there',
+  'Write the PR description',
+];
+const RESUME = ['Back now: pick up where we left off', "Morning. Where were we? Carry on with the next step", 'Back from lunch: finish the size setting'];
+
 export type DemoSummary = { sessions: number; events: number; usd: number };
 
 /** Fill an empty, migrated database with the demo ledger. */
@@ -276,9 +307,10 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
 
   const events: Ev[] = [];
   const insertSession = db.prepare(
-    `INSERT INTO sessions (session_id, title, project_dir, first_seen_at, last_seen_at, feature_override, feature_override_name)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO sessions (session_id, title, project_dir, first_seen_at, last_seen_at, feature_override, feature_override_name, ai_title)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   );
+  const insertTurn = db.prepare(`INSERT INTO session_turns (session_id, prompt_id, at, prompt) VALUES (?, ?, ?, ?)`);
   const insertAgent = db.prepare(`INSERT INTO agents (agent_id, session_id, workflow_id, agent_type, description) VALUES (?, ?, ?, ?, ?)`);
   const insertCommit = db.prepare(
     `INSERT INTO session_commits (session_id, commit_sha, subject, authored_at, author_email, branch, repo, link_source)
@@ -293,7 +325,7 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
   const prOf = (s: Session) => PRS.find((p) => p.project === s.project && p.branch === s.branch);
 
   const tx = db.transaction(() => {
-    for (const s of SESSIONS) {
+    for (const [si, s] of SESSIONS.entries()) {
       const sessionId = uuid();
       const model = s.model ?? OPUS;
       const calls = Math.round(s.calls * CALL_SCALE);
@@ -405,7 +437,32 @@ export function seedDemoLedger(db: DatabaseType.Database, opts: { now?: Date } =
 
       const first = mine[0]!.timestamp;
       const last = mine[mine.length - 1]!.timestamp;
-      insertSession.run(sessionId, s.title, s.project.dir, first, last, s.label?.key ?? null, s.label?.name ?? null);
+      insertSession.run(sessionId, s.title, s.project.dir, first, last, s.label?.key ?? null, s.label?.name ?? null, s.aiTitle ?? null);
+
+      // The prompts, each typed a moment before the main-thread call that
+      // starts its turn. An untitled session has none on record.
+      if (s.title) {
+        let mainSeen = 0;
+        let next = 0;
+        let k = 0;
+        slots.forEach((slot, i) => {
+          if (slot.agent) return;
+          const resumed = pauseAt.has(i) || i === overnightAt;
+          if (mainSeen === next || resumed) {
+            const at = Date.parse(mine[i]!.timestamp);
+            const before = i > 0 ? Date.parse(mine[i - 1]!.timestamp) : at - 8_000;
+            const text = k === 0
+              ? (s.prompt ?? s.title)
+              : resumed
+                ? RESUME[(si + k) % RESUME.length]!
+                : FOLLOW_UPS[(si * 7 + k * 3) % FOLLOW_UPS.length]!;
+            insertTurn.run(sessionId, `demo-prompt-${k}`, new Date(at - Math.min(4_000, (at - before) / 2)).toISOString(), text);
+            next = mainSeen + TURN_LENGTHS[(si + k) % TURN_LENGTHS.length]!;
+            k++;
+          }
+          mainSeen++;
+        });
+      }
       for (const a of agents) insertAgent.run(a.id, sessionId, a.workflow ?? null, a.type, a.description);
       insertSignal.run(sessionId, 'cwd', s.project.dir, first, last);
       if (s.branch) insertSignal.run(sessionId, 'branch', s.branch, first, last);

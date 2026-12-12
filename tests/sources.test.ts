@@ -26,6 +26,32 @@ describe('buildSources', () => {
     assert.equal(claude.usd, 9);
   });
 
+  // The window's first day is a local day, so a Copilot call counts by the
+  // local day it was made on, not its UTC date. `now` is real here, so each
+  // call is placed relative to local midnight today.
+  test('the Copilot split counts local days, east and west of UTC', () => {
+    const was = process.env.TZ;
+    // A $2 Copilot call at local hh:mm, `dayOffset` days from today, in zone `tz`;
+    // what today's Copilot line comes to.
+    const todaysCopilot = (tz: string, dayOffset: number, h: number, m: number) => {
+      process.env.TZ = tz;
+      const n = new Date();
+      const at = new Date(n.getFullYear(), n.getMonth(), n.getDate() + dayOffset, h, m).toISOString();
+      const db = new Database(':memory:'); runMigrations(db);
+      db.prepare(`INSERT INTO usage_events (id, session_id, timestamp, model, estimated_cost_usd, source)
+                  VALUES ('c','s',?,'gpt',2,'copilot')`).run(at);
+      return buildSources(db, { days: 1, claudeUsd: 9 }).sources.find((s) => s.key === 'copilot')?.usd ?? 0;
+    };
+    try {
+      // Auckland: 00:30 today, local, is still yesterday in UTC. It's today's.
+      assert.equal(todaysCopilot('Pacific/Auckland', 0, 0, 30), 2);
+      // Los Angeles: 23:30 yesterday, local, is already today in UTC. It isn't today's.
+      assert.equal(todaysCopilot('America/Los_Angeles', -1, 23, 30), 0);
+    } finally {
+      if (was === undefined) delete process.env.TZ; else process.env.TZ = was;
+    }
+  });
+
   test('omits cursor entry when there is no cursor data', () => {
     const db = new Database(':memory:'); runMigrations(db);
     const out = buildSources(db, { days: 30, claudeUsd: 12 });

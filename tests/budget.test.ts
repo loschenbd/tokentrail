@@ -4,14 +4,28 @@ import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import { buildBudget, cycleBounds } from '../src/dashboard/data/budget.js';
 
-// A usage_events row on `date` (YYYY-MM-DD) costing `usd`. Only the columns
-// buildBudget reads (timestamp, estimated_cost_usd) matter.
+// A usage_events row at local noon on `date` (YYYY-MM-DD) costing `usd`. Only
+// the columns buildBudget reads (timestamp, estimated_cost_usd, source) matter.
+// Local noon, not UTC noon: the budget's days are local, and UTC noon is the
+// next local day from 12 hours east of UTC.
 function seedEvent(db: Database.Database, id: string, date: string, usd: number) {
+  seedAt(db, id, new Date(`${date}T12:00:00`).toISOString(), usd);
+}
+// A usage_events row at an exact instant (ISO, UTC).
+function seedAt(db: Database.Database, id: string, iso: string, usd: number, source = 'jsonl') {
   db.prepare(
     `INSERT INTO usage_events
        (id, session_id, timestamp, model, estimated_cost_usd, source)
-     VALUES (?, 's', ?, 'claude', ?, 'jsonl')`
-  ).run(id, `${date}T12:00:00.000Z`, usd);
+     VALUES (?, 's', ?, 'claude', ?, ?)`
+  ).run(id, iso, usd, source);
+}
+// Run `fn` with the process (and so SQLite's 'localtime') in time zone `tz`.
+function inZone<T>(tz: string, fn: () => T): T {
+  const was = process.env.TZ;
+  process.env.TZ = tz;
+  try { return fn(); } finally {
+    if (was === undefined) delete process.env.TZ; else process.env.TZ = was;
+  }
 }
 function seedCursorDay(db: Database.Database, date: string, usd: number) {
   db.prepare(`INSERT INTO cursor_daily_cost (date, usd, updated_at) VALUES (?, ?, '2026-07-24')`).run(date, usd);
@@ -185,5 +199,37 @@ describe('buildBudget per-source', () => {
     assert.ok(r);
     assert.equal(r!.budgetUsd, 0);          // no global → 0 (UI hides global bar)
     assert.equal(r!.sources.length, 1);
+  });
+});
+
+// The cycle's dates are local, so a call belongs to the cycle of the LOCAL day
+// it was made on, whatever its UTC date. December 2026 with a day-1 cycle.
+describe('buildBudget counts local days', () => {
+  const budget = (db: Database.Database) => buildBudget(db, {
+    budgetUsd: 600, cycleStartDay: 1, today: '2026-12-05',
+    sourceBudgets: { claude: null, copilot: 50, cursor: null },
+  })!;
+
+  test('east of UTC: the first local morning is in, the last local night out', () => {
+    inZone('Pacific/Auckland', () => { // UTC+13 in December
+      const db = new Database(':memory:'); runMigrations(db);
+      seedAt(db, 'nov-night', '2026-11-30T10:00:00Z', 99);              // 30 Nov 23:00 local
+      seedAt(db, 'dec-1-morning', '2026-11-30T14:15:00Z', 10);          // 1 Dec 03:15 local
+      seedAt(db, 'dec-1-copilot', '2026-11-30T15:00:00Z', 3, 'copilot'); // 1 Dec 04:00 local
+      seedAt(db, 'jan-1-morning', '2026-12-31T12:00:00Z', 7);           // 1 Jan 01:00 local
+      const r = budget(db);
+      assert.equal(r.spentUsd, 13);
+      assert.equal(r.sources.find((s) => s.key === 'copilot')!.spentUsd, 3);
+    });
+  });
+
+  test('west of UTC: the last local evening is in, the evening before out', () => {
+    inZone('America/Los_Angeles', () => { // UTC−8 in December
+      const db = new Database(':memory:'); runMigrations(db);
+      seedAt(db, 'nov-evening', '2026-12-01T03:00:00Z', 99);   // 30 Nov 19:00 local
+      seedAt(db, 'dec-1-night', '2026-12-01T09:00:00Z', 4);    // 1 Dec 01:00 local
+      seedAt(db, 'dec-31-evening', '2027-01-01T05:00:00Z', 6); // 31 Dec 21:00 local
+      assert.equal(budget(db).spentUsd, 10);
+    });
   });
 });

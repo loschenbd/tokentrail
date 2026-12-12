@@ -13,13 +13,17 @@ export type HealResult = {
   ambiguous: string[];
 };
 
+// Runs in every process's migrations, so it must not read every event. GLOB
+// is case-sensitive, so SQLite takes the `local/` prefix from the (repo,
+// branch) index; a LIKE (case-insensitive) read the whole index, 0.5 s on a
+// 385,000-event ledger. The stamp is always lowercase (services/git.ts).
+export const LOCAL_REPOS_SQL = `SELECT DISTINCT repo FROM usage_events WHERE repo GLOB 'local/*'`;
+
 export function healLocalRepoIdentities(db: Database.Database): HealResult {
   const healed: HealResult['healed'] = [];
   const ambiguous: string[] = [];
 
-  const locals = db
-    .prepare(`SELECT DISTINCT repo FROM usage_events WHERE repo LIKE 'local/%'`)
-    .all() as Array<{ repo: string }>;
+  const locals = db.prepare(LOCAL_REPOS_SQL).all() as Array<{ repo: string }>;
   if (locals.length === 0) return { healed, ambiguous };
 
   // Both queries dedupe to DISTINCT project_dir BEFORE joining back to

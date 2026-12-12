@@ -148,7 +148,11 @@ export function runMigrations(db: Database.Database): void {
     // every column the triggers name exists.
     for (const stmt of ROLLUP_MARK_STATEMENTS) db.exec(stmt);
   });
-  tx();
+  // Immediate: the write lock first, waited for under busy_timeout. Deferred,
+  // the reads above took a snapshot, and when another process committed before
+  // the first write, SQLite refused the write at once (SQLITE_BUSY): the
+  // daemon's rollup child died of it beside the commits backfill.
+  tx.immediate();
   try {
     backfillLimitWeeks(db);
   } catch (err) {

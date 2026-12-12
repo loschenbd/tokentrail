@@ -509,9 +509,12 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const showDismissed = parseShowDismissed(req.query);
     const vm = buildWorthALook(getDb(), { showDismissed, hidden: hiddenProjectPatterns(), muted: mutedAnomalyKinds() });
     reply.type('text/html; charset=utf-8');
-    return shell(
-      { title: 'Findings · Tokentrail', activeTab: 'findings', days: opts.defaultDays, showDismissed },
-      renderWorthALook(vm)
+    // The trail's own health heads the page when something's wrong; the
+    // header's dot links here.
+    const trail = health();
+    return renderShell(
+      { title: 'Findings · Tokentrail', activeTab: 'findings', days: opts.defaultDays, health: trail },
+      renderWorthALook(vm, { health: trail })
     );
   });
 

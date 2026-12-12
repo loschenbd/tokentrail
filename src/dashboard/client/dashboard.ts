@@ -431,15 +431,21 @@ function main(): void {
       // success so the visual state catches up rather than nagging the user.
       if (!res.ok && res.status !== 409) throw new Error(res.status === 403 ? 'forbidden' : 'HTTP ' + res.status);
 
-      // Set aside while set-aside rows are hidden: fade the row out.
-      // Anything else (a restore, a mute, which changes every row of its
-      // kind, or a set-aside row that stays listed with new buttons): let
-      // the server draw the page again.
-      const showDismissed = document.body.dataset.showDismissed === '1';
+      // Set aside while set-aside rows are hidden: fade the row out. On
+      // Findings the page is then drawn again, so its groups and counts
+      // catch up. Anything else (a restore, a mute, which changes every row
+      // of its kind, or a set-aside row that stays listed with new buttons):
+      // draw the page again straight away. The flag sits inside <main>, so
+      // it's the shown page's own after a swap.
+      const showDismissed = document.querySelector('main [data-show-dismissed]') !== null;
       if (!showDismissed && (action === 'dismiss' || action === 'snooze')) {
+        const onFindings = row.closest('.findings-page') !== null;
         row.style.transition = 'opacity 200ms';
         row.style.opacity = '0';
-        setTimeout(function () { row.remove(); }, 200);
+        setTimeout(function () {
+          if (onFindings) reloadPage();
+          else row.remove();
+        }, 200);
         return;
       }
       reloadPage();

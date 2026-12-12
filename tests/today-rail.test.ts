@@ -105,11 +105,11 @@ describe('buildRailFindings', () => {
     assert.equal(f.items[0]!.sessions, 3);
   });
 
-  test(`shows at most ${RAIL_FINDINGS}; a feature finding opens the feature, a meter one opens limits`, () => {
+  test(`shows at most ${RAIL_FINDINGS}; a feature finding opens the feature, a meter one opens limits, a day its day`, () => {
     const db = findingsDb();
-    seedFinding(db, { feature: 'offline maps', severity: 'high' });
+    seedFinding(db, { kind: 'burning_feature', feature: 'offline maps', severity: 'high' });
     seedFinding(db, { kind: 'meter_drift', severity: 'high' });
-    for (let i = 0; i < 4; i++) seedFinding(db, {});
+    for (let i = 0; i < 4; i++) seedFinding(db, { kind: 'hot_session' });
     const f = buildRailFindings(db, { now: NOW });
     assert.equal(f.items.length, RAIL_FINDINGS);
     assert.equal(f.active, 6);
@@ -117,22 +117,26 @@ describe('buildRailFindings', () => {
     assert.deepEqual(f.items.slice(0, 2).map((i) => i.href).sort(), ['/feature/offline%20maps', '/limits']);
     assert.match(f.items[2]!.href!, /^\/session\/seed-\d+$/);
     assert.equal(f.items[2]!.sessions, 1);
+    // A heavy day opens Spend on that day.
+    const db2 = findingsDb();
+    seedFinding(db2, { kind: 'spike_day' });
+    assert.equal(buildRailFindings(db2, { now: NOW }).items[0]!.href, '/spend?from=2026-12-10&to=2026-12-10');
   });
 
   test("a feature's or project's page keeps the findings on its features or its sessions", () => {
     const db = findingsDb();
-    seedFinding(db, { feature: 'offline-maps', reason: 'on the feature' });
-    seedFinding(db, { session: 's-own', reason: 'its own session' });
-    seedFinding(db, { kind: 'cache_rebuild', sessions: ['s-elsewhere', 's-own'], reason: 'one of several sessions' });
-    seedFinding(db, { feature: 'saved-searches', reason: 'another feature' });
-    seedFinding(db, { session: 's-other', reason: 'another session' });
-    seedFinding(db, { kind: 'meter_drift', reason: 'the meter' });
-    const reasons = (within: { featureKeys: string[]; sessionIds: string[] }) =>
-      buildRailFindings(db, { now: NOW, within }).items.map((i) => i.reason).sort();
-    assert.deepEqual(reasons({ featureKeys: ['offline-maps'], sessionIds: ['s-own'] }), ['its own session', 'on the feature', 'one of several sessions']);
-    assert.deepEqual(reasons({ featureKeys: ['offline-maps'], sessionIds: [] }), ['on the feature']);
+    const onFeature = seedFinding(db, { feature: 'offline-maps' });
+    const ownSession = seedFinding(db, { session: 's-own' });
+    const ofSeveral = seedFinding(db, { kind: 'cache_rebuild', sessions: ['s-elsewhere', 's-own'] });
+    seedFinding(db, { feature: 'saved-searches' });
+    seedFinding(db, { session: 's-other' });
+    seedFinding(db, { kind: 'meter_drift' });
+    const kept = (within: { featureKeys: string[]; sessionIds: string[] }) =>
+      buildRailFindings(db, { now: NOW, within }).items.map((i) => i.id).sort((a, b) => a - b);
+    assert.deepEqual(kept({ featureKeys: ['offline-maps'], sessionIds: ['s-own'] }), [onFeature, ownSession, ofSeveral]);
+    assert.deepEqual(kept({ featureKeys: ['offline-maps'], sessionIds: [] }), [onFeature]);
     // Nothing to keep: nothing kept, not everything.
-    assert.deepEqual(reasons({ featureKeys: [], sessionIds: [] }), []);
+    assert.deepEqual(kept({ featureKeys: [], sessionIds: [] }), []);
     assert.equal(buildRailFindings(db, { now: NOW, within: { featureKeys: [], sessionIds: [] } }).active, 0);
   });
 
@@ -141,17 +145,17 @@ describe('buildRailFindings', () => {
     db.prepare(`INSERT INTO feature_rollups (id, date, feature_key, feature_name, repo, total_cost_usd)
                 VALUES ('r1', '2026-12-10', 'secret-plan', 'Secret plan', 'fernwood/secret-garden', 5)`).run();
     seedFinding(db, { feature: 'secret-plan', severity: 'high' });
-    seedFinding(db, { reason: 'visible' });
+    const visible = seedFinding(db, {});
     const f = buildRailFindings(db, { now: NOW, hidden: ['secret-garden'] });
-    assert.deepEqual(f.items.map((i) => i.reason), ['visible']);
+    assert.deepEqual(f.items.map((i) => i.id), [visible]);
   });
 
   test('a muted kind stays on the Findings page and out of the count', () => {
     const db = findingsDb();
-    seedFinding(db, { kind: 'retry_loop', severity: 'high', firstSeenDaysAgo: 0, extra: 9, reason: 'muted loops' });
-    seedFinding(db, { reason: 'heard' });
+    seedFinding(db, { kind: 'retry_loop', severity: 'high', firstSeenDaysAgo: 0, extra: 9 });
+    const heard = seedFinding(db, {});
     const f = buildRailFindings(db, { now: NOW, muted: ['retry_loop'] });
-    assert.deepEqual(f.items.map((i) => i.reason), ['heard']);
+    assert.deepEqual(f.items.map((i) => i.id), [heard]);
     assert.equal(f.active, 1);
     assert.equal(f.fresh, 0);
   });
@@ -223,16 +227,19 @@ describe('Running now, the glass panel', () => {
 // ── The rail's findings ──────────────────────────────────────────────────────
 
 function railFinding(over: Partial<RailFinding> = {}): RailFinding {
-  return { id: 7, kind: 'cache_rebuild', reason: '9 cache rebuilds cost ~$7.05 more', extraUsd: 7.05, multiplier: 2, fix: 'Compact before a long break.', href: '/session/s-a', sessions: 1, fresh: true, ...over };
+  return {
+    id: 7, kind: 'cache_rebuild', title: 'The cache lapsed before 9 calls', detail: 'Most came after 5–60 minutes idle.',
+    extraUsd: 7.05, multiplier: 2, fix: 'Compact before a long break.', href: '/session/s-a', sessions: 1, fresh: true, ...over,
+  };
 }
 
 describe('renderRailFindings', () => {
-  test('each finding: a mark, what happened, its price, the rule, and what to do about it', () => {
+  test('each finding: a mark, what happened, its price, the figures, and what to do about it', () => {
     const html = renderRailFindings({ items: [railFinding()], active: 1, fresh: 1 });
     assert.match(html, /<div class="find" data-anomaly-id="7">/);
-    assert.match(html, /<span class="g" aria-hidden="true">↻<\/span>/);
+    assert.match(html, /<span class="g" aria-hidden="true">↻<\/span><span class="t">The cache lapsed before 9 calls<\/span>/);
     assert.match(html, /<span class="v num"[^>]*>\$7\.05<\/span>/);
-    assert.match(html, /<span class="d">Compact before a long break\.<\/span>/);
+    assert.match(html, /<span class="d">Most came after 5–60 minutes idle\.<\/span>\s*<span class="d">Compact before a long break\.<\/span>/);
     // Snooze and dismiss post to the same routes the Findings page uses.
     // They wrap as a pair.
     assert.match(html, /<a href="\/session\/s-a">Open the session<\/a><span class="acts-set"><button type="button" class="anomaly-action" data-action="snooze" title="[^"]+">Snooze a week<\/button><button type="button" class="anomaly-action" data-action="dismiss">Dismiss<\/button><\/span>/);
@@ -249,7 +256,7 @@ describe('renderRailFindings', () => {
 
   test('escapes what it is given, names the costliest of several sessions, and links to the rest', () => {
     const html = renderRailFindings({
-      items: [railFinding({ reason: '<img src=x>', fix: null, sessions: 3 })],
+      items: [railFinding({ title: '<img src=x>', detail: '', fix: null, sessions: 3 })],
       active: 13, fresh: 0,
     });
     assert.doesNotMatch(html, /<img/);

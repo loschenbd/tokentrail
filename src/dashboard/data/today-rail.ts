@@ -4,6 +4,7 @@ import { SEVERITY_RANK } from '../../../config/anomaly.js';
 import { buildWorthALook, type WorthALookVM } from './worth-a-look.js';
 import { buildReceipts } from './pr-receipts.js';
 import { prKey } from './feature-shipped.js';
+import { findingDetail, findingHref, findingTitle } from '../lib/finding-words.js';
 
 // Today's right-hand rail: the few findings worth a look now, and what each
 // PR merged today cost to make.
@@ -15,7 +16,10 @@ type Finding = WorthALookVM['items'][number];
 export type RailFinding = {
   id: number;
   kind: string;
-  reason: string;
+  /** What happened, in a sentence (finding-words findingTitle). */
+  title: string;
+  /** The figures behind it; may be empty. */
+  detail: string;
   /** What a mechanical fix would have saved, when the finding is priced. */
   extraUsd: number | null;
   multiplier: number;
@@ -74,22 +78,15 @@ export function buildRailFindings(
 }
 
 function toRail(a: Finding): RailFinding {
-  const session = a.sessions[0] ?? a.sessionId;
-  const href = a.featureKey
-    ? `/feature/${encodeURIComponent(a.featureKey)}`
-    : a.kind === 'meter_drift'
-      ? '/limits'
-      : session
-        ? `/session/${encodeURIComponent(session)}`
-        : null;
   return {
     id: a.id,
     kind: a.kind,
-    reason: a.reason,
+    title: findingTitle(a),
+    detail: findingDetail(a),
     extraUsd: a.extraUsd,
     multiplier: a.multiplier,
     fix: a.fix,
-    href,
+    href: findingHref(a),
     sessions: a.sessions.length > 0 ? a.sessions.length : a.sessionId ? 1 : 0,
     fresh: FRESH.has(a.state),
   };

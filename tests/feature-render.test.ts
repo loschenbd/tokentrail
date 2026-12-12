@@ -72,7 +72,8 @@ function session(i: number, over: Partial<FeatureDetailVM['sessions'][number]> =
 const finding = (over: Partial<RailFinding> = {}): RailFinding => ({
   id: 1,
   kind: 'over_baseline',
-  reason: 'Feature X spent more than usual',
+  title: 'Feature X spent more than usual',
+  detail: '',
   extraUsd: null,
   multiplier: 3,
   fix: null,

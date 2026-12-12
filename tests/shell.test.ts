@@ -180,16 +180,21 @@ describe('renderShell trail health', () => {
     assert.equal(html.includes('trail-health'), false);
   });
 
-  test('the dot sits in the header with its words, state and detail', () => {
+  test('the dot sits in the header with its words, state and detail, and opens Findings', () => {
+    const issue = { id: 'enrichment-behind', state: 'behind', level: 'warn', label: 'Enrichment 4 h behind', detail: 'x' } as const;
     const html = renderShell(
-      { title: 't', activeTab: 'today', days: 30, health: { state: 'behind', label: 'Enrichment 4 h behind', detail: 'Commits <b>last</b> matched at 09:00.' } },
+      { title: 't', activeTab: 'today', days: 30, health: { state: 'behind', label: 'Enrichment 4 h behind', detail: 'Commits <b>last</b> matched at 09:00.', issues: [issue] } },
       '',
     );
     const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+    // Something wrong: it opens the list of what, at the top of Findings.
     assert.match(
       header,
-      /<div class="header-right"><span class="trail-health" data-state="behind" role="status" title="Commits &lt;b&gt;last&lt;\/b&gt; matched at 09:00\."><span class="health-dot" aria-hidden="true"><\/span><span class="health-label">Enrichment 4 h behind<\/span><\/span><a class="nav-gear"/,
+      /<div class="header-right"><a class="trail-health" href="\/findings#trail-health" data-state="behind" title="Commits &lt;b&gt;last&lt;\/b&gt; matched at 09:00\." aria-label="Trail health: Enrichment 4 h behind"><span class="health-dot" aria-hidden="true"><\/span><span class="health-label">Enrichment 4 h behind<\/span><\/a><a class="nav-gear"/,
     );
+    // Up to date: Findings itself, which says when the checks last ran.
+    const ok = renderShell({ title: 't', activeTab: 'today', days: 30, health: { state: 'ok', label: 'Up to date' } }, '');
+    assert.match(ok, /<a class="trail-health" href="\/findings" data-state="ok"/);
   });
 });
 

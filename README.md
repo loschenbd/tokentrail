@@ -815,18 +815,21 @@ on your machine.
 A Claude Code statusline drawn from the daemon's ledger (figures made up):
 
 ```
-Trail maps · session ~$3.20 (agents ~$1.10) · today ~$42.10 · 5h 24% · wk 41% (16 pts under pace) · cache 22m (rebuild ~$0.85)
+Trail maps · session ~$3.20 (agents ~$1.10) · today ~$42.10 · 5h 24% · wk 41% · pace 57% · cache 22m (rebuild ~$0.85)
 ```
 
 From left: the feature this session's latest work counts toward; the
 session's cost, including its subagents and Workflow runs (Claude Code's own
 figure until the session is ingested); today's spend, as on the menu bar;
-the 5-hour and weekly limits, with how far the week is ahead of or under an
-even pace; the prompt cache's time left and what letting it go cold would
-cost (the cached tokens at the write price, less the read price). The top
+the 5-hour and weekly limits, with where an even pace through the week would
+be now (the steady-pace tick on Limits); the prompt cache's time left, as a
+clock in its last five minutes (`cache 3:12`, as Running now counts it), and
+what letting it lapse would cost (the cached tokens at the write price, less
+the read price). The top
 limit alert, when there is one, leads the line. `~$` marks every figure as
-an estimate. Narrow terminals get shorter forms first, then lose the
-feature, the cache, today and the session, in that order.
+an estimate. Narrow terminals get shorter forms first (the pace goes, then
+the 5-hour window, leaving the week), then lose the feature, the cache,
+today and the session, in that order.
 
 [Trail health](#trail-health) joins the line only where it bears on these
 figures: `capture stalled` leads it when the daemon has stopped reading

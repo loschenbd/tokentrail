@@ -6,14 +6,17 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import {
+  cacheLeft,
   columnsOf,
   daemonBody,
   formatStatusline,
+  paceAt,
   paceDelta,
   parseStatuslineInput,
   usd,
   type StatuslineData,
 } from '../src/lib/statusline.js';
+import { countdownText } from '../src/dashboard/render/running.js';
 import { buildStatusline, cacheLapseUsd } from '../src/dashboard/data/statusline.js';
 import {
   askDaemon,
@@ -120,7 +123,7 @@ describe('formatStatusline', () => {
     const line = formatStatusline(parseStatuslineInput(stdin()), data(), plain);
     assert.equal(
       line,
-      'Trail maps · session ~$3.20 (agents ~$1.10) · today ~$42.10 · 5h 24% · wk 41% (16 pts under pace) · cache 25m (rebuild ~$0.85)',
+      'Trail maps · session ~$3.20 (agents ~$1.10) · today ~$42.10 · 5h 24% · wk 41% · pace 57% · cache 25m (rebuild ~$0.85)',
     );
   });
 
@@ -133,7 +136,7 @@ describe('formatStatusline', () => {
 
   test('without the daemon, stdin alone still gives the session, limits and cache', () => {
     const line = formatStatusline(parseStatuslineInput(stdin()), null, plain);
-    assert.equal(line, 'session ~$1.50 · 5h 24% · wk 41% (16 pts under pace) · cache 25m');
+    assert.equal(line, 'session ~$1.50 · 5h 24% · wk 41% · pace 57% · cache 25m');
   });
 
   test('nothing to show prints a dash', () => {
@@ -158,9 +161,41 @@ describe('formatStatusline', () => {
     assert.equal(tight.includes('cache'), false);
   });
 
-  test('a cold cache says so, with the rebuild price', () => {
+  test('a lapsed cache says so, as Running now does, with the rebuild price', () => {
     const cold = parseStatuslineInput(stdin({ prompt_cache: { warm: false, caching_observed: true, ttl: '5m', expires_at: null, recache_tokens_if_cold: 1000 } }));
-    assert.match(formatStatusline(cold, data(), plain), /cache cold \(rebuild ~\$0\.85\)/);
+    assert.match(formatStatusline(cold, data(), plain), /cache lapsed \(rebuild ~\$0\.85\)/);
+    // Warm by the flag, but past its time: lapsed too.
+    const late = parseStatuslineInput(stdin({ prompt_cache: { warm: true, caching_observed: true, ttl: '5m', expires_at: sec(NOW - 1000), recache_tokens_if_cold: 1000 } }));
+    assert.match(formatStatusline(late, null, plain), /cache lapsed$/);
+  });
+
+  test('a cache counts down as a clock in its last five minutes, as Running now does', () => {
+    const left = (ms: number) => formatStatusline(
+      parseStatuslineInput(stdin({ prompt_cache: { warm: true, caching_observed: true, ttl: '5m', expires_at: (NOW + ms) / 1000 } })), null, plain,
+    ).split(' · ').at(-1);
+    assert.equal(left(192_000), 'cache 3:12');
+    assert.equal(left(52_000), 'cache 0:52');
+    assert.equal(left(400), 'cache 0:01', 'rounded up: a warm cache never reads 0:00');
+    assert.equal(left(299_000), 'cache 4:59');
+    assert.equal(left(300_000), 'cache 5m');
+    assert.equal(left(22 * 60_000 - 30_000), 'cache 22m');
+    assert.equal(cacheLeft(192_000), countdownText(192_000), 'the same clock as Running now');
+  });
+
+  test('the week: used and where an even pace would be now; narrow lines keep the used figure', () => {
+    const input = parseStatuslineInput(stdin());
+    assert.match(formatStatusline(input, null, plain), /5h 24% · wk 41% · pace 57%/);
+    const reset = new Date(NOW + 3.5 * DAY).toISOString();
+    assert.equal(paceAt({ pct: 60, resetsAt: reset }, NOW), 50);
+    assert.equal(paceAt({ pct: 60, resetsAt: null }, NOW), null);
+    // No reset time, no pace: the used figure alone.
+    const noReset = data({ week: { pct: 41, resetsAt: null, projectedPct: null }, fiveHour: null });
+    assert.match(formatStatusline(input, noReset, plain), /wk 41%(?! · pace)/);
+    // Tight: the pace goes first, then the 5-hour window; the week stays.
+    const at = (columns: number) => formatStatusline(input, null, { ...plain, columns });
+    assert.equal(at(70), 'session ~$1.50 · 5h 24% · wk 41% · pace 57% · cache 25m');
+    assert.equal(at(60), 'session ~$1.50 · 5h 24% · wk 41% · cache 25m');
+    assert.equal(at(40), 'session ~$1.50 · wk 41%');
   });
 
   test('colors only the limits and alerts, and only when asked', () => {
@@ -431,7 +466,7 @@ describe('tokentrail statusline', () => {
     const { d, posted } = deps({ whoami: { app: 'tokentrail', uid: 502 } });
     const out = await renderStatusline(JSON.stringify(stdin()), {}, d);
     assert.equal(posted.length, 0);
-    assert.equal(out, 'session ~$1.50 · 5h 24% · wk 41% (16 pts under pace) · cache 25m');
+    assert.equal(out, 'session ~$1.50 · 5h 24% · wk 41% · pace 57% · cache 25m');
   });
 
   test('no token, a dead port or a slow daemon: stdin alone, never an error', async () => {

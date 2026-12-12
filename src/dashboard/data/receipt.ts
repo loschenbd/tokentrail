@@ -613,13 +613,14 @@ export function buildPrReceipt(
   const cut = spendBoundaries(db, sessionIds, assignment);
   const shipped = cut.assignment.shipped.get(key);
 
-  const rows = db
-    .prepare(
-      `SELECT ${CALL_COLUMNS}, ${SIGNAL_COLUMNS} ${SIGNAL_JOINS}
-        WHERE e.session_id IN (SELECT value FROM json_each(?)) AND e.estimated_cost_usd > 0
-        ORDER BY e.timestamp`
-    )
-    .all(JSON.stringify(sessionIds)) as CallRow[];
+  // Its sessions' calls, walked one at a time: they can run to tens of
+  // thousands, and held at once they set the daemon's high-water mark. An open
+  // walk stops the connection writing, so it opens in the loop, which closes it.
+  const walk = db.prepare(
+    `SELECT ${CALL_COLUMNS}, ${SIGNAL_COLUMNS} ${SIGNAL_JOINS}
+      WHERE e.session_id IN (SELECT value FROM json_each(?)) AND e.estimated_cost_usd > 0
+      ORDER BY e.timestamp`
+  );
   const resolve = resolver();
   const book = loadRateBook(db);
   const bucketers = new Map<string, (atMs: number) => string>();
@@ -634,7 +635,7 @@ export function buildPrReceipt(
   let scopeCalls = 0;
   let calls = 0;
   const sources = new Set<string>();
-  for (const r of rows) {
+  for (const r of walk.iterate(JSON.stringify(sessionIds)) as IterableIterator<CallRow>) {
     const res = resolve(r);
     if (opts.featureKey) {
       if (res.key !== opts.featureKey || r.local_date < since!) continue;

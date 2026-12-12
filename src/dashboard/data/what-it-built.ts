@@ -138,7 +138,15 @@ export function buildWhatItBuilt(
   const end = day(opts.to ?? opts.from, 1);
   const bySource = opts.source ? `AND e.source IN (${SOURCE_VALUES[opts.source].map((v) => `'${v}'`).join(', ')})` : '';
 
-  const rows = db
+  const prsByBranch = branchPrs(db, hidden);
+  const gitMerged = gitMerges(db, hidden);
+  const book = loadRateBook(db);
+
+  // The window's calls, walked one at a time. A busy month is tens of
+  // thousands of them, and held at once they took the daemon past 400 MB for
+  // a fold under 1 MB. An open walk stops the connection writing (ingest
+  // shares it), so it opens in the loop below, which always closes it.
+  const walk = db
     .prepare(
       `SELECT ${SIGNAL_COLUMNS},
               e.session_id, e.timestamp, e.estimated_cost_usd AS usd, e.model,
@@ -148,12 +156,7 @@ export function buildWhatItBuilt(
          ${SIGNAL_JOINS}
         WHERE e.timestamp >= ? AND e.timestamp < ? AND ${visible} ${bySource}
         ORDER BY e.timestamp, e.id`
-    )
-    .all(start.toISOString(), end.toISOString()) as EventRow[];
-
-  const prsByBranch = branchPrs(db, hidden);
-  const gitMerged = gitMerges(db, hidden);
-  const book = loadRateBook(db);
+    );
 
   const flow = new Map(SPEND_OUTCOMES.map((o) => [o, { usd: 0, things: new Set<string>() }]));
   const features = new Map<string, FeatureAcc>();
@@ -162,7 +165,7 @@ export function buildWhatItBuilt(
   const kinds = emptyKinds();
   let total = 0;
 
-  for (const r of rows) {
+  for (const r of walk.iterate(start.toISOString(), end.toISOString()) as IterableIterator<EventRow>) {
     const usd = r.usd || 0;
     total += usd;
     const res = resolveFeatureWithLevel(r);

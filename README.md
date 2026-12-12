@@ -544,8 +544,11 @@ tokentrail demo        # Serve a made-up ledger on its own port, to try it out o
 tokentrail run-all     # Walk the full trail end-to-end.
 ```
 
-See `tokentrail <command> --help` for flags. `--offline`, before or after any
-command, runs it without contacting anything outside your Mac.
+`tokentrail --help` lists every command in four groups: Look, Set up, Sync &
+export, and Maintain. See `tokentrail <command> --help` for flags. `--offline`,
+before or after any command, runs it without contacting anything outside your
+Mac. `report` and `budget` print costs with thousands separators, and every
+money table in `report` ends with "Estimated at list prices."
 
 ### Structured output (`--json`, `--csv`)
 
@@ -1019,16 +1022,19 @@ tokentrail budget
 ```
 Budget — cycle 2026-08-01 → 2026-09-01 (day 15/31)
 ────────────────────────────────────────────────────────────────
-  [██████████████▸░░░░░░░░░]
-  Spent      $126.40 of $200.00  (63.2%)
-  Projected  $231.80 by cycle end  (115.9%) ⚠ over
-             likely $198.40 to $265.20, from your usual weekdays and weekends
+  [███████████████░░░░░░░░▸]
+  Spent $126.40 of $200.00 (63.2%).
+  On track to finish at $231.80, 1.2× the budget.
+  Likely $198.40 to $265.20, from your usual weekdays and weekends.
   (estimated · Claude + Copilot + Cursor)
 ```
 
-The same status surfaces in the menu-bar app as a budget bar (a caret marks the
-projected month-end position; color shifts green → amber → red), in Today's
-month figure, and in Spend's sentence about the month. All figures are estimated.
+The bar fills with what's spent, and a caret marks where the cycle is
+heading. The forecast reads as a share of the budget while it's under ("92%
+of the budget") and as a multiple once it's over ("1.2× the budget").
+Per-source budgets get a line each below. The same status shows on Limits, in Today's month
+figure, in Spend's sentence about the month, and in the menu-bar panel as a
+gauge when no plan limits are read. All figures are estimated.
 
 ### Configuration
 

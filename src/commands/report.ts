@@ -16,6 +16,7 @@ import {
   type OutputFormat,
   printHiddenNote,
 } from '../lib/output-format.js';
+import { cliUsd, columns, LIST_PRICES } from '../lib/cli-money.js';
 
 export type ReportOptions = {
   days?: number;
@@ -285,37 +286,34 @@ function emitSourceReport(d: SourceReport, format: 'json' | 'csv', hiddenPattern
 }
 
 function renderFeatureReport(data: FeatureReport): void {
-  const sep = '─'.repeat(64);
-  console.log(buildTitle(data.days, data.filters));
-  console.log(sep);
+  console.log(featureReportLines(data).join('\n'));
+}
 
-  if (data.features.length === 0) {
-    console.log('No trail found for this filter.');
-    const cursorLane = formatCursorLane(data.cursor);
-    if (cursorLane) console.log(cursorLane);
-    return;
-  }
-
-  console.log(pad('Feature', 32) + pad('Cost', 12) + pad('Sessions', 10) + pad('Branches', 10));
-  for (const r of data.features) {
-    const label = r.featureName.length > 30 ? r.featureName.slice(0, 29) + '…' : r.featureName;
-    console.log(
-      pad(label, 32) +
-        pad('$' + r.costUsd.toFixed(2), 12) +
-        pad(String(r.sessions), 10) +
-        pad(String(r.branches.length), 10)
-    );
-  }
-  console.log(sep);
-  console.log(
-    pad('Total', 32) +
-      pad('$' + data.totals.costUsd.toFixed(2), 12) +
-      pad(String(data.totals.sessions), 10) +
-      pad(String(data.totals.branches), 10)
-  );
-
+/**
+ * The feature table as `tokentrail report` prints it: costs and counts
+ * right-aligned so their digits line up, thousands separated, and the
+ * table closed by the line that says what the figures are.
+ */
+export function featureReportLines(data: FeatureReport): string[] {
+  const out = [buildTitle(data.days, data.filters)];
   const cursorLane = formatCursorLane(data.cursor);
-  if (cursorLane) console.log(cursorLane);
+  if (data.features.length === 0) {
+    out.push(rule([]), 'No trail found for this filter.');
+    if (cursorLane) out.push(cursorLane);
+    return out;
+  }
+  const table = columns(
+    [
+      ['Feature', 'Cost', 'Sessions', 'Branches'],
+      ...data.features.map((r) => [shorten(r.featureName, 30), cliUsd(r.costUsd), String(r.sessions), String(r.branches.length)]),
+      ['Total', cliUsd(data.totals.costUsd), String(data.totals.sessions), String(data.totals.branches)],
+    ],
+    ['left', 'right', 'right', 'right'],
+  );
+  out.push(...framed(table), LIST_PRICES);
+  // Cursor's lane is its own account-wide figure, so it comes after the line.
+  if (cursorLane) out.push(cursorLane);
+  return out;
 }
 
 // Dedicated per-source view. Reads usage_events (filtered by source) rather
@@ -332,28 +330,47 @@ export function runSourceReport(
 }
 
 function renderSourceReport(d: SourceReport): void {
-  const sep = '─'.repeat(64);
-  console.log(`Tokentrail — Last ${d.days} day${d.days === 1 ? '' : 's'} · source=${d.source} (estimated)`);
-  console.log(sep);
+  console.log(sourceReportLines(d).join('\n'));
+}
 
+/** One source's report, by repo and branch, then by model; the line closes both. */
+export function sourceReportLines(d: SourceReport): string[] {
+  const out = [`Tokentrail — Last ${d.days} day${d.days === 1 ? '' : 's'} · source=${d.source} (estimated)`];
   if (d.branches.length === 0) {
-    console.log(`No ${d.source} usage found for this window.`);
-    return;
+    out.push(rule([]), `No ${d.source} usage found for this window.`);
+    return out;
   }
+  const table = columns(
+    [
+      ['Repo · Branch', 'Cost', 'Sessions'],
+      ...d.branches.map((r) => [shorten(`${r.repo} · ${r.branch}`, 38), cliUsd(r.costUsd), String(r.sessions)]),
+      ['Total', cliUsd(d.totals.costUsd), String(d.totals.sessions)],
+    ],
+    ['left', 'right', 'right'],
+  );
+  out.push(...framed(table), '', 'By model');
+  const models = columns(
+    // "turn " is padded to "turns" so the counts' last digits line up.
+    d.models.map((m) => [m.model, cliUsd(m.costUsd), `${m.events.toLocaleString('en-US')} ${(m.events === 1 ? 'turn' : 'turns').padEnd(5)}`]),
+    ['left', 'right', 'right'],
+  );
+  out.push(...models.map((l) => `  ${l}`), LIST_PRICES);
+  return out;
+}
 
-  console.log(pad('Repo · Branch', 40) + pad('Cost', 12) + pad('Sessions', 10));
-  for (const r of d.branches) {
-    const label = `${r.repo} · ${r.branch}`;
-    const shown = label.length > 38 ? label.slice(0, 37) + '…' : label;
-    console.log(pad(shown, 40) + pad('$' + r.costUsd.toFixed(2), 12) + pad(String(r.sessions), 10));
-  }
-  console.log(sep);
-  console.log(pad('Total', 40) + pad('$' + d.totals.costUsd.toFixed(2), 12) + pad(String(d.totals.sessions), 10));
+/** A header row, its rows and a total under one rule each: the table's frame. */
+function framed(table: string[]): string[] {
+  const sep = rule(table);
+  return [sep, ...table.slice(0, -1), sep, table[table.length - 1]!];
+}
 
-  console.log('\nBy model');
-  for (const m of d.models) {
-    console.log(`  ${pad(m.model, 30)} $${m.costUsd.toFixed(2)} · ${m.events} turn${m.events === 1 ? '' : 's'}`);
-  }
+/** The rule under a title: 64 wide, or as wide as the table under it. */
+function rule(table: readonly string[]): string {
+  return '─'.repeat(Math.max(64, ...table.map((l) => l.length)));
+}
+
+function shorten(s: string, max: number): string {
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s;
 }
 
 /** Cursor's lane: account-wide metered dollars plus AI-authored lines. Null when empty. */
@@ -437,11 +454,6 @@ function filterLabel(f: { repo: string | null; feature: string | null }): string
 function buildTitle(days: number, f: { repo: string | null; feature: string | null }): string {
   const range = `Last ${days} day${days === 1 ? '' : 's'}`;
   return `Tokentrail — ${range}${filterLabel(f)}`;
-}
-
-function pad(s: string, width: number): string {
-  if (s.length >= width) return s;
-  return s + ' '.repeat(width - s.length);
 }
 
 function splitBranches(csv: string | null): string[] {

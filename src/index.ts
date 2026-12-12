@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, parse } from 'node:path';
 import { installOfflineFence } from './lib/network.js';
+import { groupHelp } from './lib/cli-help.js';
 
 // --offline, anywhere before a `--`: nothing leaves this Mac for this command
 // or anything it starts (the env var is inherited). Taken out of argv so
@@ -821,4 +822,6 @@ if (process.argv.length === 2) {
   if (await ledgerIsEmpty()) process.argv.push('welcome');
 }
 
+// Every command is declared by now: `--help` lists them in groups.
+groupHelp(program);
 program.parseAsync(process.argv);

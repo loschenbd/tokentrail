@@ -324,12 +324,17 @@ describe('fetching ahead, motion and no script', opts, () => {
       const a = Element.prototype.animate;
       Element.prototype.animate = function (...x) { if (this.id === 'main') window.__fades++; return a.apply(this, x); };
       true`;
-    await fresh('/');
-    await tab.evaluate(count);
-    await swapByClick('.nav-tabs a[href="/limits"]');
-    assert.deepEqual(await tab.evaluate(`[window.__vt, window.__fades]`), [0, 1]);
-    await tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    // Both halves pin the setting. Unpinned, the page follows the OS, and the
+    // release gate's macOS runner reports reduced motion: no fade there.
+    const motion = (value: 'no-preference' | 'reduce') =>
+      tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
     try {
+      await motion('no-preference');
+      await fresh('/');
+      await tab.evaluate(count);
+      await swapByClick('.nav-tabs a[href="/limits"]');
+      assert.deepEqual(await tab.evaluate(`[window.__vt, window.__fades]`), [0, 1]);
+      await motion('reduce');
       await fresh('/');
       await tab.evaluate(count);
       await swapByClick('.nav-tabs a[href="/limits"]');

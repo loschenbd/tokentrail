@@ -1,6 +1,7 @@
+import { crossAttr, tipAttr, type ChartCross, type ChartTip } from './chart-tip.js';
 import { escapeHtml } from './html.js';
 import { smoothAt, smoothPath, smoothSegments, type Pt } from './smooth-path.js';
-import type { DayTrailPayload, TrailRebuildMark } from '../client/payload-types.js';
+import type { DayTrailPayload, TrailMerge, TrailRebuildMark } from '../client/payload-types.js';
 
 // Today's trail as an SVG string: the running total against a usual-weekday
 // band, a dashed projection to midnight with its range, ◆ for PRs merged and
@@ -21,6 +22,95 @@ const CAUSE: Record<TrailRebuildMark['cause'], string> = {
   trimmed: 'right after the context was compacted',
   other: 'with no pause (a model or setting change)',
 };
+
+// On a busy day marks crowd the line: diamonds closer than MERGE_GAP pixels
+// (rings: REBUILD_GAP) to the first of a run share one mark, and its tip lists
+// them. Labels go only where they collide with nothing, the biggest bunches
+// first, up to a few; every mark's tip says the rest.
+const MERGE_GAP = 22;
+const REBUILD_GAP = 14;
+const TIP_ROWS = 12;
+// More bunches than this and the marks would hide the line: they move into
+// two lanes under the hours instead (LANES_H tall), where nothing is labelled
+// but the lanes' counts, and the gap between bunches can be tighter.
+const ON_LINE_MAX = { wide: 12, small: 6 };
+const LANES_H = 40;
+const LANE_GAP = 16;
+
+type LabelBox = { l: number; r: number; t: number; b: number };
+const collides = (a: LabelBox, b: LabelBox) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+/** A label's width: 0.6em a character is generous for the sans's digits. */
+const textW = (s: string, px: number) => s.length * px * 0.6;
+
+/** Marks within `gap` pixels of the first of a run share it. */
+function bunch<T extends { h: number }>(items: readonly T[], x: (h: number) => number, gap: number): T[][] {
+  const runs: T[][] = [];
+  for (const it of [...items].sort((a, b) => a.h - b.h)) {
+    const run = runs[runs.length - 1];
+    if (run && x(it.h) - x(run[0]!.h) < gap) run.push(it);
+    else runs.push([it]);
+  }
+  return runs;
+}
+const meanH = (run: ReadonlyArray<{ h: number }>) => run.reduce((s, m) => s + m.h, 0) / run.length;
+const short = (s: string, max = 70) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
+const prHref = (repo: string, n: number) => {
+  const at = repo.indexOf('/');
+  const path = at > 0 ? `${encodeURIComponent(repo.slice(0, at))}/${encodeURIComponent(repo.slice(at + 1))}` : encodeURIComponent(repo);
+  return `/pr/${path}/${n}`;
+};
+const more = (n: number) => (n > TIP_ROWS ? `+${n - TIP_ROWS} more` : undefined);
+
+function mergeTip(run: TrailMerge[]): ChartTip {
+  const m = run[0]!;
+  if (run.length === 1) {
+    return {
+      h: `#${m.number}${m.title ? ` ${short(m.title)}` : ''}`,
+      rows: [[clock(m.h), 'merged'], [money(m.usd), 'spent by then']],
+      href: prHref(m.repo, m.number),
+      go: 'Open the PR',
+    };
+  }
+  return {
+    h: `${run.length} PRs merged, ${clock(m.h)}–${clock(run[run.length - 1]!.h)}`,
+    rows: run.slice(0, TIP_ROWS).map((x) => [`#${x.number}`, x.title ? short(x.title) : ''] as [string, string]),
+    note: more(run.length),
+  };
+}
+
+function rebuildTip(run: TrailRebuildMark[]): ChartTip {
+  const r = run[0]!;
+  if (run.length === 1) {
+    return {
+      h: `Cache rebuilt at ${clock(r.h)}`,
+      rows: [[money(r.costUsd, true), CAUSE[r.cause]]],
+      href: `/session/${encodeURIComponent(r.sessionId)}`,
+      go: 'Open the session',
+    };
+  }
+  const sum = run.reduce((s, x) => s + x.costUsd, 0);
+  return {
+    h: `${run.length} caches rebuilt, ${clock(r.h)}–${clock(run[run.length - 1]!.h)}`,
+    rows: run.slice(0, TIP_ROWS).map((x) => [money(x.costUsd, true), `${clock(x.h)} · ${CAUSE[x.cause]}`] as [string, string]),
+    note: [`${money(sum, true)} in all`, more(run.length)].filter(Boolean).join('. '),
+  };
+}
+
+/** What happened on the trail after hour `a` up to `b`, for the crosshair (and so the keyboard) to say. */
+function happened(p: DayTrailPayload, a: number, b: number): string | undefined {
+  const ms = p.merges.filter((m) => m.h > a && m.h <= b);
+  const rs = p.rebuilds.filter((r) => r.h > a && r.h <= b);
+  const parts: string[] = [];
+  if (ms.length) {
+    const names = ms.slice(0, 6).map((m) => `#${m.number}`).join(', ');
+    parts.push(`${names}${ms.length > 6 ? ` and ${ms.length - 6} more` : ''} merged`);
+  }
+  if (rs.length) {
+    const sum = rs.reduce((s, r) => s + r.costUsd, 0);
+    parts.push(`${rs.length} cache${rs.length > 1 ? 's' : ''} rebuilt (${money(sum, true)})`);
+  }
+  return parts.length ? parts.join('. ') : undefined;
+}
 
 export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   const W = Math.max(300, Math.round(width));
@@ -79,8 +169,9 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   const nowX = X(p.nowH);
   const nowY = Y(p.totalUsd);
   // The projection, when the rest of a usual day adds at least a dollar.
-  if (p.projection && p.nowH < 24 && p.projection.usd - p.totalUsd >= 1) {
-    const pr = p.projection;
+  const projected = !!p.projection && p.nowH < 24 && p.projection.usd - p.totalUsd >= 1;
+  if (projected) {
+    const pr = p.projection!;
     out.push(`<polygon class="dt-fan" points="${f(nowX)},${f(nowY)} ${f(X(24))},${f(Y(pr.high))} ${f(X(24))},${f(Y(pr.low))}"/>`);
     out.push(`<line class="dt-proj" x1="${f(nowX)}" y1="${f(nowY)}" x2="${f(X(24))}" y2="${f(Y(pr.usd))}"/>`);
     rightLabels.push({ y: Y(pr.usd), lines: [['lbl', `≈ ${money(pr.usd)}`], ['', 'by midnight']] });
@@ -112,41 +203,145 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   // dropped when it's under a quarter hour from now, so the line doesn't
   // jump up in its last few pixels.
   const trail: Pt[] = [];
-  for (let h = x0; h < p.nowH - TRAIL_SAMPLE_H / 2; h += TRAIL_SAMPLE_H) trail.push([X(h), Y(runningAt(p.line, h))]);
+  const sampled: number[] = [];
+  for (let h = x0; h < p.nowH - TRAIL_SAMPLE_H / 2; h += TRAIL_SAMPLE_H) {
+    sampled.push(h);
+    trail.push([X(h), Y(runningAt(p.line, h))]);
+  }
   trail.push([nowX, nowY]);
   out.push(`<path class="dt-line" d="${smoothPath(trail)}"/>`);
   // Marks along the line sit on the curve where it passes their time.
   const onLine = (h: number) => smoothAt(trail, X(h));
 
-  // Caches rebuilt: rings on the line, the costliest three priced below.
-  const priced = new Set([...p.rebuilds].sort((a, b) => b.costUsd - a.costUsd).slice(0, 3));
-  for (const r of p.rebuilds) {
-    const cx = X(r.h);
-    const cy = onLine(r.h);
-    out.push(`<circle class="dt-rebuild" cx="${f(cx)}" cy="${f(cy)}" r="5"><title>Cache rebuilt at ${clock(r.h)}, ${CAUSE[r.cause]}: ${money(r.costUsd, true)}</title></circle>`);
-    if (!small && priced.has(r)) out.push(`<text class="dt-rb" x="${f(cx + 8)}" y="${f(cy + 17)}">${money(r.costUsd, true)}</text>`);
+  // The labels already placed, which nothing may overlap: "now" first.
+  const nowText = `now · ${money(p.totalUsd)}`;
+  const anchor = nowX > W - R - 40 ? 'end' : nowX < L + 40 ? 'start' : 'middle';
+  const nowW = textW(nowText, 12);
+  const nowL = anchor === 'end' ? nowX - nowW : anchor === 'middle' ? nowX - nowW / 2 : nowX;
+  const taken: LabelBox[] = [{ l: nowL - 4, r: nowL + nowW + 4, t: T - 22, b: T - 7 }];
+
+  // A heavy day's marks go into lanes under the hours; a lighter day's sit on the line.
+  const lanes = bunch(p.merges, X, MERGE_GAP).length + bunch(p.rebuilds, X, REBUILD_GAP).length > (small ? ON_LINE_MAX.small : ON_LINE_MAX.wide);
+  const mergeY = (h: number) => (lanes ? H + 12 : onLine(h));
+  const ringY = (h: number) => (lanes ? H + 30 : onLine(h));
+  if (lanes) {
+    const caps: Array<[number, string, string]> = [[H + 12, `${p.merges.length} PR${p.merges.length === 1 ? '' : 's'}`, 'dt-lane-pr'], [H + 30, `${p.rebuilds.length} rebuilt`, 'dt-lane-rb']];
+    for (const [y, text, cls] of caps) {
+      out.push(`<line class="dt-lane ${cls}" x1="${L}" x2="${f(X(24))}" y1="${f(y)}" y2="${f(y)}"/>`);
+      out.push(`<text class="dt-lane-cap" x="${f(X(24) + 8)}" y="${f(y + 4)}">${escapeHtml(text)}</text>`);
+    }
   }
 
-  // PRs merged: diamonds with their number above. Labels close together step up.
-  let lastX = -Infinity;
-  let lift = 0;
-  for (const m of p.merges) {
-    const cx = X(m.h);
-    const cy = onLine(m.h);
-    lift = cx - lastX < 34 ? (lift === 0 ? 16 : 0) : 0;
-    lastX = cx;
-    const name = `#${m.number}${m.title ? ` ${m.title}` : ''}`;
-    out.push(`<g class="dt-merge"><title>${escapeHtml(name)}, merged at ${clock(m.h)}</title>`
-      + `<rect x="${f(cx - 5)}" y="${f(cy - 5)}" width="10" height="10" transform="rotate(45 ${f(cx)} ${f(cy)})"/>`
-      + `<line x1="${f(cx)}" y1="${f(cy - 8)}" x2="${f(cx)}" y2="${f(cy - 24 - lift)}"/>`
-      + `<text class="dt-pr" x="${f(cx)}" y="${f(cy - 29 - lift)}" text-anchor="middle">#${m.number}</text></g>`);
+  // PRs merged: one diamond per bunch. On the line, its label (the number,
+  // or "3 PRs") goes above on a stem, a line higher if the first height is
+  // taken, or not at all; the biggest bunches choose first.
+  const mergeRuns = bunch(p.merges, X, lanes ? LANE_GAP : MERGE_GAP);
+  const mergeLabel = new Map<number, { y: number; text: string }>();
+  const byWeight = mergeRuns.map((_, i) => i).sort((a, b) => mergeRuns[b]!.length - mergeRuns[a]!.length || a - b);
+  for (const i of byWeight) {
+    if (lanes || mergeLabel.size >= (small ? 3 : 8)) break;
+    const run = mergeRuns[i]!;
+    const h = meanH(run);
+    const cx = X(h);
+    const cy = onLine(h);
+    const text = run.length === 1 ? `#${run[0]!.number}` : `${run.length} PRs`;
+    const w = textW(text, 13);
+    for (const lift of [0, 16]) {
+      const y = cy - 29 - lift;
+      const box = { l: cx - w / 2 - 3, r: cx + w / 2 + 3, t: y - 13, b: y + 3 };
+      if (box.t < 2 || taken.some((b) => collides(b, box))) continue;
+      taken.push(box);
+      mergeLabel.set(i, { y, text });
+      break;
+    }
   }
+
+  // Caches rebuilt: one ring per bunch; the costliest three bunches priced
+  // below and right of their ring (above, if below is taken), where they fit.
+  const rebuildRuns = bunch(p.rebuilds, X, lanes ? LANE_GAP : REBUILD_GAP);
+  const runCost = (run: TrailRebuildMark[]) => run.reduce((s, r) => s + r.costUsd, 0);
+  const priceLabel = new Map<number, { x: number; y: number; text: string }>();
+  if (!small && !lanes) {
+    const dearest = rebuildRuns.map((_, i) => i).sort((a, b) => runCost(rebuildRuns[b]!) - runCost(rebuildRuns[a]!) || a - b).slice(0, 3);
+    for (const i of dearest) {
+      const run = rebuildRuns[i]!;
+      const h = meanH(run);
+      const cx = X(h);
+      const cy = onLine(h);
+      const text = run.length === 1 ? money(run[0]!.costUsd, true) : `${money(runCost(run), true)} (${run.length})`;
+      const w = textW(text, 12);
+      for (const y of [cy + 17, cy - 9]) {
+        const box = { l: cx + 6, r: cx + 10 + w, t: y - 12, b: y + 3 };
+        if (box.t < 2 || box.b > H - B + 6 || taken.some((b) => collides(b, box))) continue;
+        taken.push(box);
+        priceLabel.set(i, { x: cx + 8, y, text });
+        break;
+      }
+    }
+  }
+  rebuildRuns.forEach((run, i) => {
+    const h = meanH(run);
+    const cx = X(h);
+    const cy = ringY(h);
+    out.push(`<circle class="dt-rebuild" cx="${f(cx)}" cy="${f(cy)}" r="${run.length > 1 ? 6 : 5}"${tipAttr(rebuildTip(run))}/>`);
+    const lab = priceLabel.get(i);
+    if (lab) out.push(`<text class="dt-rb" x="${f(lab.x)}" y="${f(lab.y)}">${escapeHtml(lab.text)}</text>`);
+  });
+  mergeRuns.forEach((run, i) => {
+    const h = meanH(run);
+    const cx = X(h);
+    const cy = mergeY(h);
+    const s = run.length > 1 ? 6 : 5;
+    const lab = mergeLabel.get(i);
+    out.push(`<g class="dt-merge"${tipAttr(mergeTip(run))}>`
+      + `<rect x="${f(cx - s)}" y="${f(cy - s)}" width="${2 * s}" height="${2 * s}" transform="rotate(45 ${f(cx)} ${f(cy)})"/>`
+      + (lab
+        ? `<line x1="${f(cx)}" y1="${f(cy - 8)}" x2="${f(cx)}" y2="${f(lab.y + 5)}"/>`
+          + `<text class="dt-pr" x="${f(cx)}" y="${f(lab.y)}" text-anchor="middle">${escapeHtml(lab.text)}</text>`
+        : '')
+      + '</g>');
+  });
 
   out.push(`<circle class="dt-dot" cx="${f(nowX)}" cy="${f(nowY)}" r="5.5"/>`);
-  const anchor = nowX > W - R - 40 ? 'end' : nowX < L + 40 ? 'start' : 'middle';
-  out.push(`<text class="dt-nowlbl" x="${f(nowX)}" y="${T - 10}" text-anchor="${anchor}">now · ${money(p.totalUsd)}</text>`);
+  out.push(`<text class="dt-nowlbl" x="${f(nowX)}" y="${T - 10}" text-anchor="${anchor}">${escapeHtml(nowText)}</text>`);
 
-  return `<svg class="day-trail-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${escapeHtml(p.label)}">${out.join('')}</svg>`;
+  // The crosshair: each half-hour sample and now, saying the running total,
+  // the usual range by then and what happened since the last point; then,
+  // when the projection is drawn, its line on to midnight.
+  const showBand = !!p.band && p.band.p75[24]! >= 1;
+  const usualBy = (h: number): [string, string] => {
+    const at = (a: number[]) => {
+      const i = Math.min(23, Math.floor(h));
+      return a[i]! + (a[i + 1]! - a[i]!) * (h - i);
+    };
+    const lo = at(p.band!.p25);
+    const hi = at(p.band!.p75);
+    return [hi < 0.5 ? '$0' : `${money(lo)}–${money(hi)}`, 'usual by then'];
+  };
+  const pts: ChartCross['pts'] = [];
+  const hours = [...sampled, p.nowH];
+  hours.forEach((h, k) => {
+    const isNow = k === hours.length - 1;
+    const rows: Array<[string, string]> = [[money(isNow ? p.totalUsd : runningAt(p.line, h)), 'so far']];
+    if (showBand) rows.push(usualBy(h));
+    const note = happened(p, k === 0 ? -Infinity : hours[k - 1]!, h);
+    pts.push([Number(f(trail[k]![0])), Number(f(trail[k]![1])), { h: isNow ? `now, ${clock(h)}` : clock(h), rows, ...(note ? { note } : {}) }]);
+  });
+  if (projected) {
+    const pr = p.projection!;
+    const lerp = (to: number, h: number) => p.totalUsd + (to - p.totalUsd) * ((h - p.nowH) / (24 - p.nowH));
+    for (let h = Math.ceil((p.nowH + TRAIL_SAMPLE_H / 2) / TRAIL_SAMPLE_H) * TRAIL_SAMPLE_H; h <= 24 + 1e-9; h += TRAIL_SAMPLE_H) {
+      const end = h > 24 - 1e-9;
+      pts.push([Number(f(X(h))), Number(f(Y(lerp(pr.usd, h)))), {
+        h: end ? 'midnight' : `${clock(h)}, projected`,
+        rows: [[`≈ ${money(lerp(pr.usd, h))}`, end ? 'by midnight' : 'by then'], [`${money(lerp(pr.low, h))}–${money(lerp(pr.high, h))}`, 'likely']],
+      }]);
+    }
+  }
+  const cross = crossAttr({ y0: T, y1: H - B, pts });
+
+  const SH = H + (lanes ? LANES_H : 0);
+  return `<svg class="day-trail-chart" viewBox="0 0 ${W} ${SH}" width="${W}" height="${SH}" role="img" aria-label="${escapeHtml(p.label)}"${cross}>${out.join('')}</svg>`;
 }
 
 /** 1, 2, 2.5 or 5 times a power of ten, at least `raw`. */

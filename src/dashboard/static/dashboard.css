@@ -917,6 +917,9 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 .dt-rebuild { fill: var(--color-card-bg); stroke: var(--color-warm); stroke-width: 2; }
 .dt-merge rect { fill: var(--color-accent); stroke: var(--color-card-bg); stroke-width: 2; }
 .dt-merge line { stroke: var(--color-accent); }
+/* A heavy day's marks, in two lanes under the hours. */
+.dt-lane { stroke: var(--color-hairline); stroke-width: 1; }
+.day-trail-chart .dt-lane-cap { fill: var(--color-ink-muted); }
 .dt-dot { fill: var(--color-ink); stroke: var(--color-card-bg); stroke-width: 2.5; }
 .trail-card .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 0; padding: 0; list-style: none; font-size: var(--size-caption); color: var(--color-ink-muted); }
 .trail-card .legend[hidden] { display: none; }
@@ -1148,6 +1151,36 @@ a .hv-inferred { cursor: inherit; }
   line-height: 1.4;
   white-space: normal;
 }
+
+/* ── Chart tips ──────────────────────────────────────────────────────────
+   One tip for every chart's marks (client/chart-tip.ts): [data-chart] is the
+   chart, [data-tip] a mark, svg[data-cross] a line chart's crosshair. */
+.ct-tip {
+  position: fixed;
+  z-index: 50;
+  max-width: min(300px, calc(100vw - 16px));
+  white-space: normal;
+  line-height: 1.4;
+}
+.ct-tip[hidden] { display: none; }
+.ct-tip.is-pinned { pointer-events: auto; cursor: auto; }
+.ct-h { font-family: var(--font-serif); color: var(--color-ink-subtle); font-size: 12px; margin-bottom: 2px; }
+.ct-row { display: flex; align-items: baseline; gap: 6px; }
+.ct-v { font-weight: 600; color: var(--color-ink); white-space: nowrap; }
+.ct-l { color: var(--color-ink-muted); min-width: 0; }
+.ct-sw { align-self: center; flex: none; width: 9px; height: 9px; border-radius: 2px; }
+.ct-note { margin-top: 3px; color: var(--color-ink-muted); font-size: var(--size-caption); }
+.ct-go { display: inline-flex; align-items: center; min-height: 32px; margin-top: 2px; color: var(--color-sage-ink); }
+[data-chart] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+[data-chart]:has(svg[data-cross]) { touch-action: pan-y; }
+[data-chart]:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; border-radius: 4px; }
+[data-chart] [data-tip] { cursor: default; }
+[data-chart] [data-tip][data-href], [data-chart] a[data-tip] { cursor: pointer; }
+[data-chart] svg .is-tip { stroke: var(--color-ink); stroke-width: 2px; paint-order: stroke; }
+[data-chart] .is-tip:not(svg *) { box-shadow: 0 0 0 2px var(--color-ink); }
+.ct-cross line { stroke: var(--color-ink-subtle); stroke-width: 1px; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
+.ct-cross ellipse { fill: var(--color-card-bg); stroke: var(--color-ink); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.ct-cross { pointer-events: none; }
 
 /* ── Receipts ─────────────────────────────────────────────────────────────
    Costs that open the calls behind them, and the receipt pages. */

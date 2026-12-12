@@ -104,12 +104,19 @@ function snapshot(dir: string, skip: (rel: string) => boolean = () => false): Ma
       const p = join(d, name);
       const rel = relative(dir, p);
       if (skip(rel)) continue;
-      const st = lstatSync(p);
-      if (st.isSymbolicLink()) out.set(rel, `-> ${readlinkSync(p)}`);
-      else if (st.isDirectory()) {
-        out.set(rel + '/', 'dir');
-        walk(p);
-      } else out.set(rel, `${readFileSync(p).toString('base64')}@${statSync(p).mtimeMs}`);
+      // A file can go between readdir and here: SQLite deletes the ledger's
+      // -shm as the background read's process ends, just after it reports
+      // its exit. Gone is what the snapshot records, as it would a moment later.
+      try {
+        const st = lstatSync(p);
+        if (st.isSymbolicLink()) out.set(rel, `-> ${readlinkSync(p)}`);
+        else if (st.isDirectory()) {
+          out.set(rel + '/', 'dir');
+          walk(p);
+        } else out.set(rel, `${readFileSync(p).toString('base64')}@${statSync(p).mtimeMs}`);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
     }
   };
   walk(dir);

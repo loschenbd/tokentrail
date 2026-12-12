@@ -12,7 +12,7 @@ import {
   undoStep,
   type SetupContext,
 } from './setup-steps.js';
-import { backupDir, isLedgerBackupName } from './ledger-backup.js';
+import { backupDir, isBackupsGitignore, isLedgerBackupName } from './ledger-backup.js';
 import { readJson, readState } from './setup-state.js';
 import { moveToTrash } from './trash.js';
 import { resolveTrackerDbPath } from './tracker-db-path.js';
@@ -122,7 +122,8 @@ function hookFiles(ctx: SetupContext, logFile: string): string[] {
 // The copies made before each upgrade sit in backups/ beside the ledger and
 // hold everything it does, prompts included, so they leave with it. Only
 // Tokentrail's own files are taken: the folder goes too when they're all it
-// holds (Finder's .DS_Store aside), and anything else in it stays.
+// holds (with the .gitignore the backup step writes, and Finder's .DS_Store),
+// and anything else in it stays.
 function ledgerBackups(dbPath: string): string[] {
   const dir = backupDir(dbPath);
   let names: string[];
@@ -134,7 +135,7 @@ function ledgerBackups(dbPath: string): string[] {
   }
   const ours = names.filter(isLedgerBackupName);
   if (!ours.length) return [];
-  const others = names.filter((n) => !isLedgerBackupName(n) && n !== '.DS_Store');
+  const others = names.filter((n) => !isLedgerBackupName(n) && n !== '.DS_Store' && !isBackupsGitignore(join(dir, n)));
   return others.length ? ours.map((n) => join(dir, n)) : [dir];
 }
 

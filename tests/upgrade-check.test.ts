@@ -1,6 +1,6 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { runMigrations } from '../src/db/migrations.js';
 import { _setDbForTest, closeDb, getDb } from '../src/db/db.js';
 import { seedDemoLedger } from '../src/demo/ledger.js';
 import {
+  BACKUPS_GITIGNORE,
   BACKUPS_KEPT,
   LEDGER_VERSION_KEY,
   backupBeforeUpgrade,
@@ -90,7 +91,7 @@ describe('the ledger is copied before a newer version first opens it', () => {
     copy.close();
     assert.equal(ledgerVersion(db), '0.25.0');
     assert.deepEqual(readBackupRecord(db), backup);
-    assert.deepEqual(readdirSync(dirname(file)), ['tracker.before-0.25.0.db'], 'no half-written copy left');
+    assert.deepEqual(readdirSync(dirname(file)).sort(), ['.gitignore', 'tracker.before-0.25.0.db'], 'no half-written copy left');
     db.close();
   });
 
@@ -130,7 +131,43 @@ describe('the ledger is copied before a newer version first opens it', () => {
   test('each upgrade copies, and only the two newest copies stay', () => {
     const { path } = oldLedger('0.24.1');
     for (const v of ['0.25.0', '0.26.0', '0.27.0']) openAs(path, v).db.close();
-    assert.deepEqual(readdirSync(join(dirname(path), 'backups')).sort(), ['tracker.before-0.26.0.db', 'tracker.before-0.27.0.db']);
+    assert.deepEqual(readdirSync(join(dirname(path), 'backups')).sort(), ['.gitignore', 'tracker.before-0.26.0.db', 'tracker.before-0.27.0.db']);
+  });
+
+  test('the copies stay out of git wherever the ledger is kept: they hold every call and prompt', () => {
+    const { path } = oldLedger('0.24.1');
+    const repo = dirname(path);
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: repo }).status, 0);
+    openAs(path, '0.25.0').db.close();
+    assert.equal(readFileSync(join(repo, 'backups', '.gitignore'), 'utf8'), BACKUPS_GITIGNORE);
+    const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' }).stdout;
+    assert.match(status, /tracker\.db/, 'git sees the folder');
+    assert.doesNotMatch(status, /backups/, 'but not the copy, nor its .gitignore');
+  });
+
+  test('a backups folder from 0.25.0 without a .gitignore gets one at the next upgrade', () => {
+    const { path } = oldLedger('0.24.1');
+    openAs(path, '0.25.0').db.close();
+    const ignore = join(dirname(path), 'backups', '.gitignore');
+    rmSync(ignore);
+    openAs(path, '0.26.0').db.close();
+    assert.equal(readFileSync(ignore, 'utf8'), BACKUPS_GITIGNORE);
+  });
+
+  test("a .gitignore that's there already is left as it is, and a folder holding other files gets none", () => {
+    const own = oldLedger('0.24.1');
+    mkdirSync(join(dirname(own.path), 'backups'));
+    writeFileSync(join(dirname(own.path), 'backups', '.gitignore'), 'mine\n');
+    openAs(own.path, '0.25.0').db.close();
+    assert.equal(readFileSync(join(dirname(own.path), 'backups', '.gitignore'), 'utf8'), 'mine\n');
+
+    const shared = oldLedger('0.24.1');
+    mkdirSync(join(dirname(shared.path), 'backups'));
+    writeFileSync(join(dirname(shared.path), 'backups', 'photos.zip'), 'x');
+    const { db, backup } = openAs(shared.path, '0.25.0');
+    db.close();
+    assert.ok(backup?.file, 'the copy is still made');
+    assert.equal(existsSync(join(dirname(shared.path), 'backups', '.gitignore')), false);
   });
 
   test('an in-memory ledger is never copied', () => {
@@ -164,7 +201,7 @@ describe('the ledger is copied before a newer version first opens it', () => {
     });
     assert.equal(backup?.error, 'database or disk is full');
     assert.equal(backup?.file, undefined);
-    assert.deepEqual(readdirSync(join(dirname(path), 'backups')), [], 'the half-written copy is removed');
+    assert.deepEqual(readdirSync(join(dirname(path), 'backups')), ['.gitignore'], 'the half-written copy is removed');
     assert.equal(readBackupRecord(db)?.error, 'database or disk is full', 'kept for trail health');
     assert.ok((db.prepare(`SELECT COUNT(*) AS n FROM usage_events`).get() as { n: number }).n > 0);
     db.close();

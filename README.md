@@ -1189,6 +1189,9 @@ Each upgrade is checked on your Mac too:
   ledger, it's copied to `backups/tracker.before-<version>.db` beside it, as
   the older version left it. A large ledger takes about half a second. The
   two newest copies are kept, and `tokentrail doctor` shows where they are.
+  Each copy holds every call and prompt in the ledger, so `backups/` gets a
+  `.gitignore` that keeps it out of git, in case the ledger lives in a git
+  checkout.
 - **The daemon runs the smoke.** A minute after the daemon starts on a new
   version, it runs `tokentrail smoke` once. A failed check, or a copy that
   couldn't be made, shows in trail health: the dot, the menu bar and

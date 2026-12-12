@@ -20,6 +20,7 @@ import { join, relative } from 'node:path';
 import { _setSettingsDirForTest } from '../src/lib/settings.js';
 import { applyStep, undoStep, type SetupContext } from '../src/lib/setup-steps.js';
 import { applyUninstall, planUninstall, renderUninstallPlan } from '../src/lib/uninstall.js';
+import { BACKUPS_GITIGNORE } from '../src/lib/ledger-backup.js';
 import { runUninstall } from '../src/commands/uninstall.js';
 import { runInstallSkills } from '../src/commands/install-skills.js';
 import { runInstallHook } from '../src/commands/install-hook.js';
@@ -407,6 +408,7 @@ describe('the ledger', () => {
 
   test('its upgrade backups go with it, folder and all, since they hold the same calls and prompts', () => {
     const { backups, w } = ledgerWithBackups(['tracker.before-0.24.1.db', 'tracker.before-0.25.0.db', '.DS_Store']);
+    writeFileSync(join(backups, '.gitignore'), BACKUPS_GITIGNORE);
     const items = planUninstall(w.ctx, { env: {} });
     assert.match(renderUninstallPlan(items, w.ctx).join('\n'), /ledger\.db \(the ledger, with its upgrade backups\)/);
     assert.deepEqual(applyUninstall(items).failures, []);
@@ -416,9 +418,10 @@ describe('the ledger', () => {
 
   test('a backups folder holding anything else stays, and only Tokentrail’s copies leave it', () => {
     const ours = ['tracker.before-0.25.0.db', 'tracker.before-0.25.0.db.tmp-4242'];
-    const { backups, w } = ledgerWithBackups([...ours, 'photos.zip']);
+    // A .gitignore of someone else's is their file, not Tokentrail's.
+    const { backups, w } = ledgerWithBackups([...ours, '.gitignore']);
     assert.deepEqual(applyUninstall(planUninstall(w.ctx, { env: {} })).failures, []);
-    assert.deepEqual(readdirSync(backups), ['photos.zip']);
+    assert.deepEqual(readdirSync(backups), ['.gitignore']);
     for (const f of ours) assert.ok(existsSync(join(w.home, '.Trash', f)), `${f} not in the Trash`);
   });
 

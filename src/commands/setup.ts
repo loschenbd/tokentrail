@@ -57,7 +57,7 @@ export async function withInstallers(ctx: SetupContext): Promise<SetupContext> {
       daemon: () => installDaemon({}, ctx.repoRoot),
       app: () => installMenubarApp({}, ctx.repoRoot),
       skills: () => void runInstallSkills({}),
-      hook: (repo) => void runInstallHook({ repo }),
+      hook: (repo) => void runInstallHook({ repo, manifestDir: ctx.settingsDir }),
     },
   };
 }

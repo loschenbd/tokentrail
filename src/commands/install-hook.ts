@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
 
 import { pkgRoot } from '../lib/pkg-root.js';
+import { recordHookFile } from '../lib/setup-state.js';
 
 /**
  * Walk upward from startDir to the nearest directory containing `.git`.
@@ -24,6 +25,12 @@ export type InstallHookOptions = {
   dryRun?: boolean;
   /** Override the hook script's absolute path (for tests). */
   hookPath?: string;
+  /**
+   * Tokentrail's settings folder, to record the file in its manifest
+   * (setup-state.json) so `tokentrail uninstall` finds it. The CLI passes it;
+   * without it nothing is recorded.
+   */
+  manifestDir?: string;
 };
 
 /**
@@ -96,6 +103,7 @@ export function runInstallHook(opts: InstallHookOptions = {}): InstallHookResult
 
   if (existing) {
     if (existing.command === hookPath) {
+      if (opts.manifestDir && !opts.dryRun) recordHookFile({ settingsDir: opts.manifestDir }, settingsPath, 'present');
       console.log(`[ok] hook already installed at ${settingsPath}`);
       return { action: 'noop', settingsPath, hookPath };
     }
@@ -103,6 +111,7 @@ export function runInstallHook(opts: InstallHookOptions = {}): InstallHookResult
       console.log(`[dry] would update hook path: ${existing.command} → ${hookPath}`);
       return { action: 'updated', settingsPath, hookPath };
     }
+    if (opts.manifestDir) recordHookFile({ settingsDir: opts.manifestDir }, settingsPath, 'present');
     existing.command = hookPath;
     writeSettings(settingsPath, settings);
     console.log(`[updated] hook path in ${settingsPath}`);
@@ -116,6 +125,8 @@ export function runInstallHook(opts: InstallHookOptions = {}): InstallHookResult
     return { action: 'added', settingsPath, hookPath };
   }
 
+  // Before writing, so the manifest's copy is the file as it was.
+  if (opts.manifestDir) recordHookFile({ settingsDir: opts.manifestDir }, settingsPath, 'adding');
   mkdirSync(dirname(settingsPath), { recursive: true });
   writeSettings(settingsPath, settings);
   console.log(`[added] hook at ${settingsPath} → ${hookPath}`);

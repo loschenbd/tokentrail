@@ -758,8 +758,25 @@ program
   .option('--repo <path>', 'Repo to patch (default: current directory).')
   .option('--dry-run', 'Print the planned change without writing anything.')
   .action(async (opts: { repo?: string; dryRun?: boolean }) => {
-    const { runInstallHook } = await import('./commands/install-hook.js');
-    runInstallHook({ repo: opts.repo, dryRun: opts.dryRun });
+    const [{ runInstallHook }, { settingsDir }] = await Promise.all([
+      import('./commands/install-hook.js'),
+      import('./lib/settings.js'),
+    ]);
+    runInstallHook({ repo: opts.repo, dryRun: opts.dryRun, manifestDir: settingsDir() });
+  });
+
+program
+  .command('uninstall')
+  .description(
+    'Remove everything Tokentrail set up on this Mac (the daemon, the menu-bar app, its ~/.claude links, statusline and repo hooks) ' +
+      'and move its data to the Trash. Lists it all and asks first.'
+  )
+  .option('--dry-run', 'List what it would remove, and change nothing.')
+  .option('--keep-data', 'Keep the ledger, settings and logs; remove only what was set up.')
+  .option('--yes', "Don't ask first.")
+  .action(async (opts: { dryRun?: boolean; keepData?: boolean; yes?: boolean }) => {
+    const { runUninstall } = await import('./commands/uninstall.js');
+    process.exitCode = await runUninstall(opts);
   });
 
 // Bare `tokentrail` on a ledger with nothing in it is the first run.

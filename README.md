@@ -168,6 +168,32 @@ without asking), and `tokentrail setup <step>` shows one step and changes
 nothing without `--apply`. `tokentrail welcome` repeats the first run.
 `tokentrail init` does every step at once, with plan limits on.
 
+### Uninstall
+
+`tokentrail uninstall` lists everything Tokentrail set up on this Mac, says
+what happens to each, and asks before it changes anything:
+
+- **Stops and deletes** the daemon and the menu-bar app: both are stopped,
+  their LaunchAgents deleted, and the app moved to the Trash.
+- **Takes out of your settings** the statusline (your previous one comes
+  back), the skill and command links in `~/.claude`, and the session-end hook
+  in each repo it was added to. A settings file goes back byte for byte when
+  nothing else in it changed since.
+- **Moves to the Trash** Tokentrail's own data: the ledger, settings,
+  backups, logs, `~/.config/tokentrail` and the menu-bar app's preferences.
+  Nothing is deleted, so you can put it back until you empty the Trash.
+
+It finds the repos from the record `init`, `install-hook` and set-up keep,
+from the session-end hook's log, and from the repo you run it in.
+`--dry-run` lists it all and changes nothing; `--keep-data` keeps the
+ledger, settings and logs. A ledger inside a git checkout is never moved,
+and Claude Code's transcripts stay: Tokentrail only ever read them. If a step
+fails, the rest still runs, your data stays where it is, and running it
+again finishes the job.
+
+Last, remove the command itself: `brew uninstall tokentrail`, then
+`brew untap loschenbd/tokentrail`.
+
 ### Try it on made-up data
 
 ```bash
@@ -292,7 +318,9 @@ It reads these and never changes them.
   `.claude/settings.json` of the repo you run it from. Before changing a
   settings file it saves a copy in `backups/`, and it keeps what an undo needs
   in `setup-state.json`, both beside `settings.json`.
-- `tokentrail init` does every step at once.
+- `tokentrail init` does every step at once. It, set-up and
+  `tokentrail install-hook` note each repo they add the hook to in
+  `setup-state.json`, so [`tokentrail uninstall`](#uninstall) can find it.
 
 ### What it contacts
 
@@ -477,6 +505,7 @@ tokentrail             # The first time: what the last 7 days cost (read-only), 
 tokentrail welcome     # That first run again.
 tokentrail setup       # Each change to this Mac, one at a time: what it writes, why, and the undo.
 tokentrail init        # Every set-up step at once: daemon, Claude skills, hook, menu-bar app.
+tokentrail uninstall   # Undo everything set up on this Mac; its data goes to the Trash (--dry-run, --keep-data).
 tokentrail doctor      # Check the install, such as whether `brew upgrade` will update Tokentrail.
                        # --network lists every host Tokentrail can contact, and which are on.
 tokentrail network     # Turn a network switch on or off: offline, claude-limits, rates, cursor-cloud.
@@ -748,7 +777,9 @@ Patches a repo's `.claude/settings.json` to fire Tokentrail's session-end
 hook, with the absolute path to `src/hooks/session-end.sh` auto-detected.
 Omit `--repo` to patch the current directory. Idempotent — re-runs detect
 an existing Tokentrail hook and update its path in place if the repo
-moved (no duplicate stacking).
+moved (no duplicate stacking). It notes the repo in `setup-state.json`,
+with a copy of the file from before, so `tokentrail uninstall` can put it
+back.
 
 ### What the session-end hook does
 

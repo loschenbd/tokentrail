@@ -338,6 +338,16 @@ describe('the PR strip as a chart', () => {
         for (const b of r.bars.filter((x) => standsFor(x.tip) > 1)) {
           assert.match(b.tip.h!, /^\d+ PRs, (\$[\d,.]+–\$[\d,.]+|all \$[\d,.]+)$/);
           assert.ok(b.tip.rows!.length <= 8 && b.tip.rows!.every(([v, l]) => /^\$/.test(v) && /#\d+/.test(l)), JSON.stringify(b.tip));
+          // One line a PR: the project as its legend swatch, a label short
+          // enough not to wrap, cut only between words.
+          for (const [, l, sw] of b.tip.rows!) {
+            assert.match(sw ?? '', /^var\(--series-(\d|other)\)$/, `${fit}: swatch ${sw}`);
+            assert.ok(l.length <= 30, `${fit}: "${l}" wraps`);
+            const p = prs.find((x) => l.startsWith(`#${x.number} `) || l === `#${x.number}`)!;
+            const full = `#${p.number}${p.title ? ` ${p.title}` : ''}`;
+            const kept = l.replace(/…$/, '');
+            assert.ok(full.startsWith(kept) && (kept === full || /[\s,]/.test(full[kept.length]!)), `${fit}: "${l}" ends in half a word of "${full}"`);
+          }
           assert.equal(b.tip.href, undefined, 'a bar of several has no one page to open');
         }
         // Labels sit inside the track and apart.

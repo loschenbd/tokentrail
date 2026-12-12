@@ -452,6 +452,14 @@ function clip(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
 }
 
+/** clip, but at the last word that fits, so a row never ends in half a word. */
+function clipWords(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:·–-]+$/, '')}…`;
+}
+
 /** A PR's tip: what it is, what it cost, when it merged, how the cost per PR takes it, and its page. */
 function prTip(p: StripPr, survivalDays: number): ChartTip {
   return {
@@ -470,7 +478,9 @@ function barTip(ps: StripPr[], survivalDays: number): ChartTip {
   const hi = money(ps[0]!.usd!);
   return {
     h: `${ps.length} PRs, ${lo === hi ? `all ${lo}` : `${lo}–${hi}`}`,
-    rows: ps.slice(0, BAR_TIP_ROWS).map((p) => [money(p.usd!), clip(`${prName(p)}${p.title ? ` ${p.title}` : ''}`, 40)] as [string, string]),
+    // One line a PR: its project as the legend's swatch, then its number and
+    // title, short enough not to wrap in the tip.
+    rows: ps.slice(0, BAR_TIP_ROWS).map((p) => [money(p.usd!), clipWords(`#${p.number}${p.title ? ` ${p.title}` : ''}`, 30), colorOf(p)] as [string, string, string]),
     ...(ps.length > BAR_TIP_ROWS ? { note: `+${ps.length - BAR_TIP_ROWS} more in the table below` } : {}),
   };
 }

@@ -173,7 +173,11 @@ describe('session receipts', () => {
     assert.equal(r.sessionUsd, 33);
     assert.equal(r.shownUsd, 1);
     assert.deepEqual(r.calls.map((c) => c.id), ['new']);
-    assert.equal(buildSessionReceipt(w, 'w', { days: 1 }, { transcripts: loc })!.shownCalls, at(0).slice(0, 10) === new Date().toISOString().slice(0, 10) ? 1 : 0);
+    // A one-day window starts at local midnight, and a call counts by its
+    // local date. Six hours ago is still today unless it's before 6am here.
+    const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const today = localDay(new Date(at(0))) === localDay(new Date());
+    assert.equal(buildSessionReceipt(w, 'w', { days: 1 }, { transcripts: loc })!.shownCalls, today ? 1 : 0);
   });
 
   test('pages of calls', () => {

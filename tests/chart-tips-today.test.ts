@@ -13,7 +13,7 @@ import { renderFigures } from '../src/dashboard/render/today-head.js';
 import { kindsSheet, modelsSheet, outcomeMini, renderWhatItBuilt, type BuiltView } from '../src/dashboard/render/what-it-built.js';
 import { renderRunning } from '../src/dashboard/render/running.js';
 import { sheetOf } from './fixtures/sheets.js';
-import { renderMeter } from '../src/dashboard/render/meter.js';
+import { renderMeterAudit } from '../src/dashboard/render/meter.js';
 import { cacheTip, type CacheTipInput } from '../src/dashboard/ui/cache-tip.js';
 import { marks, tipsOf } from './fixtures/tip-marks.js';
 
@@ -314,7 +314,7 @@ describe('Limits', () => {
       ],
       comparison: null,
     };
-    const page = renderMeter(audit);
+    const page = renderMeterAudit(audit);
     assert.match(page, /<div class="meter-scroll" data-chart role="group" aria-label="What a point bought, by week">/);
     const [open, best, none] = allTipped(page, 'meter-bar', 3);
     assert.equal(open!.h, 'Week to Dec 10, so far');

@@ -407,6 +407,31 @@ main { max-width: 1280px; margin: 0 auto; padding: var(--space-l); }
 /* Highlighter swipe — matches the site's yellow marker strips. */
 .session-row.flash { background: var(--color-flash-bg); transition: background 1.2s ease-out; }
 
+/* Limits: each plan limit and budget as a larger gauge than Today's figures,
+   two to a row where they fit; then plan fit and the meter audit. */
+.limits-page { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-l); }
+.limits-page > .mast { margin-bottom: 0; }
+.lim-card h2 { font-family: var(--font-serif); font-weight: 500; font-size: 20px; line-height: 1.3; margin: 0; }
+.lim-sum { font-size: var(--size-meta); color: var(--color-ink-muted); }
+.lim-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 22px 40px; }
+.lim-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.lim-name { font-family: var(--font-serif); font-size: 16px; color: var(--color-ink-muted); }
+.lim-top b { font-family: var(--font-serif); font-weight: 500; font-size: 30px; line-height: 38px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lim-top b small { font-size: 16px; font-weight: 400; color: var(--color-ink-muted); }
+.lim-row .gauge { height: 10px; border-radius: 5px; }
+.lim-row .gauge i { border-radius: 5px; }
+.lim-row .gauge s { border-radius: 0 5px 5px 0; }
+.lim-row .gauge u { top: -5px; bottom: -5px; }
+.lim-line { margin: 0; font-size: var(--size-meta); line-height: 1.45; color: var(--color-ink-muted); }
+.lim-line + .lim-line { margin-top: 2px; }
+.lim-line .up { color: var(--color-warm-deep); }
+.lim-line .ok { color: var(--color-sage-ink); }
+.lim-foot { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--color-hairline); font-size: var(--size-meta); color: var(--color-ink-muted); }
+.lim-foot p { margin: 0; max-width: 72ch; }
+.lim-foot p + p { margin-top: 4px; }
+.lim-line .nw, .lim-foot .nw, .meter-mix .nw { white-space: nowrap; }
+.lim-empty { margin: 4px 0 2px; font-size: var(--size-meta); max-width: 68ch; }
+
 /* Findings: three groups by how actionable a finding is, each a card of rows. */
 .findings-page { max-width: 960px; margin: 0 auto; }
 .find-tools { display: flex; justify-content: flex-end; margin: 0 0 var(--space-s); }
@@ -1071,7 +1096,7 @@ a.fp-sha:hover { text-decoration: underline; }
 }
 
 /* --- Meter audit (/meter) --- */
-.meter-page .meter-scroll { overflow-x: auto; margin: 12px 0; }
+.meter-scroll { overflow-x: auto; margin: 12px 0; }
 /* The table is one chart, its $ / point bars the marks; its text stays selectable. */
 .meter-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .meter-table th { font-family: var(--font-serif); font-weight: 400; font-size: var(--size-caption); color: var(--color-ink-subtle); text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
@@ -1087,7 +1112,6 @@ a.fp-sha:hover { text-decoration: underline; }
 .meter-event { margin-top: 4px; font-size: var(--size-caption); color: var(--color-warm-deep); }
 .meter-finding { margin: 8px 0 0; }
 .meter-finding.meter-drift { color: var(--color-warm-deep); }
-.plan-fit { margin-bottom: 16px; }
 .plan-fit-summary { margin: 6px 0 10px; font-size: 15px; line-height: 1.45; }
 .plan-fit-at_limit .plan-fit-summary { color: var(--color-warm-deep); }
 .plan-fit-stats { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--color-ink-muted); font-variant-numeric: tabular-nums; }

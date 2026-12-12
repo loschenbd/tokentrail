@@ -6,7 +6,7 @@ import { compareLatest, meterAudit, type MeterWeek } from '../src/services/meter
 import { backfillLimitWeeks, recordLimitReadings, weekKey } from '../src/services/limit-readings.js';
 import { detectAnomalies } from '../src/services/anomalies.js';
 import { renderCsv, renderMarkdown, renderTable } from '../src/commands/meter.js';
-import { renderMeter } from '../src/dashboard/render/meter.js';
+import { renderMeterAudit } from '../src/dashboard/render/meter.js';
 import type { ClaudeLimits } from '../src/services/claude-limits.js';
 
 const H = 3_600_000;
@@ -193,7 +193,7 @@ describe('meter output', () => {
   test('says what it needs before there are readings', () => {
     const empty = meterAudit(db, { now: NOW });
     assert.match(renderTable(empty), /No weekly limit readings yet/);
-    assert.match(renderMeter(empty), /No weekly readings yet/);
+    assert.match(renderMeterAudit(empty), /No weekly readings yet/);
   });
 
   test('table, CSV, Markdown and page carry the same weeks', () => {
@@ -206,7 +206,7 @@ describe('meter output', () => {
     assert.equal(csv.length, 3);
     assert.match(csv[2]!, /,claude_code,100,2\.5,/);
     assert.match(renderMarkdown(audit, new Date('2026-12-09T00:00:00Z')), /\| \$100\.00 \| \$2\.50 \|/);
-    const page = renderMeter(audit);
+    const page = renderMeterAudit(audit);
     assert.match(page, /\$2\.50/);
     // A model and its share never split across lines; the list wraps at the dots.
     assert.match(page, /opus-5-5&nbsp;100%/);

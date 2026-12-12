@@ -1259,24 +1259,31 @@ The daemon is meant to go unnoticed. Its budget:
 |---|---|---|
 | CPU, nothing writing | 0.5% of one core | 0.10% |
 | CPU, a session adding a turn each minute | 2% of one core | 0.36% |
-| The same, on a year of history (378,000 calls) | 2% of one core | 1.12% |
+| The same, on a year of history (378,000 calls) | 4% of one core | 1.12% |
 | Memory | 150 MB | 81 MB at most, 66 MB after five minutes; 98 MB at most on the year of history |
 | Answering the app's poll | 1 second | 40 ms at the slowest; 91 ms on the year of history |
 
 `tokentrail footprint` measured these on made-up data, on an M1 Max. It
-starts three daemons side by side in temporary folders, offline, and runs
-each for five minutes. Two have the demo's ledger. One of those has nothing
-writing; the other has a session adding a turn each minute, so it reads and
-rolls up as it would while you work. The third has the same session writing
-into a made-up year of heavy use, so a rollup that redid every date of the
-ledger on each turn would show: one that did read 2.39% there. Each daemon
-is asked for Today once a minute, as the menu-bar app asks. CPU counts the
-daemon's rollup children and leaves out its first 25 seconds, which go to
-starting up. The command exits 1 over budget, and a release reaches the tap
-only within it.
+starts three daemons in temporary folders, offline, 20 seconds apart so their
+polls and turns never meet, and runs each for five minutes. Two have the
+demo's ledger. One of those has nothing writing; the other has a session
+adding a turn each minute, so it reads and rolls up as it would while you
+work. The third has the same session writing into a made-up year of heavy
+use, so a daemon whose cost grows with the ledger shows: the one before the
+rollup redid only changed dates read 17% there. Each daemon is asked for
+Today once a minute, as the menu-bar app asks. CPU counts the daemon's
+rollup children and leaves out its first 25 seconds, which go to starting
+up. The command exits 1 over budget, and a release reaches the tap only
+within it.
+
+The year of history has a line of its own, 4% rather than the 2% of the
+demo ledger, because the release gate runs on GitHub's Mac runners, whose
+speed varies by up to about 2.8 times this Mac's: one read 2.31% for the
+1.12% here. At 4% the gate doesn't catch a rollup that redoes every date on
+each turn, which read 2.39% here; the rollup's tests catch that.
 
 ```bash
-tokentrail footprint             # about six minutes: writing the year of history comes first
+tokentrail footprint             # about seven minutes: the year of history is written first, and the daemons start 20 s apart
 tokentrail footprint --json
 ```
 

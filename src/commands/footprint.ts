@@ -18,8 +18,9 @@ import { runningVersion } from './self-update.js';
 // like the smoke test's. Two run on the demo's made-up ledger, one with
 // nothing writing and one with a session adding a turn each minute. The
 // third runs on a made-up history the size of a heavy user's, also with a
-// turn each minute, so a rollup that redoes the whole ledger shows. Each answers
-// a poll a minute, as the menu-bar app asks. /usr/bin/time counts their CPU
+// turn each minute, so a daemon whose cost grows with the ledger shows. They
+// start 20 s apart, and each answers a poll a minute, as the menu-bar app
+// asks. /usr/bin/time counts their CPU
 // with their rollup children's; ps samples their memory. Exits 1 over budget.
 //
 // With --app, a copy of the menu-bar app runs beside the idle daemon and
@@ -28,7 +29,17 @@ import { runningVersion } from './self-update.js';
 // posts no notifications, and opens and closes its panel a few times.
 
 export const TIME_BIN = '/usr/bin/time';
-const POLL_EVERY_MS = 60_000;
+export const POLL_EVERY_MS = 60_000;
+/**
+ * The daemons start this far apart. Every timer a daemon keeps (start-up,
+ * the live tick, the polls and turns here) runs from its own start and
+ * repeats each minute, so a third of a minute apart they never meet.
+ * Started together on the gate's three-core runner, two daemons' slowest
+ * polls each took over a second, and every daemon read about twice the CPU
+ * it reads on a Mac.
+ */
+const PHASE_STAGGER_MS = 20_000;
+export const phaseStartMs = (i: number): number => i * PHASE_STAGGER_MS;
 const SAMPLE_EVERY_MS = 5_000;
 // The CPU budget covers a running daemon, not its start: the mark comes
 // after start-up and the first poll, and before the first appended turn
@@ -151,10 +162,11 @@ function turnAppender(claudeDir: string): () => void {
 /**
  * One daemon for `ms` on a built sandbox, under /usr/bin/time, polled each
  * minute. `beside` starts once the daemon answers, with its port, its
- * sandbox and the time left: the menu-bar app's copy runs there.
+ * sandbox and the time left: the menu-bar app's copy runs there. `clock0` is
+ * the first daemon's start, which the timeline counts from.
  */
 async function runDaemon(
-  phase: FootprintPhase, dir: string, env: Record<string, string>, cli: string[], ms: number,
+  phase: FootprintPhase, dir: string, env: Record<string, string>, cli: string[], ms: number, clock0: number,
   beside?: (port: number, env: Record<string, string>, msLeft: number) => void,
 ): Promise<FootprintRun> {
   const port = await freePort();
@@ -162,6 +174,8 @@ async function runDaemon(
   const timeOut = join(dir, 'time.txt');
   const flag = process.platform === 'darwin' ? '-l' : '-v';
   const started = Date.now();
+  const at = (t: number) => +((t - clock0) / 1000).toFixed(1);
+  const timeline: FootprintRun['timeline'] = { startedAtS: at(started), polls: [], turnsAtS: [] };
   const timed = spawn(TIME_BIN, [flag, '-o', timeOut, process.execPath, ...cli, 'dashboard', '--port', String(port), '--no-open'], {
     env: childEnv, stdio: 'ignore',
   });
@@ -199,15 +213,17 @@ async function runDaemon(
     }
     if (now >= nextPoll) {
       const t0 = Date.now();
+      let ok = false;
       try {
         const r = await fetch(`http://127.0.0.1:${port}/api/today`, { signal: AbortSignal.timeout(2_000) });
         await r.arrayBuffer();
-        if (r.ok) polls.ok += 1;
-        else polls.failed += 1;
-      } catch {
-        polls.failed += 1;
-      }
-      polls.slowestMs = Math.max(polls.slowestMs, Date.now() - t0);
+        ok = r.ok;
+      } catch { /* unanswered */ }
+      const tookMs = Date.now() - t0;
+      if (ok) polls.ok += 1;
+      else polls.failed += 1;
+      polls.slowestMs = Math.max(polls.slowestMs, tookMs);
+      timeline.polls.push({ atS: at(t0), ms: tookMs, ok });
       nextPoll += POLL_EVERY_MS;
       if (beside && polls.ok > 0) {
         // It answers: the app may start, and stop a few seconds before it does.
@@ -217,6 +233,7 @@ async function runDaemon(
     }
     if (append && now >= nextTurn) {
       append();
+      timeline.turnsAtS.push(at(Date.now()));
       turns += 1;
       nextTurn += POLL_EVERY_MS;
     }
@@ -236,7 +253,7 @@ async function runDaemon(
   return {
     phase, startCpuS: +mark.cpuS.toFixed(2), wallS: +wallS.toFixed(1), cpuS: +cpuS.toFixed(2),
     rssMaxMb: +Math.max(0, ...rss).toFixed(1), rssEndMb: +(rss.at(-1) ?? 0).toFixed(1),
-    peakAnyMb: +report.maxRssMb.toFixed(1), polls, turns,
+    peakAnyMb: +report.maxRssMb.toFixed(1), polls, turns, timeline,
   };
 }
 
@@ -414,9 +431,12 @@ export async function runFootprint(opts: { minutes?: number; keep?: boolean; app
       mkdirSync(d, { recursive: true });
       envs.push(await buildSandbox(d, cli, phase === 'large'));
     }
-    // Then side by side: each daemon's CPU is its own, whatever runs beside it.
-    // The app's copy polls the idle daemon, as it polls yours.
-    const runs = await Promise.all(phases.map((phase, i) => {
+    // Then side by side, a third of a minute apart (PHASE_STAGGER_MS): each
+    // daemon's CPU is its own, whatever runs beside it. The app's copy polls
+    // the idle daemon, as it polls yours.
+    const clock0 = Date.now();
+    const runs = await Promise.all(phases.map(async (phase, i) => {
+      await sleep(phaseStartMs(i));
       const d = join(dir, phase);
       const beside = phase === 'idle' && opts.app
         ? (port: number, env: Record<string, string>, msLeft: number) => {
@@ -426,7 +446,7 @@ export async function runFootprint(opts: { minutes?: number; keep?: boolean; app
             .catch((e: unknown) => appProblem(e instanceof Error ? e.message : String(e)));
         }
         : undefined;
-      return runDaemon(phase, d, envs[i]!, cli, minutes * 60_000, beside);
+      return runDaemon(phase, d, envs[i]!, cli, minutes * 60_000, clock0, beside);
     }));
     const checks = runs.flatMap((r) => judgeFootprint(r));
     let app: AppFootprintRun | undefined;

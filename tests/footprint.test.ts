@@ -12,7 +12,7 @@ import {
   judgeAppFootprint, judgeFootprint, parseDrillLog, parseTimeReport, type AppFootprintRun, type FootprintRun,
 } from '../src/lib/footprint.js';
 import {
-  appProblem, countingProxy, footprintPassed, childEnvFor, forgetAppCopy, isolateApp, runFootprintCommand,
+  POLL_EVERY_MS, appProblem, countingProxy, footprintPassed, childEnvFor, forgetAppCopy, isolateApp, phaseStartMs, runFootprintCommand,
 } from '../src/commands/footprint.js';
 import { childUsageUs, spawnRollup, statusNow } from '../src/dashboard/freshen.js';
 import { STATUS_SCHEMA, buildStatus, statusWriter, type TrailStatus } from '../src/lib/status-file.js';
@@ -29,7 +29,7 @@ const MIN = 60_000;
 
 const run = (over: Partial<FootprintRun> = {}): FootprintRun => ({
   phase: 'idle', startCpuS: 0.6, wallS: 275, cpuS: 0.2, rssMaxMb: 70, rssEndMb: 66, peakAnyMb: 82,
-  polls: { ok: 5, failed: 0, slowestMs: 40 }, turns: 0, ...over,
+  polls: { ok: 5, failed: 0, slowestMs: 40 }, turns: 0, timeline: { startedAtS: 0, polls: [], turnsAtS: [] }, ...over,
 });
 const status = (c: ReturnType<typeof judgeFootprint>, id: string) => c.find((x) => x.id === id)?.status;
 
@@ -41,20 +41,22 @@ describe('the budget', () => {
     assert.match(c[0]!.detail, /^0\.07% of a core over 275 s once started \(limit 0\.50%\); starting took 0\.6 s of CPU$/);
   });
 
-  test('CPU: idle and active have their own limits, start-up left out', () => {
+  test('CPU: idle, active and the large history have their own limits, start-up left out', () => {
     // 1.375 s over 275 s is 0.5%: at the idle limit, within it.
     assert.equal(status(judgeFootprint(run({ cpuS: 1.375 })), 'idle-cpu'), 'ok');
     assert.equal(status(judgeFootprint(run({ cpuS: 1.4 })), 'idle-cpu'), 'fail');
     assert.equal(status(judgeFootprint(run({ phase: 'active', cpuS: 1.4 })), 'active-cpu'), 'ok');
     assert.equal(status(judgeFootprint(run({ phase: 'active', cpuS: 5.6 })), 'active-cpu'), 'fail');
-    // The large history writes as the active run does, and is held to its limit.
-    assert.equal(status(judgeFootprint(run({ phase: 'large', cpuS: 5.5 })), 'large-cpu'), 'ok');
-    assert.equal(status(judgeFootprint(run({ phase: 'large', cpuS: 5.6 })), 'large-cpu'), 'fail');
+    // The large history has a line of its own: 11 s over 275 s is 4%.
+    assert.equal(status(judgeFootprint(run({ phase: 'large', cpuS: 11 })), 'large-cpu'), 'ok');
+    assert.equal(status(judgeFootprint(run({ phase: 'large', cpuS: 11.1 })), 'large-cpu'), 'fail');
+    assert.match(judgeFootprint(run({ phase: 'large', cpuS: 3 }))[0]!.detail, /\(limit 4\.00%\)/);
     assert.deepEqual(judgeFootprint(run({ phase: 'large' })).map((x) => x.id), ['large-cpu', 'large-memory', 'large-polls']);
     assert.equal(status(judgeFootprint(run({ startCpuS: 30 })), 'idle-cpu'), 'ok', 'starting is reported, not judged');
     assert.equal(status(judgeFootprint(run({ wallS: 0 })), 'idle-cpu'), 'fail', 'no time measured is no answer');
     assert.equal(FOOTPRINT_BUDGET.idleCpuPct, 0.5);
-    assert.equal(FOOTPRINT_BUDGET.activeCpuPct, 2);
+    assert.equal(FOOTPRINT_BUDGET.activeCpuPct, 2, 'the active line stays where it was published');
+    assert.equal(FOOTPRINT_BUDGET.largeCpuPct, 4);
   });
 
   test('memory: the largest sample, against the limit', () => {
@@ -68,6 +70,31 @@ describe('the budget', () => {
     assert.equal(status(judgeFootprint(run({ polls: { ok: 0, failed: 0, slowestMs: 0 } })), 'idle-polls'), 'fail', 'no poll is no answer');
     assert.equal(status(judgeFootprint(run({ polls: { ok: 5, failed: 0, slowestMs: 1001 } })), 'idle-polls'), 'fail');
     assert.equal(status(judgeFootprint(run({ polls: { ok: 5, failed: 0, slowestMs: 1000 } })), 'idle-polls'), 'ok');
+  });
+
+  test('polls: the slowest has a time, and a slow one lists every poll and turn', () => {
+    const timeline = {
+      startedAtS: 20,
+      polls: [{ atS: 23, ms: 41, ok: true }, { atS: 83.4, ms: 1253, ok: true }, { atS: 143, ms: 38, ok: true }],
+      turnsAtS: [50, 110.2],
+    };
+    const fine = judgeFootprint(run({ phase: 'active', polls: { ok: 3, failed: 0, slowestMs: 41 }, timeline: { ...timeline, polls: [timeline.polls[0]!, timeline.polls[2]!] } }));
+    assert.match(fine[2]!.detail, /^3 polls answered, the slowest in 41 ms at 23 s \(limit 1,000 ms\)$/);
+    const slow = judgeFootprint(run({ phase: 'active', polls: { ok: 3, failed: 0, slowestMs: 1253 }, timeline }));
+    assert.equal(slow[2]!.status, 'fail');
+    assert.equal(
+      slow[2]!.detail,
+      '3 polls answered, the slowest in 1253 ms at 83 s (limit 1,000 ms). Polls: 41 ms at 23 s, 1253 ms at 83 s, 38 ms at 143 s;'
+        + ' turns at 50 s, 110 s; this daemon started at 20 s, and seconds count from the first one\'s start',
+    );
+  });
+
+  test('the three daemons start a third of a minute apart, so their polls and turns never meet', () => {
+    // Each daemon's timers (start-up, the live tick, polls, turns) run from its
+    // own start and repeat each minute: starts 20 s apart keep them 20 s apart.
+    assert.equal(POLL_EVERY_MS, 60_000);
+    assert.deepEqual([0, 1, 2].map(phaseStartMs), [0, 20_000, 40_000]);
+    assert.ok(3 * phaseStartMs(1) <= POLL_EVERY_MS, 'the third daemon starts within the first minute');
   });
 
   test('passed only with checks, and all of them ok', () => {

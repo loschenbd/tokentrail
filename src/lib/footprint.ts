@@ -8,6 +8,12 @@
 // - The live daemon keeps a meter of its own: CPU over the last ten minutes
 //   (its short-lived rollup children included) and its resident memory. It
 //   lands in status.json, where `tokentrail doctor` reads it.
+//
+// Memory is judged as phys_footprint on macOS: the memory a process has
+// written, which Activity Monitor shows as Memory and the system has to keep
+// or compress. Resident memory, what ps shows, also counts clean pages mapped
+// from files and frameworks, which the system drops at will, so it is
+// reported but not judged. Elsewhere, resident memory is all there is.
 
 /** The published budget, for the demo ledger in a sandbox (README: Footprint). */
 export const FOOTPRINT_BUDGET = {
@@ -21,15 +27,30 @@ export const FOOTPRINT_BUDGET = {
    * reads about 1% on a Mac: the active line left it no room.
    */
   largeCpuPct: 4,
-  /** The daemon's resident memory at its largest. */
-  rssMb: 150,
+  /** The daemon's memory at its peak: phys_footprint on macOS, resident memory elsewhere. */
+  memoryMb: 150,
   /** Slowest answer to the menu bar's poll. */
   pollMs: 1_000,
   /** The menu-bar app's average CPU once its panel has been opened and closed. */
   appCpuPct: 0.5,
-  /** The app's resident memory at its largest. */
-  appRssMb: 150,
+  /** The app's memory at its peak, measured as the daemon's is. */
+  appMemoryMb: 150,
 } as const;
+
+/** What a run's memory figures measure. */
+export type MemoryMeasure = 'phys_footprint' | 'rss';
+
+/** A process's memory, as the budget judges it. */
+export type FootprintMemory = {
+  measure: MemoryMeasure;
+  /** At its peak. phys_footprint: the process's own peak, from /usr/bin/time. rss: the largest sample. */
+  maxMb: number;
+  /** Just before it was stopped, when it could be read. */
+  endMb: number | null;
+};
+
+/** A page the daemon was asked for once, early, so its memory figure covers it. */
+export type FootprintPage = { path: string; name: string; atS: number; ms: number; status: number | null };
 
 /**
  * idle: the demo ledger, nothing writing. active: the demo ledger, a turn
@@ -44,7 +65,8 @@ export type FootprintPhase = 'idle' | 'active' | 'large';
  */
 export type FootprintTimeline = {
   startedAtS: number;
-  polls: Array<{ atS: number; ms: number; ok: boolean }>;
+  /** `why`, on an unanswered poll only: "no answer in 2 s", "refused", "answered 500", or what broke. */
+  polls: Array<{ atS: number; ms: number; ok: boolean; why?: string }>;
   turnsAtS: number[];
 };
 
@@ -56,11 +78,15 @@ export type FootprintRun = {
   wallS: number;
   /** CPU seconds from the mark to the exit, user and system, reaped children included. */
   cpuS: number;
-  /** The daemon's own resident memory: largest and last sample, MB. */
+  /** The daemon's own resident memory, sampled: largest and last, MB. Reported, not judged. */
   rssMaxMb: number;
   rssEndMb: number;
   /** Largest resident memory of any process in the run (a rollup child, say), MB. */
   peakAnyMb: number;
+  /** The daemon's memory as the budget judges it. */
+  memory: FootprintMemory;
+  /** The pages it was asked for before the mark: on the large history, Spend and the long PR's. */
+  pages: FootprintPage[];
   polls: { ok: number; failed: number; slowestMs: number };
   /** Turns appended to a transcript during the run: none when idle. */
   turns: number;
@@ -79,6 +105,21 @@ const pct = (v: number) => `${v.toFixed(2)}%`;
 const mb = (v: number) => `${Math.round(v)} MB`;
 const secs = (s: number) => `${Math.round(s)} s`;
 
+const MEASURE_WORD: Record<MemoryMeasure, string> = { phys_footprint: 'phys_footprint', rss: 'resident' };
+
+/** The memory check's words, and whether every page it covers opened. */
+function memoryCheck(m: FootprintMemory, pages: FootprintPage[], limitMb: number): { ok: boolean; detail: string } {
+  const tail = `(${MEASURE_WORD[m.measure]}; limit ${mb(limitMb)})`;
+  const shut = pages.find((p) => p.status !== 200);
+  if (shut) {
+    const why = shut.status === null ? "it didn't answer" : `it answered ${shut.status}`;
+    return { ok: false, detail: `not measured on ${shut.name}: ${why}; ${mb(m.maxMb)} at most without it ${tail}` };
+  }
+  const end = m.endMb === null ? '' : `, ${mb(m.endMb)} at the end`;
+  const after = pages.length ? `, after ${pages.map((p) => `${p.name} (${p.ms} ms)`).join(' and ')}` : '';
+  return { ok: m.maxMb <= limitMb, detail: `${mb(m.maxMb)} at most${end}${after} ${tail}` };
+}
+
 /** The poll check's words: the slowest poll's time, and when it's slow, every poll and turn. */
 function pollDetail(r: FootprintRun, limitMs: number): string {
   const t = r.timeline;
@@ -86,10 +127,24 @@ function pollDetail(r: FootprintRun, limitMs: number): string {
   const head = `${r.polls.ok === 1 ? '1 poll' : `${r.polls.ok} polls`} answered, the slowest in ${r.polls.slowestMs} ms`
     + `${slowest ? ` at ${secs(slowest.atS)}` : ''} (limit ${limitMs.toLocaleString('en-US')} ms)`;
   if (r.polls.slowestMs <= limitMs || !t.polls.length) return head;
-  // Only answered polls get here: one unanswered fails the check with its own words.
-  const polls = t.polls.map((p) => `${p.ms} ms at ${secs(p.atS)}`).join(', ');
+  return `${head}. ${runTimeline(r)}`;
+}
+
+/** An unanswered poll's words: when and why, then the run's timeline. */
+function unansweredDetail(r: FootprintRun): string {
+  const head = `${r.polls.failed} of ${r.polls.ok + r.polls.failed} polls went unanswered`;
+  const missed = r.timeline.polls.filter((p) => !p.ok);
+  if (!missed.length) return head;
+  return `${head}: ${missed.map((p) => `at ${secs(p.atS)}${p.why ? `, ${p.why}` : ''}`).join('; ')}. ${runTimeline(r)}`;
+}
+
+/** Every poll, page and turn, on one clock: what met what in a red run. */
+function runTimeline(r: FootprintRun): string {
+  const t = r.timeline;
+  const polls = t.polls.map((p) => (p.ok ? `${p.ms} ms at ${secs(p.atS)}` : `none at ${secs(p.atS)}`)).join(', ');
+  const pages = r.pages.length ? `pages: ${r.pages.map((p) => `${p.name} at ${secs(p.atS)} (${p.ms} ms)`).join(', ')}; ` : '';
   const turns = t.turnsAtS.length ? `turns at ${t.turnsAtS.map(secs).join(', ')}` : 'no turns';
-  return `${head}. Polls: ${polls}; ${turns}; this daemon started at ${secs(t.startedAtS)}, and seconds count from the first one's start`;
+  return `Polls: ${polls}; ${pages}${turns}; this daemon started at ${secs(t.startedAtS)}, and seconds count from the first one's start`;
 }
 
 /** Each run against the budget: CPU, memory, and the polls it answered. */
@@ -97,14 +152,15 @@ export function judgeFootprint(r: FootprintRun, budget: typeof FOOTPRINT_BUDGET 
   const cpuPct = r.wallS > 0 ? (100 * r.cpuS) / r.wallS : Number.POSITIVE_INFINITY;
   const cpuLimit = r.phase === 'idle' ? budget.idleCpuPct : r.phase === 'large' ? budget.largeCpuPct : budget.activeCpuPct;
   const answered = r.polls.ok > 0 && r.polls.failed === 0;
+  const memory = memoryCheck(r.memory, r.pages, budget.memoryMb);
   return [
     {
       id: `${r.phase}-cpu`, status: cpuPct <= cpuLimit ? 'ok' : 'fail', value: +cpuPct.toFixed(3), limit: cpuLimit,
       detail: `${pct(cpuPct)} of a core over ${Math.round(r.wallS)} s once started (limit ${pct(cpuLimit)}); starting took ${r.startCpuS.toFixed(1)} s of CPU`,
     },
     {
-      id: `${r.phase}-memory`, status: r.rssMaxMb <= budget.rssMb ? 'ok' : 'fail', value: Math.round(r.rssMaxMb), limit: budget.rssMb,
-      detail: `${mb(r.rssMaxMb)} at most, ${mb(r.rssEndMb)} at the end (limit ${mb(budget.rssMb)})`,
+      id: `${r.phase}-memory`, status: memory.ok ? 'ok' : 'fail', value: Math.round(r.memory.maxMb), limit: budget.memoryMb,
+      detail: memory.detail,
     },
     {
       id: `${r.phase}-polls`, status: answered && r.polls.slowestMs <= budget.pollMs ? 'ok' : 'fail',
@@ -113,7 +169,7 @@ export function judgeFootprint(r: FootprintRun, budget: typeof FOOTPRINT_BUDGET 
         ? pollDetail(r, budget.pollMs)
         : r.polls.ok + r.polls.failed === 0
           ? 'no poll was made'
-          : `${r.polls.failed} of ${r.polls.ok + r.polls.failed} polls went unanswered`,
+          : unansweredDetail(r),
     },
   ];
 }
@@ -148,8 +204,11 @@ export type AppFootprintRun = {
   /** Seconds from the idle mark to the end, and the CPU seconds in them. */
   wallS: number;
   cpuS: number;
+  /** Resident memory, sampled: reported, not judged. An app's counts the frameworks every app shares. */
   rssMaxMb: number;
   rssEndMb: number;
+  /** Its memory as the budget judges it. */
+  memory: FootprintMemory;
   /** Seconds from launch to the end. */
   ranS: number;
   /** Openings asked for, and how many the app's own store counted. */
@@ -167,7 +226,7 @@ export function judgeAppFootprint(r: AppFootprintRun, budget: typeof FOOTPRINT_B
     const not = 'not measured: the run did not finish';
     return [
       { id: 'app-cpu', status: 'fail', value: 0, limit: budget.appCpuPct, detail: not },
-      { id: 'app-memory', status: 'fail', value: Math.round(r.rssMaxMb), limit: budget.appRssMb, detail: not },
+      { id: 'app-memory', status: 'fail', value: Math.round(r.memory.maxMb), limit: budget.appMemoryMb, detail: not },
       { id: 'app-polls', status: 'fail', value: r.polls.made, limit, detail: r.problem },
     ];
   }
@@ -175,6 +234,7 @@ export function judgeAppFootprint(r: AppFootprintRun, budget: typeof FOOTPRINT_B
   const opened = r.panel.opened >= r.panel.asked;
   const pollsOk = opened && r.polls.made >= 1 && r.polls.made <= limit && r.polls.failed === 0;
   const times = (n: number) => (n === 1 ? 'once' : `${n} times`);
+  const memory = memoryCheck(r.memory, [], budget.appMemoryMb);
   return [
     {
       id: 'app-cpu', status: cpuPct <= budget.appCpuPct ? 'ok' : 'fail', value: +cpuPct.toFixed(3), limit: budget.appCpuPct,
@@ -182,8 +242,8 @@ export function judgeAppFootprint(r: AppFootprintRun, budget: typeof FOOTPRINT_B
         + `starting took ${r.startCpuS.toFixed(1)} s of CPU and the openings ${r.drillCpuS.toFixed(1)} s`,
     },
     {
-      id: 'app-memory', status: r.rssMaxMb <= budget.appRssMb ? 'ok' : 'fail', value: Math.round(r.rssMaxMb), limit: budget.appRssMb,
-      detail: `${mb(r.rssMaxMb)} at most, ${mb(r.rssEndMb)} at the end (limit ${mb(budget.appRssMb)})`,
+      id: 'app-memory', status: memory.ok ? 'ok' : 'fail', value: Math.round(r.memory.maxMb), limit: budget.appMemoryMb,
+      detail: memory.detail,
     },
     {
       id: 'app-polls', status: pollsOk ? 'ok' : 'fail', value: r.polls.made, limit,
@@ -213,16 +273,32 @@ export function cpuSeconds(t: string): number {
   return Number(days) * 86_400 + secs;
 }
 
-/** `/usr/bin/time -l` (macOS) or `-v` (GNU): CPU seconds and the largest resident set, MB. */
-export function parseTimeReport(text: string): { cpuS: number; maxRssMb: number } | null {
+/**
+ * `/usr/bin/time -l` (macOS) or `-v` (GNU): CPU seconds, the largest resident
+ * set (MB), and on macOS 13 and later the child's own phys_footprint at its
+ * peak (MB; its children not included), else null.
+ */
+export function parseTimeReport(text: string): { cpuS: number; maxRssMb: number; peakFootprintMb: number | null } | null {
   const bsd = text.match(/([\d.]+)\s+user\s+([\d.]+)\s+sys/);
   const bsdRss = text.match(/(\d+)\s+maximum resident set size/);
-  if (bsd && bsdRss) return { cpuS: Number(bsd[1]) + Number(bsd[2]), maxRssMb: Number(bsdRss[1]) / 1_048_576 };
+  if (bsd && bsdRss) {
+    const peak = text.match(/(\d+)\s+peak memory footprint/);
+    return {
+      cpuS: Number(bsd[1]) + Number(bsd[2]), maxRssMb: Number(bsdRss[1]) / 1_048_576,
+      peakFootprintMb: peak ? Number(peak[1]) / 1_048_576 : null,
+    };
+  }
   const user = text.match(/User time \(seconds\):\s*([\d.]+)/);
   const sys = text.match(/System time \(seconds\):\s*([\d.]+)/);
   const gnuRss = text.match(/Maximum resident set size \(kbytes\):\s*(\d+)/);
-  if (user && sys && gnuRss) return { cpuS: Number(user[1]) + Number(sys[1]), maxRssMb: Number(gnuRss[1]) / 1024 };
+  if (user && sys && gnuRss) return { cpuS: Number(user[1]) + Number(sys[1]), maxRssMb: Number(gnuRss[1]) / 1024, peakFootprintMb: null };
   return null;
+}
+
+/** `footprint --noCategories -f bytes <pid>` (macOS): the process's phys_footprint now, MB, or null. */
+export function parseFootprintTool(text: string): number | null {
+  const m = text.match(/^\s*phys_footprint:\s+(\d+)\s+B\s*$/m);
+  return m ? Number(m[1]) / 1_048_576 : null;
 }
 
 // ── The live meter ──────────────────────────────────────────────────────
@@ -230,7 +306,7 @@ export function parseTimeReport(text: string): { cpuS: number; maxRssMb: number 
 export const FOOTPRINT_WINDOW_MS = 10 * 60_000;
 
 export type FootprintReading = {
-  /** Resident memory now, MB. */
+  /** Resident memory now, MB: the daemon has no cheap way to read its own phys_footprint. */
   rssMb: number;
   /** Average CPU over the window, % of one core, rollup children included. */
   cpuPct: number;
@@ -295,7 +371,7 @@ export function asFootprintReading(v: unknown): FootprintReading | null {
 export function footprintLines(f: FootprintReading | null): string[] {
   if (!f) return ['  - No reading from the daemon yet: it reports its CPU and memory once it has run a minute.'];
   return [
-    `  · The daemon: ${f.rssMb} MB of memory, ${f.cpuPct.toFixed(2)}% of a core over the last ${f.windowMin} min, its rollups included.`,
-    '  · `tokentrail footprint` measures it on made-up data against the published budget.',
+    `  · The daemon: ${f.rssMb} MB of resident memory, ${f.cpuPct.toFixed(2)}% of a core over the last ${f.windowMin} min, its rollups included.`,
+    '  · `tokentrail footprint` measures it on made-up data against the published budget, which judges phys_footprint: memory it has written, not pages mapped from files.',
   ];
 }

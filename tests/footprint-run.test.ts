@@ -2,10 +2,11 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { platform, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FootprintRun } from '../src/lib/footprint.js';
+import { LARGE_PR } from '../src/demo/large-ledger.js';
 
 // `tokentrail footprint` for real, shortened: three daemons for 36 s each,
 // started 20 s apart, after their sandboxes (the large history takes ~25 s
@@ -37,8 +38,15 @@ describe('tokentrail footprint, end to end', () => {
       assert.ok(x.startCpuS > 0, `${x.phase}: start-up measured`);
       assert.ok(x.wallS > 5 && x.wallS < 20, `${x.phase}: measured from the mark (${x.wallS} s)`);
       assert.ok(x.polls.ok >= 1 && x.polls.failed === 0, `${x.phase}: polls answered`);
-      assert.ok(x.rssMaxMb > 20, `${x.phase}: memory sampled`);
+      assert.ok(x.rssMaxMb > 20, `${x.phase}: resident memory sampled`);
+      assert.equal(x.memory.measure, platform() === 'darwin' ? 'phys_footprint' : 'rss', `${x.phase}: what the figure measures`);
+      assert.ok(x.memory.maxMb > 20 && x.memory.endMb! > 20, `${x.phase}: memory measured (${JSON.stringify(x.memory)})`);
     }
+    // The large daemon opens the heaviest pages once, before the mark, so its
+    // memory figure covers them and its CPU leaves them with the start-up.
+    assert.deepEqual(j.runs.map((x) => x.pages.map((p) => [p.path, p.status])), [
+      [], [], [['/spend', 200], [`/pr/${LARGE_PR.repo}/${LARGE_PR.number}`, 200]],
+    ]);
     assert.deepEqual(j.runs.map((x) => x.turns), [0, 1, 1], 'the active and large runs write, from 30 s');
     // Started 20 s apart, on one clock: each run's polls and turns come at its
     // own start plus the same offsets, so no two daemons poll or write together.
@@ -48,6 +56,10 @@ describe('tokentrail footprint, end to end', () => {
       assert.equal(t.polls.length, x.polls.ok + x.polls.failed, `${x.phase}: every poll is in its timeline`);
       assert.ok(t.polls[0]!.atS >= t.startedAtS + 3 && t.polls[0]!.atS < t.startedAtS + 6, `${x.phase}: first poll at ${t.polls[0]!.atS} s`);
       assert.equal(Math.max(...t.polls.map((p) => p.ms)), x.polls.slowestMs, `${x.phase}: the slowest is one of them`);
+      assert.ok(t.polls.every((p) => p.ok && p.why === undefined), `${x.phase}: only an unanswered poll says why`);
+      for (const p of x.pages) {
+        assert.ok(p.atS >= t.polls[0]!.atS && p.atS < t.startedAtS + 25, `${x.phase}: ${p.name} opened at ${p.atS} s, after the first poll and before the mark`);
+      }
       assert.deepEqual(t.turnsAtS.map((s) => Math.round(s - t.startedAtS)), x.turns ? [30] : [], `${x.phase}: turns at 30 s`);
     });
     // Counted from the start instead, idle CPU would be about the start-up's

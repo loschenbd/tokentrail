@@ -216,7 +216,7 @@ describe('tokentrail doctor (CLI)', () => {
     assert.equal(j.status, 0, j.stderr);
     const fp = JSON.parse(j.stdout).checks.find((c: { id: string }) => c.id === 'footprint');
     assert.deepEqual(fp, { id: 'footprint', status: 'ok', result: { rssMb: 66, cpuPct: 0.12, windowMin: 10 } });
-    assert.match(run([]).stdout, /\nFootprint\n  · The daemon: 66 MB of memory, 0\.12% of a core over the last 10 min/);
+    assert.match(run([]).stdout, /\nFootprint\n  · The daemon: 66 MB of resident memory, 0\.12% of a core over the last 10 min/);
 
     write(null);
     const none = JSON.parse(run(['--json']).stdout).checks.find((c: { id: string }) => c.id === 'footprint');

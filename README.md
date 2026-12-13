@@ -1279,11 +1279,11 @@ The daemon is meant to go unnoticed. Its budget:
 
 | | Limit | Measured |
 |---|---|---|
-| CPU, nothing writing | 0.5% of one core | 0.11% |
-| CPU, a session adding a turn each minute | 2% of one core | 0.38% |
-| The same, on a year of history (378,000 calls) | 4% of one core | 0.98% |
-| Memory | 150 MB | 101 MB at most, 87 MB after five minutes; 117 MB at most on the year of history |
-| Answering the app's poll | 1 second | 58 ms at the slowest, the first after starting; 106 ms on the year of history |
+| CPU, nothing writing | 0.5% of one core | 0.12% |
+| CPU, a session adding a turn each minute | 2% of one core | 0.37% |
+| The same, on a year of history (378,000 calls) | 4% of one core | 0.94% |
+| Memory (phys_footprint on macOS) | 150 MB | 62 MB at most, 46 MB after five minutes; 131 MB at most on the year of history, with Spend and its longest PR's page opened |
+| Answering the app's poll | 1 second | 77 ms at the slowest, the first after starting; 113 ms on the year of history |
 
 `tokentrail footprint` measured these on made-up data, on an M1 Max, with
 Node 24, the formula's. It
@@ -1293,11 +1293,23 @@ demo's ledger. One of those has nothing writing; the other has a session
 adding a turn each minute, so it reads and rolls up as it would while you
 work. The third has the same session writing into a made-up year of heavy
 use, so a daemon whose cost grows with the ledger shows: the one before the
-rollup redid only changed dates read 17% there. Each daemon is asked for
+rollup redid only changed dates read 17% there. That year has one long PR,
+worked on from every recent session, about 49,500 calls. As soon as the third
+daemon answers, it is asked once for Spend and for that PR's page, the two
+pages that read the most, so its memory figure covers them. Each daemon is asked for
 Today once a minute, as the menu-bar app asks. CPU counts the daemon's
 rollup children and leaves out its first 25 seconds, which go to starting
-up. The command exits 1 over budget, and a release reaches the tap only
-within it.
+up, those two pages included. The command exits 1 over budget, and a release
+reaches the tap only within it.
+
+Memory is judged as phys_footprint on macOS: the memory the daemon has
+written, which Activity Monitor shows as Memory and the system has to keep or
+compress. Resident memory, what `ps` shows, also counts pages mapped from
+files and frameworks, which the system drops when it needs to; it read
+101 MB and 169 MB on the same runs, and the command reports it alongside. On
+Linux, which has no phys_footprint, the budget judges resident memory.
+Before the pages read their calls one at a time, the third daemon reached
+about 350 MB with the PR's page and 430 MB with Spend.
 
 The year of history has a line of its own, 4% rather than the 2% of the
 demo ledger, because the release gate runs on GitHub's Mac runners, whose
@@ -1312,15 +1324,17 @@ tokentrail footprint --json
 
 Judge it at the default five minutes. The daemon spends about a quarter of a
 second of CPU once, early on and after that 25-second mark. A shorter run
-spreads that over less time: a one-minute run read 0.78% idle, where five
-minutes read 0.11%.
+spreads that over less time: a one-minute run read 0.74% idle, where five
+minutes read 0.12%.
 
 The rollup redoes only the dates that changed since the last one, and every
 date at least once an hour; `tokentrail rollup --full` rebuilds every date
 now. Your own ledger can still hold more in memory than the made-up ones.
-`tokentrail doctor` shows your own daemon's figures under Footprint: its memory
-now and its CPU over the last ten minutes, its rollups included. The daemon
-adds them to `status.json` as `footprint`.
+`tokentrail doctor` shows your own daemon's figures under Footprint: its
+resident memory now and its CPU over the last ten minutes, its rollups
+included. The daemon adds them to `status.json` as `footprint`. It has no
+cheap way to read its own phys_footprint, so its memory figure reads higher
+than the budget's.
 
 The menu-bar app has its own lines in the budget, measured on the release
 gate's macOS runner:
@@ -1328,7 +1342,7 @@ gate's macOS runner:
 | | Limit | Measured |
 |---|---|---|
 | CPU, after its panel has opened and closed five times | 0.5% of one core | 0.18% |
-| Memory | 150 MB | 90 MB at most, 85 MB at the end |
+| Memory, judged as the daemon's is | 150 MB | 90 MB at most, 85 MB at the end, read as resident memory before the budget moved to phys_footprint |
 | Asking for Today | once a minute, plus once at launch, once per opening, and one spare | 9 times in five minutes, of 11 allowed |
 
 `tokentrail footprint --app` measures them, beside the idle daemon. It copies

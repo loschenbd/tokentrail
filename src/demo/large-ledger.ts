@@ -8,6 +8,11 @@
 // rebuild's cost grows with the whole history, and a rollup of the dates
 // one turn touched doesn't, so at this size the check tells them apart.
 //
+// It also holds one long PR (LARGE_PR), worked on and committed to from
+// every recent session on a feature branch, ~49,500 calls in all: a real
+// PR's page reads that many when long sessions build it, and the daemon
+// opens it in the footprint check to show what such a page costs.
+//
 // Deterministic (no randomness), every name made up, every cost priced by
 // the rate book as ingest would price it.
 
@@ -33,6 +38,12 @@ export const LARGE_HISTORY: LargeHistoryShape = {
   callsPerSession: 150,
 };
 
+/**
+ * The long PR, with a commit from each session that worked on it. Merged an
+ * hour before the history ends: commits count toward a PR only once it merged.
+ */
+export const LARGE_PR = { repo: 'demo/atlas', number: 1, branch: 'feat/long-haul', title: 'Made-up long-running work' } as const;
+
 const REPOS = ['atlas', 'lanterns', 'field-notes', 'harbor', 'orchard', 'quarry', 'meadow', 'beacon'];
 const OPUS = 'claude-opus-5-5';
 const SONNET = 'claude-sonnet-5-5';
@@ -42,6 +53,8 @@ export type LargeHistorySummary = {
   events: number;
   sessions: number;
   commits: number;
+  /** Sessions that worked on the long PR. */
+  prSessions: number;
   /** Rows the closing reprice changed: none, when each call was priced as ingest prices it. */
   repriced: number;
 };
@@ -78,10 +91,15 @@ export function seedLargeHistory(
   const insertCommit = db.prepare(`
     INSERT OR IGNORE INTO session_commits (session_id, commit_sha, subject, authored_at, branch, repo, link_source)
     VALUES (?, ?, ?, ?, ?, ?, 'synthetic')`);
+  const insertPr = db.prepare(`
+    INSERT OR IGNORE INTO session_prs (session_id, repo, pr_number, pr_title, pr_url, pr_state, head_branch, merged_at)
+    VALUES (?, ?, ?, ?, NULL, 'merged', ?, ?)`);
+  const prMergedAt = iso(now - 60 * MINUTE);
 
   let events = 0;
   let sessions = 0;
   let commits = 0;
+  let prSessions = 0;
   db.transaction(() => {
     for (let d = shape.days - 1; d >= 0; d--) {
       const perDay = d < shape.recentDays ? shape.recentSessions : shape.olderSessions;
@@ -151,6 +169,14 @@ export function seedLargeHistory(
             insertCommit.run(sessionId, `${d.toString(16).padStart(4, '0')}${s.toString(16).padStart(2, '0')}${k}abc`, `feat: ${name} topic ${topic}, part ${k + 1}`, iso(at(70 + k * 40)), branch, repo);
             commits++;
           }
+          if (d < shape.recentDays) {
+            // A recent session on a feature branch also works on the long PR.
+            const sha = `${d.toString(16).padStart(4, '0')}${s.toString(16).padStart(2, '0')}fed`;
+            insertCommit.run(sessionId, sha, `feat: long-running work, from session ${d}.${s}`, iso(at(140)), LARGE_PR.branch, LARGE_PR.repo);
+            insertPr.run(sessionId, LARGE_PR.repo, LARGE_PR.number, LARGE_PR.title, LARGE_PR.branch, prMergedAt);
+            commits++;
+            prSessions++;
+          }
         }
       }
     }
@@ -158,5 +184,5 @@ export function seedLargeHistory(
   // Records the rate book's fingerprint and covers these rows, so the
   // daemon's start has nothing left to reprice. They are priced already.
   const repriced = repriceUsageEvents(db);
-  return { events, sessions, commits, repriced };
+  return { events, sessions, commits, prSessions, repriced };
 }

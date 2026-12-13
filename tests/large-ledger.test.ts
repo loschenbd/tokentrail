@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import { repriceUsageEvents } from '../src/db/reprice.js';
-import { LARGE_HISTORY, seedLargeHistory, type LargeHistoryShape } from '../src/demo/large-ledger.js';
+import { LARGE_HISTORY, LARGE_PR, seedLargeHistory, type LargeHistoryShape } from '../src/demo/large-ledger.js';
+import { buildPrReceipt } from '../src/dashboard/data/receipt.js';
 
 // The footprint check's large history, at a small size: what the rollup
 // and its findings read is there, priced as ingest prices it, all of it made up.
@@ -58,6 +59,23 @@ describe('the large made-up history', () => {
     assert.ok(one(`SELECT COUNT(*) AS n FROM agents WHERE workflow_id IS NOT NULL`) > 0, 'their agents');
     assert.ok(one(`SELECT COUNT(*) AS n FROM usage_events WHERE tool_outcome = 0 AND tool_error_sig IS NOT NULL`) > 0, 'failed tool calls');
     assert.ok(one(`SELECT COUNT(*) AS n FROM usage_events WHERE cache_read_tokens > 0`) > 0, 'cache reads');
+  });
+
+  test("one long PR, worked from every recent session on a feature branch, so its page reads a month's calls", () => {
+    const { db, summary } = seeded();
+    const onBranches = (perDay: number) => Array.from({ length: perDay }, (_, s) => s).filter((s) => s % 3 !== 0).length;
+    assert.equal(summary.prSessions, SMALL.recentDays * onBranches(SMALL.recentSessions));
+    const linked = db.prepare(`SELECT COUNT(DISTINCT session_id) AS n FROM session_prs WHERE repo = ? AND pr_number = ?`)
+      .get(LARGE_PR.repo, LARGE_PR.number) as { n: number };
+    assert.equal(linked.n, summary.prSessions);
+    // Its page has spend to show, from each of those sessions.
+    const page = buildPrReceipt(db, { repo: LARGE_PR.repo, number: LARGE_PR.number });
+    assert.ok(page, 'the PR has a page');
+    assert.equal(page.sessions.length, summary.prSessions);
+    assert.ok(page.calls > 0);
+    // At full size, about as many calls as a heavy real PR's page reads.
+    const s = LARGE_HISTORY;
+    assert.equal(s.recentDays * onBranches(s.recentSessions) * s.callsPerSession, 49_500);
   });
 
   test('the same every time', () => {

@@ -9,11 +9,13 @@ import { createServer as createHttpServer } from 'node:http';
 import { platform } from 'node:os';
 import {
   APP_DRILL, FOOTPRINT_BUDGET, appIdleMarkMs, appPollLimit, asFootprintReading, cpuSeconds, createFootprintMeter, footprintLines,
-  judgeAppFootprint, judgeFootprint, parseDrillLog, parseTimeReport, type AppFootprintRun, type FootprintRun,
+  judgeAppFootprint, judgeFootprint, parseDrillLog, parseFootprintTool, parseTimeReport, type AppFootprintRun, type FootprintRun,
 } from '../src/lib/footprint.js';
 import {
-  POLL_EVERY_MS, appProblem, countingProxy, footprintPassed, childEnvFor, forgetAppCopy, isolateApp, phaseStartMs, runFootprintCommand,
+  LARGE_PAGES, POLL_EVERY_MS, POLL_TIMEOUT_MS, appProblem, countingProxy, footprintPassed, childEnvFor, forgetAppCopy, isolateApp, phaseStartMs,
+  runFootprintCommand, whyUnanswered,
 } from '../src/commands/footprint.js';
+import { LARGE_PR } from '../src/demo/large-ledger.js';
 import { childUsageUs, spawnRollup, statusNow } from '../src/dashboard/freshen.js';
 import { STATUS_SCHEMA, buildStatus, statusWriter, type TrailStatus } from '../src/lib/status-file.js';
 import { checkFootprint, renderDoctor } from '../src/commands/doctor.js';
@@ -29,8 +31,11 @@ const MIN = 60_000;
 
 const run = (over: Partial<FootprintRun> = {}): FootprintRun => ({
   phase: 'idle', startCpuS: 0.6, wallS: 275, cpuS: 0.2, rssMaxMb: 70, rssEndMb: 66, peakAnyMb: 82,
+  memory: { measure: 'phys_footprint', maxMb: 60, endMb: 55 }, pages: [],
   polls: { ok: 5, failed: 0, slowestMs: 40 }, turns: 0, timeline: { startedAtS: 0, polls: [], turnsAtS: [] }, ...over,
 });
+const phys = (maxMb: number, endMb: number | null = 55) => ({ memory: { measure: 'phys_footprint' as const, maxMb, endMb } });
+const memoryDetail = (c: ReturnType<typeof judgeFootprint>) => c.find((x) => x.id.endsWith('-memory'))!.detail;
 const status = (c: ReturnType<typeof judgeFootprint>, id: string) => c.find((x) => x.id === id)?.status;
 
 describe('the budget', () => {
@@ -59,10 +64,36 @@ describe('the budget', () => {
     assert.equal(FOOTPRINT_BUDGET.largeCpuPct, 4);
   });
 
-  test('memory: the largest sample, against the limit', () => {
-    assert.equal(status(judgeFootprint(run({ rssMaxMb: 150 })), 'idle-memory'), 'ok');
-    assert.equal(status(judgeFootprint(run({ rssMaxMb: 151, rssEndMb: 60 })), 'idle-memory'), 'fail', 'a peak counts, even if it falls back');
+  test('memory: phys_footprint at its peak, against the limit', () => {
+    assert.equal(FOOTPRINT_BUDGET.memoryMb, 150);
+    assert.equal(status(judgeFootprint(run(phys(150))), 'idle-memory'), 'ok');
+    assert.equal(status(judgeFootprint(run(phys(151, 60))), 'idle-memory'), 'fail', 'a peak counts, even if it falls back');
+    assert.equal(judgeFootprint(run(phys(151)))[1]!.value, 151);
+    // Resident memory also counts clean pages mapped from files, which macOS can drop at will.
+    assert.equal(status(judgeFootprint(run({ rssMaxMb: 400, ...phys(90) })), 'idle-memory'), 'ok', 'resident memory is reported, not judged');
     assert.equal(status(judgeFootprint(run({ peakAnyMb: 900 })), 'idle-memory'), 'ok', "a rollup child's peak is reported, not judged");
+    assert.equal(memoryDetail(judgeFootprint(run())), '60 MB at most, 55 MB at the end (phys_footprint; limit 150 MB)');
+    assert.equal(memoryDetail(judgeFootprint(run(phys(60, null)))), '60 MB at most (phys_footprint; limit 150 MB)');
+    // Off macOS there is no phys_footprint: resident memory, sampled, and said so.
+    const linux = run({ memory: { measure: 'rss', maxMb: 70, endMb: 66 } });
+    assert.equal(memoryDetail(judgeFootprint(linux)), '70 MB at most, 66 MB at the end (resident; limit 150 MB)');
+  });
+
+  test("memory on the large history covers Spend and the long PR's page, which it must have opened", () => {
+    assert.deepEqual(LARGE_PAGES.map((p) => p.path), ['/spend', `/pr/${LARGE_PR.repo}/${LARGE_PR.number}`]);
+    const pages = [
+      { path: '/spend', name: 'Spend', atS: 43.3, ms: 812, status: 200 },
+      { path: '/pr/demo/atlas/1', name: "the long PR's page", atS: 44.1, ms: 190, status: 200 },
+    ];
+    const opened = judgeFootprint(run({ phase: 'large', pages }));
+    assert.equal(status(opened, 'large-memory'), 'ok');
+    assert.equal(memoryDetail(opened), "60 MB at most, 55 MB at the end, after Spend (812 ms) and the long PR's page (190 ms) (phys_footprint; limit 150 MB)");
+    const broken = judgeFootprint(run({ phase: 'large', pages: [{ ...pages[0]!, status: 500 }, pages[1]!] }));
+    assert.equal(status(broken, 'large-memory'), 'fail', "a page that didn't open leaves the figure short of it");
+    assert.match(memoryDetail(broken), /^not measured on Spend: it answered 500;/);
+    const silent = judgeFootprint(run({ phase: 'large', pages: [pages[0]!, { ...pages[1]!, status: null }] }));
+    assert.equal(status(silent, 'large-memory'), 'fail');
+    assert.match(memoryDetail(silent), /^not measured on the long PR's page: it didn't answer;/);
   });
 
   test('polls: all answered, none slow', () => {
@@ -89,6 +120,36 @@ describe('the budget', () => {
     );
   });
 
+  test('polls: an unanswered one says when and why, beside every poll, page and turn', () => {
+    const timeline = {
+      startedAtS: 40,
+      polls: [{ atS: 43.2, ms: 2003, ok: false, why: 'no answer in 2 s' }, { atS: 103.1, ms: 81, ok: true }, { atS: 163, ms: 54, ok: true }],
+      turnsAtS: [70.1, 130],
+    };
+    const pages = [
+      { path: '/spend', name: 'Spend', atS: 103.2, ms: 1043, status: 200 },
+      { path: '/pr/demo/atlas/1', name: "the long PR's page", atS: 104.3, ms: 261, status: 200 },
+    ];
+    const c = judgeFootprint(run({ phase: 'large', polls: { ok: 2, failed: 1, slowestMs: 2003 }, timeline, pages }));
+    assert.equal(status(c, 'large-polls'), 'fail');
+    assert.equal(
+      c[2]!.detail,
+      '1 of 3 polls went unanswered: at 43 s, no answer in 2 s. Polls: none at 43 s, 81 ms at 103 s, 54 ms at 163 s;'
+        + " pages: Spend at 103 s (1043 ms), the long PR's page at 104 s (261 ms); turns at 70 s, 130 s;"
+        + " this daemon started at 40 s, and seconds count from the first one's start",
+    );
+  });
+
+  test('an unanswered poll says why: no answer in time, refused, an error status, or what broke', () => {
+    assert.equal(POLL_TIMEOUT_MS, 2_000, "the app's own wait (Tokentrail.swift: timeoutInterval = 2)");
+    assert.equal(whyUnanswered(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), 'no answer in 2 s');
+    const cause = (code: string, message: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(message), { code }) });
+    assert.equal(whyUnanswered(cause('ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:4999')), 'refused');
+    assert.equal(whyUnanswered(503), 'answered 503');
+    assert.equal(whyUnanswered(cause('UND_ERR_SOCKET', 'other side closed')), 'UND_ERR_SOCKET: other side closed');
+    assert.equal(whyUnanswered(new Error('odd')), 'odd');
+  });
+
   test('the three daemons start a third of a minute apart, so their polls and turns never meet', () => {
     // Each daemon's timers (start-up, the live tick, polls, turns) run from its
     // own start and repeat each minute: starts 20 s apart keep them 20 s apart.
@@ -99,7 +160,7 @@ describe('the budget', () => {
 
   test('passed only with checks, and all of them ok', () => {
     assert.equal(footprintPassed([]), false);
-    assert.equal(footprintPassed(judgeFootprint(run({ rssMaxMb: 500 }))), false);
+    assert.equal(footprintPassed(judgeFootprint(run(phys(500)))), false);
   });
 });
 
@@ -116,9 +177,19 @@ describe('reading ps and time', () => {
     const b = parseTimeReport(bsd)!;
     assert.equal(+b.cpuS.toFixed(2), 0.38);
     assert.equal(+b.maxRssMb.toFixed(1), 81.4);
+    assert.equal(b.peakFootprintMb, null, 'an older macOS prints no footprint');
+    // macOS 13 and later: the child's own phys_footprint at its peak, children not included.
+    const peak = parseTimeReport(`${bsd}         90843969392  instructions retired\n            73400320  peak memory footprint\n`)!;
+    assert.equal(peak.peakFootprintMb, 70);
     const gnu = '\tUser time (seconds): 1.25\n\tSystem time (seconds): 0.25\n\tMaximum resident set size (kbytes): 81920\n';
-    assert.deepEqual(parseTimeReport(gnu), { cpuS: 1.5, maxRssMb: 80 });
+    assert.deepEqual(parseTimeReport(gnu), { cpuS: 1.5, maxRssMb: 80, peakFootprintMb: null });
     assert.equal(parseTimeReport('time: command terminated abnormally'), null);
+  });
+
+  test("macOS's footprint, totals only, in bytes", () => {
+    const out = 'node [4242]: 64-bit    Footprint: 220 MB (16384 bytes per page)\n    phys_footprint: 230686720 B\n    phys_footprint_peak: 1332540144 B\n';
+    assert.equal(parseFootprintTool(out), 220);
+    assert.equal(parseFootprintTool('footprint: no process with pid 4242\n'), null);
   });
 });
 
@@ -197,7 +268,9 @@ describe('status.json and doctor', () => {
     assert.equal(asFootprintReading({ rssMb: 1, cpuPct: -1, windowMin: 1 }), null);
 
     const out = renderDoctor({ version: '0.25.0', brew: { kind: 'not-brew' }, footprint: fp });
-    assert.match(out, /\n\nFootprint\n  · The daemon: 66 MB of memory, 0\.12% of a core over the last 10 min, its rollups included\.\n/);
+    assert.match(out, /\n\nFootprint\n  · The daemon: 66 MB of resident memory, 0\.12% of a core over the last 10 min, its rollups included\.\n/);
+    // The budget judges phys_footprint, which reads lower: say which this is.
+    assert.match(out, /\n  · `tokentrail footprint` measures it on made-up data against the published budget, which judges phys_footprint: memory it has written, not pages mapped from files\.\n/);
     assert.match(renderDoctor({ version: '0.25.0', brew: { kind: 'not-brew' }, footprint: null }), /\nFootprint\n  - No reading from the daemon yet/);
     assert.doesNotMatch(renderDoctor({ version: '0.25.0', brew: { kind: 'not-brew' } }), /Footprint/);
     assert.deepEqual(footprintLines(null).length, 1);
@@ -223,7 +296,7 @@ describe('the command', () => {
   };
 
   test('over budget: ok false, exit 1; within it: ok true, exit 0', async () => {
-    const over = await capture(measured({ rssMaxMb: 400 }));
+    const over = await capture(measured(phys(400)));
     assert.equal(over.json.ok, false);
     assert.equal(over.code, 1);
     const within = await capture(measured());
@@ -332,7 +405,8 @@ describe('the rollup child reports its CPU', () => {
 // ── The menu-bar app ────────────────────────────────────────────────────
 
 const appRun = (over: Partial<AppFootprintRun> = {}): AppFootprintRun => ({
-  startCpuS: 0.4, drillCpuS: 0.9, wallS: 170, cpuS: 0.05, rssMaxMb: 70, rssEndMb: 64, ranS: 293,
+  startCpuS: 0.4, drillCpuS: 0.9, wallS: 170, cpuS: 0.05, rssMaxMb: 70, rssEndMb: 64,
+  memory: { measure: 'phys_footprint', maxMb: 40, endMb: 36 }, ranS: 293,
   panel: { asked: 5, opened: 5 }, polls: { made: 9, failed: 0 }, problem: null, ...over,
 });
 
@@ -351,9 +425,14 @@ describe('the menu-bar app against its budget', () => {
     assert.match(busy[0]!.detail, /^1\.00% of a core over 170 s/);
   });
 
-  test('memory: its largest sample, against the limit', () => {
-    assert.equal(status(judgeAppFootprint(appRun({ rssMaxMb: FOOTPRINT_BUDGET.appRssMb })), 'app-memory'), 'ok');
-    assert.equal(status(judgeAppFootprint(appRun({ rssMaxMb: FOOTPRINT_BUDGET.appRssMb + 1 })), 'app-memory'), 'fail');
+  test('memory: phys_footprint at its peak, against the limit; resident memory reported, not judged', () => {
+    const at = (maxMb: number) => appRun({ memory: { measure: 'phys_footprint', maxMb, endMb: 36 } });
+    assert.equal(FOOTPRINT_BUDGET.appMemoryMb, 150);
+    assert.equal(status(judgeAppFootprint(at(FOOTPRINT_BUDGET.appMemoryMb)), 'app-memory'), 'ok');
+    assert.equal(status(judgeAppFootprint(at(FOOTPRINT_BUDGET.appMemoryMb + 1)), 'app-memory'), 'fail');
+    // An app's resident memory counts the system frameworks it maps, shared with every other app.
+    assert.equal(status(judgeAppFootprint(appRun({ rssMaxMb: 400 })), 'app-memory'), 'ok');
+    assert.equal(judgeAppFootprint(appRun())[1]!.detail, '40 MB at most, 36 MB at the end (phys_footprint; limit 150 MB)');
   });
 
   test('polls: one at launch, one a minute, one per opening, and one spare', () => {

@@ -178,10 +178,14 @@ function usualBand(db: DatabaseType.Database, now: Date, visible: string) {
   }
   if (dates.length < BAND_MIN_DAYS) return null;
   // Only the band's own days: the weeks between them are six times as many calls.
+  // With nothing hidden, idx_usage_events_timestamp_cost answers this from the
+  // index alone; another column here would send it back to the calls' rows.
+  // That index holds only calls that cost something, so the read says so: a
+  // free call adds nothing to an hour's sum.
   const byHour = db.prepare(
     `SELECT CAST(strftime('%H', timestamp, 'localtime') AS INTEGER) AS h, SUM(estimated_cost_usd) AS usd
        FROM usage_events
-      WHERE timestamp >= ? AND timestamp < ? AND ${visible}
+      WHERE timestamp >= ? AND timestamp < ? AND estimated_cost_usd > 0 AND ${visible}
       GROUP BY h`,
   );
   const perDay = new Map(dates.map((d) => [d, new Array<number>(24).fill(0)]));

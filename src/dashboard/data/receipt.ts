@@ -253,6 +253,16 @@ export function buildSessionReceipt(
   filter: ReceiptFilter = {},
   opts: { page?: number; transcripts?: TranscriptLocator } = {}
 ): SessionReceiptVM | null {
+  // The walk and the read of its page see one snapshot, so the page holds the calls the totals counted.
+  return db.transaction(() => sessionReceipt(db, sessionId, filter, opts))();
+}
+
+function sessionReceipt(
+  db: DatabaseType.Database,
+  sessionId: string,
+  filter: ReceiptFilter,
+  opts: { page?: number; transcripts?: TranscriptLocator }
+): SessionReceiptVM | null {
   const session = db
     .prepare(`SELECT title, project_dir AS dir, first_seen_at AS first, last_seen_at AS last FROM sessions WHERE session_id = ?`)
     .get(sessionId) as { title: string | null; dir: string | null; first: string | null; last: string | null } | undefined;

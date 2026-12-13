@@ -24,6 +24,8 @@ export function buildSources(
   const cutoff = `date('now','localtime','-${Math.max(0, opts.days - 1)} days')`;
   // The window's first local day, as the timestamp it starts at.
   const since = localDay((db.prepare(`SELECT ${cutoff} AS d`).get() as { d: string }).d).start;
+  // Read through idx_usage_events_copilot, which holds Copilot's calls alone:
+  // the timestamp index would visit every call in the window to find them.
   const copilotRow = db
     .prepare(
       `SELECT COALESCE(SUM(estimated_cost_usd), 0) AS u, COUNT(*) AS n FROM usage_events

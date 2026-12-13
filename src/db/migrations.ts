@@ -76,6 +76,22 @@ export function runMigrations(db: Database.Database): void {
     // ~10s of CPU on EVERY process startup at 35k events.
     db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_events_project_dir
       ON usage_events (project_dir)`);
+    // Every Today poll that misses its cache splits Copilot's dollars out of
+    // the Claude line (dashboard/data/sources.ts). Through the timestamp
+    // index that read visits every call of the last 30 days; this index
+    // holds Copilot's calls alone, so it is empty, and the read free, when
+    // Copilot isn't in use.
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_events_copilot
+      ON usage_events (timestamp) WHERE source = 'copilot'`);
+    // The usual band (dashboard/data/day-trail.ts) sums eight days' costs by
+    // hour on every Today poll. With the cost beside the timestamp, those
+    // reads come from the index alone and never visit the calls' rows, which
+    // lie scattered through the table: a cold daemon's first poll read about
+    // 880 pages for them, and reads about 170 with it. Partial, so only a
+    // query that says estimated_cost_usd > 0 can use it: every other read on
+    // a range of timestamps keeps idx_usage_events_timestamp and its plan.
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_events_timestamp_cost
+      ON usage_events (timestamp, estimated_cost_usd) WHERE estimated_cost_usd > 0`);
     // The 1-hour-TTL share of cache_write_tokens, which bills at a higher
     // rate. Rows ingested before this column existed hold 0 until ingest
     // re-reads their transcript (INGEST_SCAN_VERSION 3).

@@ -240,7 +240,9 @@ builds. `--port` picks the port.
 `npm run capture` re-shoots this README's screenshots from a fresh demo in
 headless Chrome, at 1440 px and on a 390 px phone, light and dark, in UTC.
 `npm run capture -- --site` does the marketing site's set. It needs Chrome or
-Chromium; set `CHROME_PATH` to pick one.
+Chromium; set `CHROME_PATH` to pick one. Today's trail ends at the moment of
+the shot, so late in the day add `--tz <zone>` with a zone where it's
+mid-afternoon.
 
 Prefer a browser to the terminal? `tokentrail dashboard` serves the
 dashboard in the foreground until you stop it, and changes nothing either:

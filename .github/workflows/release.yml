@@ -71,7 +71,15 @@ jobs:
       - name: Notify homebrew-tokentrail tap
         env:
           GH_TOKEN: ${{ secrets.TAP_DISPATCH_TOKEN }}
+        # The tap has one formula and every install follows it, so a
+        # pre-release tag (v0.27.0-beta.1) runs the gate but stops here.
         run: |
+          case "$GITHUB_REF_NAME" in
+            *-*)
+              echo "::notice::${GITHUB_REF_NAME} is a pre-release tag, so the tap isn't told: the formula stays where it is."
+              exit 0
+              ;;
+          esac
           if [ -z "$GH_TOKEN" ]; then
             echo "::warning::TAP_DISPATCH_TOKEN secret not configured — skipping tap dispatch. Set it in repo Settings → Secrets and variables → Actions once the homebrew-tokentrail tap exists."
             exit 0

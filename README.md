@@ -61,7 +61,7 @@ No real spend, projects or sessions.
 
 ## Quickstart
 
-Prerequisites: Node.js 20+ and an existing
+Prerequisites: Node.js 22+ and an existing
 [Claude Code](https://code.claude.com/docs) install.
 Tokentrail reads the session logs Claude Code writes to `~/.claude/projects/`
 — if you've never run a Claude Code session, that directory will be empty

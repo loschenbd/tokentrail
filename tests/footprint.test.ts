@@ -12,7 +12,8 @@ import {
   judgeAppFootprint, judgeFootprint, parseDrillLog, parseFootprintTool, parseTimeReport, type AppFootprintRun, type FootprintRun,
 } from '../src/lib/footprint.js';
 import {
-  LARGE_PAGES, POLL_EVERY_MS, appProblem, countingProxy, footprintPassed, childEnvFor, forgetAppCopy, isolateApp, phaseStartMs, runFootprintCommand,
+  LARGE_PAGES, POLL_EVERY_MS, POLL_TIMEOUT_MS, appProblem, countingProxy, footprintPassed, childEnvFor, forgetAppCopy, isolateApp, phaseStartMs,
+  runFootprintCommand, whyUnanswered,
 } from '../src/commands/footprint.js';
 import { LARGE_PR } from '../src/demo/large-ledger.js';
 import { childUsageUs, spawnRollup, statusNow } from '../src/dashboard/freshen.js';
@@ -81,8 +82,8 @@ describe('the budget', () => {
   test("memory on the large history covers Spend and the long PR's page, which it must have opened", () => {
     assert.deepEqual(LARGE_PAGES.map((p) => p.path), ['/spend', `/pr/${LARGE_PR.repo}/${LARGE_PR.number}`]);
     const pages = [
-      { path: '/spend', name: 'Spend', ms: 812, status: 200 },
-      { path: '/pr/demo/atlas/1', name: "the long PR's page", ms: 190, status: 200 },
+      { path: '/spend', name: 'Spend', atS: 43.3, ms: 812, status: 200 },
+      { path: '/pr/demo/atlas/1', name: "the long PR's page", atS: 44.1, ms: 190, status: 200 },
     ];
     const opened = judgeFootprint(run({ phase: 'large', pages }));
     assert.equal(status(opened, 'large-memory'), 'ok');
@@ -117,6 +118,36 @@ describe('the budget', () => {
       '3 polls answered, the slowest in 1253 ms at 83 s (limit 1,000 ms). Polls: 41 ms at 23 s, 1253 ms at 83 s, 38 ms at 143 s;'
         + ' turns at 50 s, 110 s; this daemon started at 20 s, and seconds count from the first one\'s start',
     );
+  });
+
+  test('polls: an unanswered one says when and why, beside every poll, page and turn', () => {
+    const timeline = {
+      startedAtS: 40,
+      polls: [{ atS: 43.2, ms: 2003, ok: false, why: 'no answer in 2 s' }, { atS: 103.1, ms: 81, ok: true }, { atS: 163, ms: 54, ok: true }],
+      turnsAtS: [70.1, 130],
+    };
+    const pages = [
+      { path: '/spend', name: 'Spend', atS: 103.2, ms: 1043, status: 200 },
+      { path: '/pr/demo/atlas/1', name: "the long PR's page", atS: 104.3, ms: 261, status: 200 },
+    ];
+    const c = judgeFootprint(run({ phase: 'large', polls: { ok: 2, failed: 1, slowestMs: 2003 }, timeline, pages }));
+    assert.equal(status(c, 'large-polls'), 'fail');
+    assert.equal(
+      c[2]!.detail,
+      '1 of 3 polls went unanswered: at 43 s, no answer in 2 s. Polls: none at 43 s, 81 ms at 103 s, 54 ms at 163 s;'
+        + " pages: Spend at 103 s (1043 ms), the long PR's page at 104 s (261 ms); turns at 70 s, 130 s;"
+        + " this daemon started at 40 s, and seconds count from the first one's start",
+    );
+  });
+
+  test('an unanswered poll says why: no answer in time, refused, an error status, or what broke', () => {
+    assert.equal(POLL_TIMEOUT_MS, 2_000, "the app's own wait (Tokentrail.swift: timeoutInterval = 2)");
+    assert.equal(whyUnanswered(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), 'no answer in 2 s');
+    const cause = (code: string, message: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(message), { code }) });
+    assert.equal(whyUnanswered(cause('ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:4999')), 'refused');
+    assert.equal(whyUnanswered(503), 'answered 503');
+    assert.equal(whyUnanswered(cause('UND_ERR_SOCKET', 'other side closed')), 'UND_ERR_SOCKET: other side closed');
+    assert.equal(whyUnanswered(new Error('odd')), 'odd');
   });
 
   test('the three daemons start a third of a minute apart, so their polls and turns never meet', () => {

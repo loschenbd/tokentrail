@@ -50,7 +50,7 @@ export type FootprintMemory = {
 };
 
 /** A page the daemon was asked for once, early, so its memory figure covers it. */
-export type FootprintPage = { path: string; name: string; ms: number; status: number | null };
+export type FootprintPage = { path: string; name: string; atS: number; ms: number; status: number | null };
 
 /**
  * idle: the demo ledger, nothing writing. active: the demo ledger, a turn
@@ -65,7 +65,8 @@ export type FootprintPhase = 'idle' | 'active' | 'large';
  */
 export type FootprintTimeline = {
   startedAtS: number;
-  polls: Array<{ atS: number; ms: number; ok: boolean }>;
+  /** `why`, on an unanswered poll only: "no answer in 2 s", "refused", "answered 500", or what broke. */
+  polls: Array<{ atS: number; ms: number; ok: boolean; why?: string }>;
   turnsAtS: number[];
 };
 
@@ -126,10 +127,24 @@ function pollDetail(r: FootprintRun, limitMs: number): string {
   const head = `${r.polls.ok === 1 ? '1 poll' : `${r.polls.ok} polls`} answered, the slowest in ${r.polls.slowestMs} ms`
     + `${slowest ? ` at ${secs(slowest.atS)}` : ''} (limit ${limitMs.toLocaleString('en-US')} ms)`;
   if (r.polls.slowestMs <= limitMs || !t.polls.length) return head;
-  // Only answered polls get here: one unanswered fails the check with its own words.
-  const polls = t.polls.map((p) => `${p.ms} ms at ${secs(p.atS)}`).join(', ');
+  return `${head}. ${runTimeline(r)}`;
+}
+
+/** An unanswered poll's words: when and why, then the run's timeline. */
+function unansweredDetail(r: FootprintRun): string {
+  const head = `${r.polls.failed} of ${r.polls.ok + r.polls.failed} polls went unanswered`;
+  const missed = r.timeline.polls.filter((p) => !p.ok);
+  if (!missed.length) return head;
+  return `${head}: ${missed.map((p) => `at ${secs(p.atS)}${p.why ? `, ${p.why}` : ''}`).join('; ')}. ${runTimeline(r)}`;
+}
+
+/** Every poll, page and turn, on one clock: what met what in a red run. */
+function runTimeline(r: FootprintRun): string {
+  const t = r.timeline;
+  const polls = t.polls.map((p) => (p.ok ? `${p.ms} ms at ${secs(p.atS)}` : `none at ${secs(p.atS)}`)).join(', ');
+  const pages = r.pages.length ? `pages: ${r.pages.map((p) => `${p.name} at ${secs(p.atS)} (${p.ms} ms)`).join(', ')}; ` : '';
   const turns = t.turnsAtS.length ? `turns at ${t.turnsAtS.map(secs).join(', ')}` : 'no turns';
-  return `${head}. Polls: ${polls}; ${turns}; this daemon started at ${secs(t.startedAtS)}, and seconds count from the first one's start`;
+  return `Polls: ${polls}; ${pages}${turns}; this daemon started at ${secs(t.startedAtS)}, and seconds count from the first one's start`;
 }
 
 /** Each run against the budget: CPU, memory, and the polls it answered. */
@@ -154,7 +169,7 @@ export function judgeFootprint(r: FootprintRun, budget: typeof FOOTPRINT_BUDGET 
         ? pollDetail(r, budget.pollMs)
         : r.polls.ok + r.polls.failed === 0
           ? 'no poll was made'
-          : `${r.polls.failed} of ${r.polls.ok + r.polls.failed} polls went unanswered`,
+          : unansweredDetail(r),
     },
   ];
 }

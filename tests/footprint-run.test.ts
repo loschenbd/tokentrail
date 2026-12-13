@@ -56,6 +56,10 @@ describe('tokentrail footprint, end to end', () => {
       assert.equal(t.polls.length, x.polls.ok + x.polls.failed, `${x.phase}: every poll is in its timeline`);
       assert.ok(t.polls[0]!.atS >= t.startedAtS + 3 && t.polls[0]!.atS < t.startedAtS + 6, `${x.phase}: first poll at ${t.polls[0]!.atS} s`);
       assert.equal(Math.max(...t.polls.map((p) => p.ms)), x.polls.slowestMs, `${x.phase}: the slowest is one of them`);
+      assert.ok(t.polls.every((p) => p.ok && p.why === undefined), `${x.phase}: only an unanswered poll says why`);
+      for (const p of x.pages) {
+        assert.ok(p.atS >= t.polls[0]!.atS && p.atS < t.startedAtS + 25, `${x.phase}: ${p.name} opened at ${p.atS} s, after the first poll and before the mark`);
+      }
       assert.deepEqual(t.turnsAtS.map((s) => Math.round(s - t.startedAtS)), x.turns ? [30] : [], `${x.phase}: turns at 30 s`);
     });
     // Counted from the start instead, idle CPU would be about the start-up's

@@ -49,7 +49,7 @@ export const MARK_MS = 25_000;
 const FIRST_TURN_MS = 30_000;
 
 /**
- * The pages the large daemon is asked for once, as soon as it answers: the
+ * The pages the large daemon is asked for once, right after its first poll: the
  * heaviest it serves, each folding a month of calls. Their memory counts
  * toward its figure; their CPU, before the mark, goes with the start-up.
  */
@@ -58,15 +58,30 @@ export const LARGE_PAGES: ReadonlyArray<{ path: string; name: string }> = [
   { path: `/pr/${LARGE_PR.repo}/${LARGE_PR.number}`, name: "the long PR's page" },
 ];
 const PAGE_TIMEOUT_MS = 60_000;
+/** A poll unanswered this long is unanswered: the menu-bar app waits as long (Tokentrail.swift, timeoutInterval). */
+export const POLL_TIMEOUT_MS = 2_000;
 
-async function openPage(port: number, p: { path: string; name: string }): Promise<FootprintPage> {
+/** Why a poll went unanswered, in the report's words: from what fetch threw, or the status it got. */
+export function whyUnanswered(e: unknown): string {
+  if (typeof e === 'number') return `answered ${e}`;
+  if (e instanceof Error || e instanceof DOMException) {
+    if (e.name === 'TimeoutError') return `no answer in ${POLL_TIMEOUT_MS / 1000} s`;
+    const cause = (e as Error & { cause?: unknown }).cause as { code?: string; message?: string } | undefined;
+    if (cause?.code === 'ECONNREFUSED') return 'refused';
+    if (cause?.code) return `${cause.code}: ${cause.message ?? ''}`.trim();
+    return e.message;
+  }
+  return String(e);
+}
+
+async function openPage(port: number, p: { path: string; name: string }, at: (t: number) => number): Promise<FootprintPage> {
   const t0 = Date.now();
   try {
     const r = await fetch(`http://127.0.0.1:${port}${p.path}`, { signal: AbortSignal.timeout(PAGE_TIMEOUT_MS) });
     await r.arrayBuffer();
-    return { ...p, ms: Date.now() - t0, status: r.status };
+    return { ...p, atS: at(t0), ms: Date.now() - t0, status: r.status };
   } catch {
-    return { ...p, ms: Date.now() - t0, status: null };
+    return { ...p, atS: at(t0), ms: Date.now() - t0, status: null };
   }
 }
 
@@ -256,17 +271,19 @@ async function runDaemon(
     }
     if (now >= nextPoll) {
       const t0 = Date.now();
-      let ok = false;
+      let why: string | null = null;
       try {
-        const r = await fetch(`http://127.0.0.1:${port}/api/today`, { signal: AbortSignal.timeout(2_000) });
+        const r = await fetch(`http://127.0.0.1:${port}/api/today`, { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
         await r.arrayBuffer();
-        ok = r.ok;
-      } catch { /* unanswered */ }
+        if (!r.ok) why = whyUnanswered(r.status);
+      } catch (e) {
+        why = whyUnanswered(e);
+      }
       const tookMs = Date.now() - t0;
-      if (ok) polls.ok += 1;
+      if (why === null) polls.ok += 1;
       else polls.failed += 1;
       polls.slowestMs = Math.max(polls.slowestMs, tookMs);
-      timeline.polls.push({ atS: at(t0), ms: tookMs, ok });
+      timeline.polls.push({ atS: at(t0), ms: tookMs, ok: why === null, ...(why === null ? {} : { why }) });
       nextPoll += POLL_EVERY_MS;
       if (beside && polls.ok > 0) {
         // It answers: the app may start, and stop a few seconds before it does.
@@ -274,9 +291,12 @@ async function runDaemon(
         beside = undefined;
       }
     }
-    if (toOpen && polls.ok > 0) {
-      // Once it answers, and one at a time: before the mark, as a rule.
-      for (const p of toOpen) pages.push(await openPage(port, p));
+    if (toOpen && timeline.polls.length > 0) {
+      // After the first poll, answered or not, and one at a time: so they come
+      // before the mark and their CPU stays with the start-up. Waiting for an
+      // answered poll put them a minute later, in the CPU figure, whenever the
+      // first went unanswered. Each waits up to a minute for the daemon.
+      for (const p of toOpen) pages.push(await openPage(port, p, at));
       toOpen = null;
     }
     if (append && now >= nextTurn) {

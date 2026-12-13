@@ -34,6 +34,9 @@ const skip = CHROME ? false : 'no Chrome or Chromium found (set CHROME_PATH)';
 
 before(async () => {
   if (skip) return;
+  // Chrome starts first, so it keeps the real home folder: given the empty
+  // one below, macOS Chrome can stop on a keychain dialog nobody can answer.
+  chrome = startChrome();
   // The checklist reads what's installed under the home folder; an empty one
   // leaves every step to do, each with its button, on any machine.
   home = mkdtempSync(join(tmpdir(), 'tt-welcome-home-'));
@@ -54,7 +57,6 @@ before(async () => {
   app = buildServer({ defaultDays: 30, authToken: null, freshen: false });
   await app.listen({ host: '127.0.0.1', port: 0 });
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
-  chrome = startChrome();
   tab = await openTab(chrome);
   await tab.send('Emulation.setEmulatedMedia', {
     features: [

@@ -30,7 +30,10 @@ export type Chrome = {
 export function startChrome(): Chrome {
   if (!CHROME) throw new Error('No Chrome or Chromium found. Set CHROME_PATH.');
   const profile = mkdtempSync(join(tmpdir(), 'tt-chrome-'));
-  const args = ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+  // --use-mock-keychain: on macOS Chrome can ask the keychain for its storage
+  // key, and the dialog that raises blocks a headless run with nobody to answer
+  // it (a test that pointed HOME elsewhere hung on it for good).
+  const args = ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--window-size=1280,900', 'about:blank'];
   if (process.getuid?.() === 0) args.unshift('--no-sandbox');
   const proc: ChildProcess = spawn(CHROME, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });

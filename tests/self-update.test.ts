@@ -179,13 +179,21 @@ describe('refreshMenubarApp', () => {
     assert.ok(!p.calls.some((c) => c.startsWith('pkill') || c.startsWith('open')), p.calls.join('\n'));
   });
 
-  test('leaves a current or newer copy alone', async () => {
-    for (const installed of ['0.19.1', '0.20.0']) {
-      const f = fixture(installed, '0.19.1');
+  test('leaves a copy of the installed version alone', async () => {
+    const f = fixture('0.19.1', '0.19.1');
+    const p = fakeProcs(true);
+    assert.equal(await refreshMenubarApp({ home: f.home, packagedApp: f.packagedApp, run: p.run }), 'current');
+    assert.equal(bundleVersion(f.app), '0.19.1');
+    assert.deepEqual(p.calls, []);
+  });
+
+  test('after a rollback, replaces the newer copy with the one that matches the daemon', async () => {
+    for (const [installed, built] of [['0.20.0', '0.19.1'], ['0.27.0', '0.27.0-beta.1']] as const) {
+      const f = fixture(installed, built);
       const p = fakeProcs(true);
-      assert.equal(await refreshMenubarApp({ home: f.home, packagedApp: f.packagedApp, run: p.run }), 'current');
-      assert.equal(bundleVersion(f.app), installed);
-      assert.deepEqual(p.calls, []);
+      assert.equal(await refreshMenubarApp({ home: f.home, packagedApp: f.packagedApp, uid: 501, run: p.run, pauseMs: 0 }), 'updated');
+      assert.equal(bundleVersion(f.app), built);
+      assert.ok(p.calls.includes(`open -n ${f.app}`), p.calls.join('\n'));
     }
   });
 

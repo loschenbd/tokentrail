@@ -131,7 +131,8 @@ export type AppRefresh = 'updated' | 'not-reopened' | 'current' | 'not-installed
 
 /**
  * Replace this account's ~/Applications copy of the menu-bar app when the
- * install built a newer one. Only touches an app `tokentrail init` installed
+ * install built a different version: newer after an upgrade, older after a
+ * rollback. Only touches an app `tokentrail init` installed
  * (bundle and LaunchAgent both present), and relaunches it only if it was
  * running, so a Quit stays quit.
  */
@@ -153,7 +154,9 @@ export async function refreshMenubarApp(opts: {
   const built = bundleVersion(src);
   if (!built) return 'no-build';
   const have = bundleVersion(dst);
-  if (have && compareVersions(have, built) >= 0) return 'current';
+  // Any other version is replaced, older as well as newer: after a rollback
+  // the app must match the daemon it talks to.
+  if (have === built) return 'current';
 
   const uid = opts.uid === undefined ? currentUid() : opts.uid;
   const match = appProcessMatch(dst, uid);

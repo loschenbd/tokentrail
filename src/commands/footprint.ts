@@ -7,9 +7,10 @@ import { join, resolve } from 'node:path';
 import { envelope } from '../lib/output-format.js';
 import { pkgRoot } from '../lib/pkg-root.js';
 import {
-  APP_DRILL, FOOTPRINT_BUDGET, appIdleMarkMs, cpuSeconds, judgeAppFootprint, judgeFootprint, parseDrillLog, parseTimeReport,
-  type AppFootprintRun, type FootprintCheck, type FootprintPhase, type FootprintRun,
+  APP_DRILL, FOOTPRINT_BUDGET, appIdleMarkMs, cpuSeconds, judgeAppFootprint, judgeFootprint, parseDrillLog, parseFootprintTool, parseTimeReport,
+  type AppFootprintRun, type FootprintCheck, type FootprintMemory, type FootprintPage, type FootprintPhase, type FootprintRun,
 } from '../lib/footprint.js';
+import { LARGE_PR } from '../demo/large-ledger.js';
 import { MENUBAR_APP_BINARY, MENUBAR_APP_SRC_REL } from './init.js';
 import { sandboxEnv } from './smoke.js';
 import { runningVersion } from './self-update.js';
@@ -46,6 +47,46 @@ const SAMPLE_EVERY_MS = 5_000;
 // (at 30 s), so no rollup child has run before it.
 export const MARK_MS = 25_000;
 const FIRST_TURN_MS = 30_000;
+
+/**
+ * The pages the large daemon is asked for once, as soon as it answers: the
+ * heaviest it serves, each folding a month of calls. Their memory counts
+ * toward its figure; their CPU, before the mark, goes with the start-up.
+ */
+export const LARGE_PAGES: ReadonlyArray<{ path: string; name: string }> = [
+  { path: '/spend', name: 'Spend' },
+  { path: `/pr/${LARGE_PR.repo}/${LARGE_PR.number}`, name: "the long PR's page" },
+];
+const PAGE_TIMEOUT_MS = 60_000;
+
+async function openPage(port: number, p: { path: string; name: string }): Promise<FootprintPage> {
+  const t0 = Date.now();
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}${p.path}`, { signal: AbortSignal.timeout(PAGE_TIMEOUT_MS) });
+    await r.arrayBuffer();
+    return { ...p, ms: Date.now() - t0, status: r.status };
+  } catch {
+    return { ...p, ms: Date.now() - t0, status: null };
+  }
+}
+
+/** A running process's phys_footprint now, MB: macOS only, else null. */
+function physFootprintNow(pid: number): number | null {
+  if (process.platform !== 'darwin') return null;
+  const r = spawnSync('footprint', ['--noCategories', '-f', 'bytes', String(pid)], { encoding: 'utf8', timeout: 10_000 });
+  return r.status === 0 ? parseFootprintTool(r.stdout ?? '') : null;
+}
+
+/**
+ * phys_footprint where /usr/bin/time reports its peak (macOS 13 and later),
+ * with the reading taken just before the stop; resident memory, sampled, elsewhere.
+ */
+export function memoryOf(peakFootprintMb: number | null, endPhysMb: number | null, rss: number[]): FootprintMemory {
+  if (peakFootprintMb !== null) {
+    return { measure: 'phys_footprint', maxMb: +peakFootprintMb.toFixed(1), endMb: endPhysMb === null ? null : +endPhysMb.toFixed(1) };
+  }
+  return { measure: 'rss', maxMb: +Math.max(0, ...rss).toFixed(1), endMb: rss.length ? +rss.at(-1)!.toFixed(1) : null };
+}
 
 export type FootprintResult = {
   version: string | null;
@@ -193,6 +234,8 @@ async function runDaemon(
   }
   const rss: number[] = [];
   const polls = { ok: 0, failed: 0, slowestMs: 0 };
+  const pages: FootprintPage[] = [];
+  let toOpen = phase === 'large' ? LARGE_PAGES : null;
   const append = phase === 'idle' ? null : turnAppender(env.CLAUDE_CONFIG_DIR!);
   const end = started + ms;
   let nextPoll = started + 3_000;
@@ -231,6 +274,11 @@ async function runDaemon(
         beside = undefined;
       }
     }
+    if (toOpen && polls.ok > 0) {
+      // Once it answers, and one at a time: before the mark, as a rule.
+      for (const p of toOpen) pages.push(await openPage(port, p));
+      toOpen = null;
+    }
     if (append && now >= nextTurn) {
       append();
       timeline.turnsAtS.push(at(Date.now()));
@@ -239,6 +287,7 @@ async function runDaemon(
     }
     await sleep(250);
   }
+  const endPhysMb = physFootprintNow(pid);
   process.kill(pid, 'SIGINT');
   const stop = setTimeout(() => timed.kill('SIGKILL'), 10_000);
   await exited;
@@ -253,7 +302,8 @@ async function runDaemon(
   return {
     phase, startCpuS: +mark.cpuS.toFixed(2), wallS: +wallS.toFixed(1), cpuS: +cpuS.toFixed(2),
     rssMaxMb: +Math.max(0, ...rss).toFixed(1), rssEndMb: +(rss.at(-1) ?? 0).toFixed(1),
-    peakAnyMb: +report.maxRssMb.toFixed(1), polls, turns, timeline,
+    peakAnyMb: +report.maxRssMb.toFixed(1), memory: memoryOf(report.peakFootprintMb, endPhysMb, rss), pages,
+    polls, turns, timeline,
   };
 }
 
@@ -347,7 +397,7 @@ async function runApp(o: { src: string; dir: string; env: Record<string, string>
   let quit = false;
   const exited = new Promise<void>((r) => timed.on('exit', () => { quit = true; r(); }));
   const result = (over: Partial<AppFootprintRun>): AppFootprintRun => ({
-    startCpuS: 0, drillCpuS: 0, wallS: 0, cpuS: 0, rssMaxMb: 0, rssEndMb: 0,
+    startCpuS: 0, drillCpuS: 0, wallS: 0, cpuS: 0, rssMaxMb: 0, rssEndMb: 0, memory: memoryOf(null, null, []),
     ranS: +((Date.now() - started) / 1000).toFixed(1),
     panel: { asked: APP_DRILL.openings, opened: 0 }, polls: { ...proxy.polls }, problem: null, ...over,
   });
@@ -381,7 +431,10 @@ async function runApp(o: { src: string; dir: string; env: Record<string, string>
       } catch { /* it quit between two looks: handled below */ }
       await sleep(250);
     }
-    if (quit) return result({ problem: `the app's copy quit after ${Math.round((Date.now() - started) / 1000)} s`, rssMaxMb: Math.max(0, ...rss) });
+    if (quit) {
+      return result({ problem: `the app's copy quit after ${Math.round((Date.now() - started) / 1000)} s`, rssMaxMb: Math.max(0, ...rss), memory: memoryOf(null, null, rss) });
+    }
+    const endPhysMb = physFootprintNow(pid);
     process.kill(pid, 'SIGTERM');
     const stop = setTimeout(() => timed.kill('SIGKILL'), 10_000);
     await exited;
@@ -399,6 +452,7 @@ async function runApp(o: { src: string; dir: string; env: Record<string, string>
       cpuS: +Math.max(0, report.cpuS - idleMark.cpuS).toFixed(2),
       rssMaxMb: +Math.max(0, ...rss).toFixed(1),
       rssEndMb: +(rss.at(-1) ?? 0).toFixed(1),
+      memory: memoryOf(report.peakFootprintMb, endPhysMb, rss),
       panel: { asked: APP_DRILL.openings, opened: drill.opened },
       problem: drill.problem,
     });
@@ -464,7 +518,7 @@ export async function runFootprint(opts: { minutes?: number; keep?: boolean; app
 /** An app run that doesn't count, and why. */
 export function appProblem(problem: string): AppFootprintRun {
   return {
-    startCpuS: 0, drillCpuS: 0, wallS: 0, cpuS: 0, rssMaxMb: 0, rssEndMb: 0, ranS: 0,
+    startCpuS: 0, drillCpuS: 0, wallS: 0, cpuS: 0, rssMaxMb: 0, rssEndMb: 0, memory: memoryOf(null, null, []), ranS: 0,
     panel: { asked: APP_DRILL.openings, opened: 0 }, polls: { made: 0, failed: 0 }, problem,
   };
 }
@@ -480,8 +534,12 @@ export function footprintReport(r: FootprintResult & { dir: string }, kept: bool
   const head = `Footprint, tokentrail ${r.version ?? '(unknown version)'}, on made-up data in temporary folders (${r.minutes} min each)`
     + (r.app ? ', with a copy of the menu-bar app beside the idle daemon' : '');
   const lines = r.checks.map((c) => `  ${c.status === 'ok' ? '✓' : '✗'} ${LABEL[c.id]}: ${c.detail}.`);
+  if (r.runs.some((x) => x.memory.measure === 'phys_footprint')) {
+    const rss = Math.max(...r.runs.map((x) => x.rssMaxMb));
+    lines.push(`  · Memory is phys_footprint, as Activity Monitor shows it. Resident memory, which ps shows and which counts pages mapped from files, read up to ${Math.round(rss)} MB.`);
+  }
   const peak = Math.max(...r.runs.map((x) => x.peakAnyMb));
-  lines.push(`  · The largest process in either run, a rollup child included: ${Math.round(peak)} MB.`);
+  lines.push(`  · The largest process in any run, a rollup child included: ${Math.round(peak)} MB resident.`);
   const tail = r.ok ? 'Within budget.' : 'Over budget.';
   return [head, ...lines, kept ? `${tail} Folders kept at ${r.dir}` : tail];
 }

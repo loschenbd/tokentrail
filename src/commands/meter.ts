@@ -117,7 +117,9 @@ export function renderCsv(a: MeterAudit): string {
     w.entrypoints.map((e) => `${e.entrypoint} ${(e.share * 100).toFixed(1)}%`).join('; '),
     w.events.map((e) => `${e.date} ${e.text}`).join('; '),
   ]);
-  return ['# Tokentrail meter audit. Costs are estimated at API list prices.', CSV_HEAD.join(','),
+  return ['# Tokentrail meter audit. Costs are estimated at API list prices. ' +
+    'cache_write_tokens counts every cache write; cache_write_1h_tokens is the part of it at the 1-hour rate, not more on top.',
+  CSV_HEAD.join(','),
     ...rows.map((r) => r.map(csvCell).join(','))].join('\n');
 }
 

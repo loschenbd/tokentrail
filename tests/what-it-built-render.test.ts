@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { BuiltFeature, WhatItBuilt } from '../src/dashboard/data/what-it-built.js';
 import { BUILT_ROWS, builtTab, renderWhatItBuilt, type BuiltView } from '../src/dashboard/render/what-it-built.js';
-import { colorForProject } from '../src/dashboard/lib/feature-colors.js';
+import { darkFor } from '../src/dashboard/lib/feature-colors.js';
 import { sheetNames, sheetOf, shownSheet } from './fixtures/sheets.js';
 
 // "What it built" on Today: the outcome bar, the folder tabs, their sheets.
@@ -156,7 +156,7 @@ describe('the sheets', () => {
     assert.match(html, /atlas · feat\/maps/);
     assert.match(html, /atlas · no branch of its own/);
     // The share in words is of the day; the bar compares rows.
-    assert.match(html, /<i class="swatch b-fill" style="background:#4f8ee1;width:100\.00%"[^>]*><\/i><\/span><span class="b-pct">40%/);
+    assert.match(html, /<i class="swatch b-fill" style="background:var\(--series-1\);width:100\.00%"[^>]*><\/i><\/span><span class="b-pct">40%/);
   });
 
   test('on a phone the outcome sits under the name; one copy shows at any width', () => {
@@ -211,12 +211,15 @@ describe('the sheets', () => {
     assert.match(html, /<a href="\/feature\/search"><span class="hv hv-inferred" data-why="Inferred: main-branch work sorted into this feature\.">Offline search/);
   });
 
-  test('project hues are swatches, so dark mode lifts them; unknown projects get their own', () => {
+  test('project hues follow the theme; a project off the canonical map is Other’s grey, not a hue of its own', () => {
     const b = built();
     b.features.push(feature({ key: 'z', name: 'Zed', projectKey: 'repo:acme/zed', usd: 1 }));
-    const html = renderWhatItBuilt(view({ built: b }));
-    assert.match(html, /<i class="swatch b-dot" style="background:#4f8ee1"/);
-    assert.ok(html.includes(`<i class="swatch b-dot" style="background:${colorForProject('repo:acme/zed')}"`));
+    const long = '#5a7d2c';   // a later project's hue, off the series palette
+    const html = renderWhatItBuilt(view({ built: b, colors: { 'repo:acme/atlas': '#4f8ee1', 'repo:acme/zed': long } }));
+    assert.match(html, /<i class="swatch b-dot" style="background:var\(--series-1\)"/);
+    assert.ok(html.includes(`<i class="swatch b-dot" style="background:${long};background:light-dark(${long}, ${darkFor(long)})"`));
+    const unmapped = renderWhatItBuilt(view({ built: b }));
+    assert.match(unmapped, /<i class="swatch b-dot" style="background:var\(--series-other\)"/);
   });
 
   test(`past ${BUILT_ROWS} rows the rest fold into one line with their sum`, () => {

@@ -5,10 +5,14 @@
 //   npm run capture               docs/screenshots/*.webp, light and dark
 //   npm run capture -- --site     marketing/static/screenshots/*.png
 //   --out <dir>                   write somewhere else (to look before replacing)
+//   --tz <zone>                   shoot in this IANA time zone instead of UTC
 //
 // Needs Chrome or Chromium (CHROME_PATH to pick one). Drives it headless over
 // the DevTools pipe, so there is nothing to install. Shoots in UTC, with
-// fresh demo data built for the moment it runs.
+// fresh demo data built for the moment it runs. Today's trail ends at that
+// moment, so a shot taken late in the day ends at the chart's right edge:
+// --tz picks a zone where it's mid-afternoon (at 23:30 UTC, America/Phoenix
+// is 16:30).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,6 +26,13 @@ const site = args.includes('--site');
 const outArg = args.includes('--out') ? args[args.indexOf('--out') + 1] : null;
 const outDir = resolve(outArg ?? (site ? join(root, 'marketing', 'static', 'screenshots') : join(root, 'docs', 'screenshots')));
 const port = Number(args.includes('--port') ? args[args.indexOf('--port') + 1] : 5899);
+const tz = args.includes('--tz') ? args[args.indexOf('--tz') + 1] : 'UTC';
+try {
+  new Intl.DateTimeFormat('en', { timeZone: tz });
+} catch {
+  console.error(`--tz ${tz}: not a time zone (try America/Phoenix or Europe/Berlin).`);
+  process.exit(1);
+}
 
 const DESKTOP = { width: 1440, height: 900, scale: 1 };
 const PHONE = { width: 390, height: 844, scale: 2, mobile: true };
@@ -66,7 +77,7 @@ function startDemo(dir) {
   const child = spawn(
     process.execPath,
     ['--import', 'tsx', join(root, 'src', 'index.ts'), 'demo', '--no-open', '--port', String(port), '--dir', join(dir, 'demo')],
-    { cwd: root, env: { ...process.env, TZ: 'UTC' }, stdio: ['ignore', 'pipe', 'inherit'] }
+    { cwd: root, env: { ...process.env, TZ: tz }, stdio: ['ignore', 'pipe', 'inherit'] }
   );
   return new Promise((resolveUrl, reject) => {
     let out = '';
@@ -147,7 +158,7 @@ async function main() {
     const { sessionId: s } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, s);
     await send('Runtime.enable', {}, s);
-    await send('Emulation.setTimezoneOverride', { timezoneId: 'UTC' }, s);
+    await send('Emulation.setTimezoneOverride', { timezoneId: tz }, s);
 
     const evaluate = async (expression) => {
       const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, s);

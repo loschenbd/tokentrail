@@ -61,7 +61,16 @@ describe('chart tips: what a mark carries', () => {
     assert.equal(parseTip(JSON.stringify({ h: 'x', href: '/session/abc?turn=3#detail' }))?.href, '/session/abc?turn=3#detail');
   });
 
-  test('a swatch is only ever a palette variable or a plain hex colour', () => {
+  test('a swatch is only ever a palette variable, light-dark() of two hex colours, or a plain hex colour', () => {
+    const themed = parseTip(JSON.stringify({
+      rows: [
+        ['$1', 'long tail', 'light-dark(#7a6a55, #b6a794)'],
+        ['$2', 'smuggled', 'light-dark(#7a6a55, #b6a794);background:url(x)'],
+        ['$3', 'a var inside', 'light-dark(#7a6a55, var(--x))'],
+        ['$4', 'short form', 'light-dark(#abc, #def)'],
+      ],
+    }))?.rows;
+    assert.deepEqual(themed, [['$1', 'long tail', 'light-dark(#7a6a55, #b6a794)'], ['$2', 'smuggled'], ['$3', 'a var inside'], ['$4', 'short form']]);
     const rows = parseTip(JSON.stringify({ rows: [['$1', 'a', 'var(--series-2)'], ['$2', 'b', 'red;background:url(x)']] }))?.rows;
     assert.deepEqual(rows, [['$1', 'a', 'var(--series-2)'], ['$2', 'b']]);
     const hex = parseTip(JSON.stringify({

@@ -1,9 +1,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  colorFor,
-  colorForProject,
+  featureColor,
+  projectColor,
   resolveProjectColors,
+  shadeForFeature,
   PALETTE,
   OTHER_KEY,
   OTHER_COLOR,
@@ -13,57 +14,37 @@ import {
 } from '../src/dashboard/lib/feature-colors.js';
 import { SERIES } from '../src/dashboard/tokens.js';
 
-describe('colorFor', () => {
-  test('returns Other color for __other__ sentinel', () => {
-    assert.equal(colorFor(OTHER_KEY), OTHER_COLOR);
-  });
-
-  test('returns striped sentinel for uncategorized-mainline', () => {
-    assert.equal(colorFor(UNCATEGORIZED_KEY), STRIPED_SENTINEL);
-  });
-
-  test('returns a palette color for a real feature key', () => {
-    const c = colorFor('menubar');
-    assert.ok(PALETTE.includes(c), `expected ${c} in palette`);
-  });
-
-  test('is deterministic for the same key', () => {
-    assert.equal(colorFor('menubar'), colorFor('menubar'));
-    assert.equal(colorFor('ingest'), colorFor('ingest'));
-  });
-
-  test('returns different colors for likely-different keys (no universal collision)', () => {
-    const seen = new Set<string>();
-    for (const key of ['menubar', 'ingest', 'rollup', 'enrich', 'dashboard', 'infer-mainline']) {
-      seen.add(colorFor(key));
-    }
-    // 6 keys against a 5-color palette — at least 3 distinct colors is a reasonable floor.
-    assert.ok(seen.size >= 3, `only ${seen.size} distinct colors among 6 keys`);
-  });
-
-  test('PALETTE is the validated series palette, light steps, in order', () => {
-    assert.deepEqual([...PALETTE], [...SERIES.light]);
-  });
-
-  test('returns a palette color even for an empty string (defensive)', () => {
-    const c = colorFor('');
-    assert.ok(PALETTE.includes(c));
-  });
+test('PALETTE is the validated series palette, light steps, in order', () => {
+  assert.deepEqual([...PALETTE], [...SERIES.light]);
 });
 
-test('colorForProject is deterministic', () => {
-  const a = colorForProject('archi');
-  const b = colorForProject('archi');
-  assert.equal(a, b);
-});
+// Colours come from the one canonical map (data/overview.ts
+// canonicalProjectColors). There's no second picker that hashes a key to a
+// hue of its own: that gave one project two colours on two pages.
+describe('projectColor and featureColor: the canonical map, and nothing else', () => {
+  const colors = resolveProjectColors(['atlas', 'lanterns', 'field-notes']);
 
-test('colorForProject returns a valid hex color', () => {
-  const c = colorForProject('tokentrail');
-  assert.match(c, /^#[0-9a-f]{6}$/i);
-});
+  test('a project takes its colour from the map', () => {
+    assert.equal(projectColor(colors, 'atlas'), SERIES.light[0]);
+    assert.equal(projectColor(colors, 'field-notes'), SERIES.light[2]);
+  });
 
-test('colorForProject returns OTHER_COLOR for the __other__ sentinel', () => {
-  assert.equal(colorForProject(OTHER_KEY), OTHER_COLOR);
+  test('a key the map lacks takes Other’s grey, the same on every page', () => {
+    assert.equal(projectColor(colors, 'not-in-the-rollups'), OTHER_COLOR);
+    assert.equal(projectColor({}, 'atlas'), OTHER_COLOR);
+  });
+
+  test('a feature is its shade of its project’s colour, as the project page draws its bar', () => {
+    assert.equal(featureColor(colors, 'atlas-search', 'atlas'), shadeForFeature(SERIES.light[0], 'atlas-search'));
+    assert.equal(featureColor(colors, 'lanterns-ui', 'lanterns'), shadeForFeature(SERIES.light[1], 'lanterns-ui'));
+  });
+
+  test('main-line work is striped; Other, or a feature without a project, is grey', () => {
+    assert.equal(featureColor(colors, UNCATEGORIZED_KEY, 'atlas'), STRIPED_SENTINEL);
+    assert.equal(featureColor(colors, UNCATEGORIZED_KEY, null), STRIPED_SENTINEL);
+    assert.equal(featureColor(colors, OTHER_KEY, 'atlas'), OTHER_COLOR);
+    assert.equal(featureColor(colors, 'loose-ends', null), OTHER_COLOR);
+  });
 });
 
 test('resolveProjectColors returns a unique color per key', () => {

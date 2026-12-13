@@ -16,10 +16,11 @@ export type ChartTip = {
   /** The first line: when or what, e.g. "14:32" or "#12 Cache tiles". */
   h?: string;
   /**
-   * Value-first rows: [value, label], or [value, label, swatch]. A swatch is a
-   * palette variable (`var(--series-3)`), or a plain `#rgb` / `#rrggbb` for a
-   * hue off the palette, which the client lifts for dark mode the way the
-   * chart's own inline colours are.
+   * Value-first rows: [value, label], or [value, label, swatch]. A swatch is
+   * the colour its mark paints, in the form that follows the theme
+   * (lib/feature-colors.ts themed): a palette variable (`var(--series-3)`), or
+   * `light-dark(#rrggbb, #rrggbb)` for a hue off the palette. A plain `#rgb` /
+   * `#rrggbb` is accepted too, and shows as that colour in both themes.
    */
   rows?: Array<[string, string] | [string, string, string]>;
   /** A plain sentence under the rows. */
@@ -50,7 +51,7 @@ const str = (v: unknown): v is string => typeof v === 'string';
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 // Same-site paths only: no scheme, no //host, no backslashes or spaces.
 const LOCAL_HREF = /^\/(?![/\\])[^\s\\]*$/;
-const SWATCH = /^(?:var\(--[a-z0-9-]+\)|#[0-9a-f]{3}|#[0-9a-f]{6})$/i;
+const SWATCH = /^(?:var\(--[a-z0-9-]+\)|light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)|#[0-9a-f]{3}|#[0-9a-f]{6})$/i;
 
 function cleanTip(o: unknown): ChartTip | null {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null;

@@ -8,7 +8,6 @@ import { escapeHtml } from '../ui/html.js';
 import { initChartTips } from './chart-tip.js';
 import { initJump } from './jump.js';
 import { go, onPage, reloadPage, startPage } from './page.js';
-import { liftDomBands } from './palette.js';
 import type { FeatureActivityPayload } from './payload-types.js';
 import { followLink, startRouter } from './router.js';
 import { cacheTip, type CacheTipInput } from '../ui/cache-tip.js';
@@ -294,8 +293,6 @@ function main(): void {
     const stopRunning = startRunningNow();
     return () => { stopChart?.(); stopRunning?.(); };
   });
-  // After every page script has drawn: lifts the hues of swatches and sub-bars on dark.
-  onPage(liftDomBands, { last: true });
 
   // "Running now": tick each cache countdown every second, and fetch the card
   // again each minute so sessions that start or stop show up without a reload.
@@ -368,15 +365,16 @@ function main(): void {
   // The inline <head> script applies light/dark before first paint; 'system'
   // (or absent) leaves no data-theme so the CSS follows prefers-color-scheme.
   // The control lives on the Settings page (Appearance) — there is no header
-  // toggle. applyTheme also rebuilds any chart that bakes its colours into a
-  // canvas (the session trail registers window.__ttRerenderChart).
+  // toggle. Project and feature hues follow the theme in CSS by themselves
+  // (lib/feature-colors.ts paint); applyTheme only rebuilds any chart that
+  // bakes its colours into a canvas (the session trail registers
+  // window.__ttRerenderChart).
   function applyTheme(pref: string): void {
     const root = document.documentElement;
     if (pref === 'light' || pref === 'dark') root.setAttribute('data-theme', pref);
     else root.removeAttribute('data-theme');   // 'system' → follow the OS
     try { localStorage.setItem('tt-theme', pref); } catch (err) { /* private mode */ }
     if (window.__ttRerenderChart) window.__ttRerenderChart();
-    liftDomBands();   // recolor server/JS band swatches + sub-bars for the new theme
   }
 
   // Wire the Settings appearance radios (present only on /settings): reflect the
@@ -401,7 +399,6 @@ function main(): void {
       try { pref = localStorage.getItem('tt-theme') || 'system'; } catch (e) { /* ignore */ }
       if (pref !== 'light' && pref !== 'dark') {
         if (window.__ttRerenderChart) window.__ttRerenderChart();
-        liftDomBands();
       }
     });
   } catch (e) { /* older Safari lacks addEventListener on MediaQueryList */ }

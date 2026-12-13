@@ -7,12 +7,3 @@ export function cssVar(name: string, fallback: string): string {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return v || fallback;
 }
-
-// Is the dark theme currently effective? Mirrors the tokens' resolution:
-// explicit data-theme wins, else the OS preference.
-export function isDark(): boolean {
-  const t = document.documentElement.getAttribute('data-theme');
-  if (t === 'dark') return true;
-  if (t === 'light') return false;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}

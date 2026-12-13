@@ -991,6 +991,14 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 .fig em { display: block; font-style: normal; font-size: var(--size-caption); line-height: 18px; color: var(--color-ink-muted); }
 .fig em .up { color: var(--color-warm-deep); }
 .fig em .ok, .fig em .down { color: var(--color-sage-ink); }
+/* Squeeze: five tiles don't fit abreast at its narrow end, and auto-fit would
+   leave the fifth alone under four. Three columns instead, through the whole
+   band so pages change shape together: three over two. The tile that starts
+   the second row lines up with the first, with no rule on its left. */
+@media (min-width: 701px) and (max-width: 940px) {
+  .figs:has(> .fig:nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 14px; }
+  .figs:has(> .fig:nth-child(5)) > .fig:nth-child(3n+1) { border-left: 0; padding-left: 0; }
+}
 
 /* A gauge: a fill for use so far, a tick where a steady pace would be now,
    and (for a budget) a hatched stretch out to the forecast. */
@@ -1314,6 +1322,15 @@ a .hv-inferred { cursor: inherit; }
 }
 .receipt-link:hover { color: var(--color-accent); text-decoration-color: currentColor; }
 .receipt-link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 3px; }
+/* A cost inside a row that's a link itself is a target of its own: its hit
+   area reaches 24 px round the amount (44 px on a phone), so a near miss on
+   it doesn't open the row instead. The extra reach lies over its own row
+   and changes no layout, so the row's title keeps its width. */
+.receipt-link[role="link"] { position: relative; }
+.receipt-link[role="link"]::after {
+  content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max(100%, 24px); height: max(100%, 24px);
+}
 
 .rc-page { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-l); }
 .rc-title { font-family: var(--font-serif); font-weight: 400; font-size: var(--size-h1); margin: 6px 0 4px; overflow-wrap: anywhere; }
@@ -1636,7 +1653,7 @@ a.rail-aside { color: var(--color-sage-ink); }
 .b-share { display: flex; align-items: center; gap: 8px; }
 .b-track { flex: 1; min-width: 40px; height: 6px; border-radius: 3px; background: var(--color-fill-track); overflow: hidden; }
 .b-track .b-fill { display: block; height: 100%; border-radius: 3px; }
-.b-track .swatch.b-fill { display: block; height: 100%; border-radius: 3px; }   /* a project hue: liftDomBands finds it by .swatch */
+.b-track .swatch.b-fill { display: block; height: 100%; border-radius: 3px; }   /* a project hue, painted inline (lib/feature-colors.ts paint) */
 .b-fill-neutral { background: var(--color-accent); }
 .b-pct { min-width: 4ch; text-align: right; font-size: var(--size-caption); color: var(--color-ink-muted); }
 .b-mini { display: flex; gap: 2px; height: 8px; min-width: 80px; border-radius: 2px; overflow: hidden; }
@@ -2133,4 +2150,25 @@ td.cal-wk b { font-family: var(--font-serif); font-weight: 500; font-size: 16px;
   .prs-row { grid-template-columns: minmax(0, 1fr); }
   .prs-rl { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 0 0; }
   .prs-axis .prs-rl { display: none; }
+}
+
+/* ── Tap targets on a phone ───────────────────────────────────────────────
+   A fingertip needs about 44 px. Controls that sit close together get that
+   much on a phone, so a near miss can't land on the neighbour (Snooze beside
+   Dismiss, one amount above the next). A link with nothing else within
+   22 px of its middle may stay smaller: a near miss there taps nothing.
+   Above 700 px, WCAG's 24 px rule needs only the reach on a cost inside a
+   row (with the receipt links).
+   tests/dashboard/tap-targets.browser.test.ts holds every page to both. */
+@media (max-width: 700px) {
+  .trail-health { min-width: 44px; justify-content: center; }
+  .find .acts a, .find .acts .anomaly-action { min-height: 44px; }
+  .session-row { align-items: center; }
+  .session-amt .receipt-link { display: inline-flex; align-items: center; justify-content: flex-end; min-width: 44px; min-height: 44px; }
+  .receipt-link[role="link"]::after { width: max(100%, 44px); height: max(100%, 44px); }
+  .fp-pr-row { min-height: 44px; }
+  .sp-dl { align-items: center; }
+  .sp-dl dd > a { display: inline-flex; align-items: center; min-height: 44px; }
+  /* A label focuses its control, so it counts as the control's target. */
+  .settings label, .settings button { min-height: 44px; }
 }

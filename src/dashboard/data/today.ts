@@ -7,6 +7,7 @@ import {
   eventsVisiblePredicate,
   matchesHiddenPattern,
 } from '../lib/hidden-projects.js';
+import { projectColor } from '../lib/feature-colors.js';
 import { shippedKnowledge, type ShippedKnowledge } from './shipped-state.js';
 import { localDay, localToday } from '../../lib/local-day.js';
 
@@ -167,7 +168,7 @@ export function buildTodayVM(
     if (!bucket) { bucket = new Map(); perHour.set(r.hour, bucket); }
     const cur = bucket.get(projectKey);
     if (cur) cur.usd += r.usd;
-    else bucket.set(projectKey, { name: projectName, usd: r.usd, color: colorRef[projectKey] ?? '#9CA3AF' });
+    else bucket.set(projectKey, { name: projectName, usd: r.usd, color: projectColor(colorRef, projectKey) });
   }
   for (const [hour, bucket] of perHour) {
     hourly[hour]!.projects = [...bucket.values()]
@@ -242,7 +243,7 @@ export function buildTodayVM(
   // Re-map colors from the 30-day ranking (colorRef already computed above).
   const topProjects = overview.topProjects
     .slice(0, TOP_PROJECTS_LIMIT)
-    .map((p) => ({ ...p, color: colorRef[p.key] ?? p.color }));
+    .map((p) => ({ ...p, color: projectColor(colorRef, p.key) }));
 
   return {
     todayUsd,

@@ -52,7 +52,7 @@ describe('renderVelocityChart', () => {
     const html = renderVelocityChart({ days: [day(1, 0), day(2, 0), day(3, 50), day(4, 0), day(5, 20)], color: '#4a7fb5' });
     assert.match(html, /<svg class="vel-svg" viewBox="0 0 30 100" preserveAspectRatio="none" aria-hidden="true">/);
     assert.equal((html.match(/<rect class="vel-bar"/g) ?? []).length, 2);
-    assert.match(html, /<rect class="vel-bar" x="1\.5" y="0\.00" width="7" height="100\.00" fill="#4a7fb5" data-lift="fill"\/>/);
+    assert.match(html, /<rect class="vel-bar" x="1\.5" y="0\.00" width="7" height="100\.00" style="fill:#4a7fb5;fill:light-dark\(#4a7fb5, #[0-9a-f]{6}\)"\/>/);
     assert.doesNotMatch(html, /Jun 1|Jun 2/);
   });
 
@@ -79,8 +79,10 @@ describe('renderVelocityChart', () => {
 
   test('the peak is a darker step of the hue, and its tooltip says so', () => {
     const html = renderVelocityChart({ days: [day(1, 100), day(2, 200)], color: '#4a7fb5', peakDate: '2026-06-02' });
-    const fills = [...html.matchAll(/<rect[^>]*fill="([^"]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(fills, ['#4a7fb5', '#3f6c9a']);
+    // Each bar's light colour, then its dark one: the peak's darker step has its own.
+    const fills = [...html.matchAll(/<rect class="vel-bar"[^>]*style="fill:(#[0-9a-f]{6});fill:light-dark\(\1, (#[0-9a-f]{6})\)"/g)].map((m) => [m[1], m[2]]);
+    assert.deepEqual(fills.map((f) => f[0]), ['#4a7fb5', '#3f6c9a']);
+    assert.notEqual(fills[0]![1], fills[1]![1], 'the peak lost its own dark step');
     assert.deepEqual(tipsOf(html, 'vel-day')[1], { h: 'Tue, Jun 2', rows: [['$200', 'spent']], note: 'The most in a day' });
   });
 

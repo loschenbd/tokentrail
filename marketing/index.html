@@ -265,11 +265,11 @@ body {
   <section class="section-block">
     <div class="section-eyebrow">Onboarding wizard</div>
     <h2 class="section-title">A guided checklist on first run</h2>
-    <p class="section-sub">CLI, SwiftBar menubar widget, dashboard daemon, Claude Code skills, session-end hook, and a clickable Tokentrail.app launcher — installed one tick at a time, with the trail map building itself beside you as you go.</p>
+    <p class="section-sub">The CLI, the menu-bar app, the dashboard daemon, Claude Code skills and the session-end hook, ticked off one at a time. Below them, your first week on the trail: what it cost, across how many sessions and projects, with the trail map drawing itself as you go.</p>
     <div class="shot-frame">
       <picture>
-        <source media="(max-width: 640px)" srcset="./static/screenshots/welcome-wizard-mobile.png">
-        <img class="shot-img" src="./static/screenshots/welcome-wizard.png" alt="Tokentrail welcome wizard: a five-item install checklist on a parchment-themed page, with an ASCII trail map preview rendering below it." loading="lazy" width="1192" height="800">
+        <source media="(max-width: 640px)" srcset="./static/screenshots/welcome-wizard-mobile.png" width="390" height="844">
+        <img class="shot-img" src="./static/screenshots/welcome-wizard.png" alt="Tokentrail's welcome page with demo data: a five-item setup checklist, four done and the session-end hook still to add; the last seven days at $457.10 estimated, 21 sessions across 5 projects; and an ASCII trail map of the week below." loading="lazy" width="1200" height="953">
       </picture>
     </div>
     <p class="shot-caption">The wizard reflects live state — every box ticks itself as each piece lands.</p>
@@ -284,7 +284,7 @@ body {
     <div class="shot-frame">
       <picture>
         <source media="(max-width: 640px)" srcset="./static/screenshots/daily-overview-mobile.png" width="390" height="844">
-        <img class="shot-img" src="./static/screenshots/daily-overview.png" alt="Tokentrail's Today page with demo data: $31 so far today, already past a usual Saturday; figures for today, this week, the weekly and 5-hour limits, and December at $560 of a $600 budget, heading for about $940; today's trail against a usual Saturday; and the sessions running now, each with its cache countdown." loading="lazy" width="1200" height="953">
+        <img class="shot-img" src="./static/screenshots/daily-overview.png" alt="Tokentrail's Today page with demo data: $31 so far today, already past a usual Saturday; figures for today, this week, the weekly and 5-hour limits, and December at $560 of a $600 budget, heading for about $940; today's trail against a usual Saturday; and the sessions running now, each with its cache countdown. The header has a Jump to… search." loading="lazy" width="1200" height="953">
       </picture>
     </div>
     <p class="shot-caption">Everything comes from the local SQLite — no remote calls. (Screenshots show demo data.)</p>
@@ -305,15 +305,15 @@ body {
 
   <section class="section-block">
     <div class="section-eyebrow">Spot what's burning</div>
-    <h2 class="section-title">Anomalies, surfaced before the bill is</h2>
-    <p class="section-sub">Tokentrail flags spike days, hot sessions, and burning features automatically — pulled together on a single triage view so you don't have to grep your wallet.</p>
+    <h2 class="section-title">Findings, surfaced before the bill is</h2>
+    <p class="section-sub">Tokentrail sorts what it finds into what to fix now, habits worth changing, and changes in spend to know about, all on one page. Each finding says which rule fired and what a fix would have saved.</p>
     <div class="shot-frame">
       <picture>
-        <source media="(max-width: 640px)" srcset="./static/screenshots/worth-a-look-mobile.png">
-        <img class="shot-img" src="./static/screenshots/worth-a-look.png" alt="Tokentrail anomalies page: a table of detected spending spikes, each row showing the affected feature, the amount against the prior week, and a dismiss link." loading="lazy" width="1192" height="800">
+        <source media="(max-width: 640px)" srcset="./static/screenshots/worth-a-look-mobile.png" width="390" height="844">
+        <img class="shot-img" src="./static/screenshots/worth-a-look.png" alt="Tokentrail's Findings page with demo data: 1 to fix now, 2 habits worth changing and 11 changes in spend to know about, where a mechanical fix would have saved about $92.53; a loop of failed Bash calls under Fix now, and a runaway agent run and a lapsed cache under Habits, each with its rule, its fix, and links to snooze, dismiss or mute it." loading="lazy" width="1200" height="953">
       </picture>
     </div>
-    <p class="shot-caption">Each row is a real signal from the local model — snooze, investigate, or jump straight into the feature.</p>
+    <p class="shot-caption">Snooze a finding for a week, dismiss it if it was expected, or mute its rule.</p>
   </section>
 
   <hr class="rule">
@@ -321,11 +321,11 @@ body {
   <section class="section-block">
     <div class="section-eyebrow">Feature deep-dive</div>
     <h2 class="section-title">Drill into any feature</h2>
-    <p class="section-sub">Cost over time, a session-level breakdown, and the exact commits that finished the work. Topic clustering groups related sessions when transcripts overlap.</p>
+    <p class="section-sub">What it shipped, from branch to merged PR; what it cost, per PR and per commit; its sessions, its commits and its cost by day. Topics group its sessions when their transcripts overlap.</p>
     <div class="shot-frame">
       <picture>
-        <source media="(max-width: 640px)" srcset="./static/screenshots/feature-detail-mobile.png">
-        <img class="shot-img" src="./static/screenshots/feature-detail.png" alt="Tokentrail feature detail page for a demo currency-symbols feature, showing its estimated cost, the PRs and releases it shipped, a cost-and-activity chart, and a sessions list." loading="lazy" width="1192" height="800">
+        <source media="(max-width: 640px)" srcset="./static/screenshots/feature-detail-mobile.png" width="390" height="844">
+        <img class="shot-img" src="./static/screenshots/feature-detail.png" alt="Tokentrail's feature page for a demo Saved searches feature: its track from branch to merged PR; $98 estimated over 5 sessions, 1 PR and 1 commit; what it shipped; and its cost and activity by day, with the merged PR marked." loading="lazy" width="1200" height="953">
       </picture>
     </div>
     <p class="shot-caption">Branch ↔ feature ↔ PR — the same attribution chain, all the way down.</p>

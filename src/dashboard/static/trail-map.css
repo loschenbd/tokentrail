@@ -156,6 +156,8 @@
   .trail-map .stats { grid-template-columns: repeat(2, 1fr); }
   .trail-map .stat:nth-child(2n) { border-right: none; }
   .trail-map .stat:nth-child(-n+2) { border-bottom: 1px dashed rgba(60,58,54,0.15); }
+  /* A fingertip's 44 px: the steps' buttons sit one above the next. */
+  .trail-map .tt-action, .trail-map .tt-show { min-height: 44px; }
 }
 .trail-map .cta-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 .trail-map .btn { font-family: var(--tm-font-serif); font-size: 12px; font-weight: 600; padding: 8px 22px; border-radius: 3px; border: 1px solid var(--tm-card-border); cursor: pointer; text-decoration: none; letter-spacing: 0.02em; transition: background 120ms; display: inline-block; }

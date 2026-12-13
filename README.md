@@ -1294,9 +1294,9 @@ adding a turn each minute, so it reads and rolls up as it would while you
 work. The third has the same session writing into a made-up year of heavy
 use, so a daemon whose cost grows with the ledger shows: the one before the
 rollup redid only changed dates read 17% there. That year has one long PR,
-worked on from every recent session, about 49,500 calls. As soon as the third
-daemon answers, it is asked once for Spend and for that PR's page, the two
-pages that read the most, so its memory figure covers them. Each daemon is asked for
+worked on from every recent session, about 49,500 calls. Right after its first
+poll, answered or not, the third daemon is asked once for Spend and for that
+PR's page, the two pages that read the most, so its memory figure covers them. Each daemon is asked for
 Today once a minute, as the menu-bar app asks. CPU counts the daemon's
 rollup children and leaves out its first 25 seconds, which go to starting
 up, those two pages included. The command exits 1 over budget, and a release
@@ -1341,8 +1341,8 @@ gate's macOS runner:
 
 | | Limit | Measured |
 |---|---|---|
-| CPU, after its panel has opened and closed five times | 0.5% of one core | 0.18% |
-| Memory, judged as the daemon's is | 150 MB | 90 MB at most, 85 MB at the end, read as resident memory before the budget moved to phys_footprint |
+| CPU, after its panel has opened and closed five times | 0.5% of one core | 0.05% |
+| Memory, judged as the daemon's is | 150 MB | 24 MB at most, 24 MB at the end |
 | Asking for Today | once a minute, plus once at launch, once per opening, and one spare | 9 times in five minutes, of 11 allowed |
 
 `tokentrail footprint --app` measures them, beside the idle daemon. It copies

@@ -316,6 +316,33 @@ describe('the release workflow', () => {
     assert.doesNotMatch(job('gate'), /dispatches/);
   });
 
+  test('a pre-release tag passes the gate but never reaches the tap', () => {
+    // The tap has one formula, which every install follows, so a tag like
+    // v0.27.0-beta.1 must not bump it. Run the notify step's own shell, with
+    // a gh that records what it was asked.
+    const notify = job('notify-tap');
+    const m = /\n        run: \|\n((?: {10}.*\n?)+)/.exec(notify);
+    assert.ok(m, "the notify step's script");
+    const script = m[1]!.replace(/^ {10}/gm, '');
+    const dir = mkdtempSync(join(tmpdir(), 'tt-notify-'));
+    const log = join(dir, 'gh.log');
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });
+    const notified = (tag: string) => {
+      rmSync(log, { force: true });
+      const out = execFileSync('bash', ['-e', '-c', script], {
+        env: { PATH: `${dir}:/usr/bin:/bin`, GH_TOKEN: 'x', GITHUB_REF_NAME: tag },
+        encoding: 'utf8',
+      });
+      return { out, gh: existsSync(log) ? readFileSync(log, 'utf8') : '' };
+    };
+    assert.match(notified('v0.27.0').gh, /client_payload\[version\]=0\.27\.0 /);
+    for (const tag of ['v0.27.0-beta.1', 'v0.27.0-rc.2', 'v1.0.0-alpha']) {
+      const r = notified(tag);
+      assert.equal(r.gh, '', `${tag} reached the tap`);
+      assert.match(r.out, /pre-release/i, tag);
+    }
+  });
+
   test("the gate runs the tests, the formula's install steps and the smoke, on a Mac", () => {
     const gate = job('gate');
     assert.match(gate, /^    runs-on: macos-/m);

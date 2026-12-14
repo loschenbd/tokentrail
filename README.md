@@ -1579,8 +1579,11 @@ means a point Claude Code used, not one claude.ai used. Both figures are
 estimates: Anthropic doesn't publish how it weighs tokens.
 
 It reads this user's dashboard daemon (port 4920 for the first macOS account).
-If the daemon isn't running the
-title shows `$—` instead of crashing. (`init`'s launchd plist keeps the
+If the daemon stops answering, the title keeps its last figures and says
+when they're from (`~$184 · 41% · as of 14:02`), and the panel says why.
+One missed poll doesn't add the stamp; two do. Before the first answer, and
+once the day has turned, it shows `$—`, because yesterday's total isn't
+today's. (`init`'s launchd plist keeps the
 daemon up across reboots; manage it with `launchctl unload`/`load` on
 `~/Library/LaunchAgents/com.tokentrail.daemon.plist`.)
 

@@ -447,6 +447,13 @@ final class Store: ObservableObject {
     @Published var today: TodayResponse?
     @Published var error: String?
     @Published var trail: TrailStatus?
+    /// When `today` last came back from the daemon. The self-test sets it to age an answer.
+    @Published var lastGoodAt: Date?
+
+    /// When the shown figures were read, if they're stale (Freshness); nil when current.
+    func staleSince(now: Date = Date()) -> Date? {
+        today == nil ? nil : Freshness.staleSince(lastGood: lastGoodAt, failing: error != nil, now: now)
+    }
     private var timer: Timer?
     /// Every poll timer made, the stopped ones included: the self-test
     /// checks only one is ever running.
@@ -587,6 +594,7 @@ final class Store: ObservableObject {
         do {
             let t = try await fetch()
             today = t
+            lastGoodAt = Date()
             error = nil
             maybeNotify(t)
         } catch ApiError.foreignDaemon {
@@ -684,22 +692,62 @@ final class Store: ObservableObject {
 // The title carries today and the weekly limit ("~$184 · 41%"), and the
 // panel's menu switches either off. The tilde is "estimated": every cost
 // Tokentrail shows is one. With both off, the label is the mark alone.
+//
+// A title stays put when the daemon stops answering, but it says when its
+// figures are from ("~$184 · 41% · as of 14:02"), so an old number never
+// passes for a current one. Once the day has turned, yesterday's total isn't
+// today's, so the title goes back to the dash.
 enum MenuTitle {
     static let todayKey = "tt.title.today"
     static let weeklyKey = "tt.title.weekly"
 
-    static func text(todayUsd: Double?, weeklyPct: Double?, showToday: Bool, showWeekly: Bool) -> String? {
+    /// `asOf`: when the figures were read, if they're stale (Freshness.staleSince).
+    static func text(todayUsd: Double?, weeklyPct: Double?, showToday: Bool, showWeekly: Bool,
+                     asOf: Date? = nil, now: Date = Date(), calendar: Calendar = .current,
+                     time: (Date) -> String = Fmt.time) -> String? {
+        if let asOf, !calendar.isDate(asOf, inSameDayAs: now) {
+            return showToday ? "$—" : showWeekly ? "—" : nil
+        }
         var parts: [String] = []
         if showToday { parts.append(todayUsd.map { "~" + Fmt.money($0) } ?? "$—") }
         if showWeekly, let w = weeklyPct { parts.append(Fmt.pct(w)) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        if parts.isEmpty { return nil }
+        if let asOf { parts.append("as of \(time(asOf))") }
+        return parts.joined(separator: " · ")
     }
 
     /// What VoiceOver reads, whichever parts are shown.
-    static func spoken(todayUsd: Double?, weeklyPct: Double?) -> String {
+    static func spoken(todayUsd: Double?, weeklyPct: Double?, asOf: Date? = nil, now: Date = Date(),
+                       calendar: Calendar = .current, time: (Date) -> String = Fmt.time) -> String {
+        if let asOf, !calendar.isDate(asOf, inSameDayAs: now) {
+            return "Tokentrail: no figures for today. The dashboard isn't answering"
+        }
         let today = todayUsd.map { "About \(Fmt.money($0)) today, estimated" } ?? "Tokentrail: no figures yet"
         let weekly = weeklyPct.map { ". Weekly limit \(Fmt.pct($0)) used" } ?? ""
-        return today + weekly
+        let stamp = asOf.map { ". As of \(time($0)); the dashboard isn't answering" } ?? ""
+        return today + weekly + stamp
+    }
+}
+
+// When figures count as stale: the latest fetch failed and the last good
+// answer is over two minutes old. One missed poll (a daemon restarting onto
+// an upgrade) doesn't mark them; two do. Asking "did it fail" too means a
+// screen waking after five-minute polls doesn't flash a stamp before its
+// first fresh answer lands.
+enum Freshness {
+    static let after: TimeInterval = 2 * 60
+
+    /// When the shown figures were read, if they're stale; nil when current.
+    static func staleSince(lastGood: Date?, failing: Bool, now: Date) -> Date? {
+        guard failing, let lastGood, now.timeIntervalSince(lastGood) > after else { return nil }
+        return lastGood
+    }
+
+    /// The panel's line over stale figures.
+    static func note(asOf: Date, error: String?, now: Date = Date(), calendar: Calendar = .current,
+                     time: (Date) -> String = Fmt.time) -> String {
+        let when = calendar.isDate(asOf, inSameDayAs: now) ? time(asOf) : Fmt.dayTime(asOf)
+        return "These figures are from \(when): \(error ?? "the dashboard isn't answering")."
     }
 }
 
@@ -779,6 +827,12 @@ enum Fmt {
         return "$" + Int(n.rounded()).formatted()
     }
     static func pct(_ n: Double) -> String { "\(Int(n.rounded()))%" }
+    // A time of day in the person's own style ("14:02" or "2:02 PM").
+    static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+    // A weekday and time, for a stamp from an earlier day ("Sun 23:58").
+    static func dayTime(_ d: Date) -> String {
+        d.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
     // Seconds left as "4:05".
     static func clock(_ seconds: TimeInterval) -> String {
         let s = max(0, Int(seconds.rounded(.up)))
@@ -999,6 +1053,11 @@ struct PanelView: View {
                 Divider()
             }
             if let t = store.today {
+                if let asOf = store.staleSince() {
+                    Text(Freshness.note(asOf: asOf, error: store.error))
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 head(t)
                 if let g = t.glance {
                     if !g.gauges.isEmpty { gauges(g) }
@@ -1294,16 +1353,20 @@ struct MenuLabel: View {
 
     var body: some View {
         let weekly = store.today?.limits?.weekly?.pct
+        // Drawn again whenever the store publishes, a failed fetch's error
+        // included, so the stamp appears on the poll that makes it stale.
+        let now = Date()
+        let asOf = store.staleSince(now: now)
         Group {
             if let title = MenuTitle.text(todayUsd: store.todayFigure, weeklyPct: weekly,
-                                          showToday: showToday, showWeekly: showWeekly) {
+                                          showToday: showToday, showWeekly: showWeekly, asOf: asOf, now: now) {
                 Text(title)
             } else {
                 Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(MenuTitle.spoken(todayUsd: store.todayFigure, weeklyPct: weekly))
+        .accessibilityLabel(MenuTitle.spoken(todayUsd: store.todayFigure, weeklyPct: weekly, asOf: asOf, now: now))
         // The label is drawn at launch, so the title and the alerts don't
         // wait for the panel's first opening.
         .onAppear {
@@ -1504,6 +1567,48 @@ enum Main {
         check(MenuTitle.spoken(todayUsd: 184.4, weeklyPct: 41.4) == "About $184 today, estimated. Weekly limit 41% used", "spoken")
         check(Fmt.money(1204) == "$1,204" || Fmt.money(1204) == "$1.204" || Fmt.money(1204) == "$1 204", "thousands group")
         check(Fmt.money(7) == "$7" && Fmt.money(0) == "$0", "whole dollars stay whole")
+
+        // Stale figures: the title says when they're from, and after midnight
+        // yesterday's total isn't today's.
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let noon = Date(timeIntervalSince1970: 1_800_014_400) // 2027-01-15 12:00 UTC
+        let read = noon - 3 * 60
+        let hhmm: (Date) -> String = { d in
+            let c = utc.dateComponents([.hour, .minute], from: d)
+            return String(format: "%02d:%02d", c.hour!, c.minute!)
+        }
+        func title(_ asOf: Date?, today: Bool = true, weekly: Bool = true, at now: Date = noon) -> String? {
+            MenuTitle.text(todayUsd: 184.4, weeklyPct: 41.4, showToday: today, showWeekly: weekly,
+                           asOf: asOf, now: now, calendar: utc, time: hhmm)
+        }
+        check(title(nil) == "~$184 · 41%", "current figures: no stamp")
+        check(title(read) == "~$184 · 41% · as of 11:57", "stale: the time they're from (got \(title(read) ?? "nil"))")
+        check(title(read, weekly: false) == "~$184 · as of 11:57", "stale, today alone")
+        check(title(read, today: false) == "41% · as of 11:57", "stale, the weekly limit alone")
+        check(title(read, today: false, weekly: false) == nil, "both off: the mark, stale or not")
+        let late = Date(timeIntervalSince1970: 1_800_000_000 - 3600) // 2027-01-15 07:00 UTC
+        check(title(late - 8 * 3600) == "$—", "from yesterday: the dash, not yesterday's total as today's")
+        check(title(late - 8 * 3600, today: false) == "—", "from yesterday, the weekly limit alone: its dash")
+        check(MenuTitle.spoken(todayUsd: 184.4, weeklyPct: 41.4, asOf: read, now: noon, calendar: utc, time: hhmm)
+              == "About $184 today, estimated. Weekly limit 41% used. As of 11:57; the dashboard isn't answering", "spoken, stale")
+        check(MenuTitle.spoken(todayUsd: 184.4, weeklyPct: 41.4, asOf: late - 8 * 3600, now: noon, calendar: utc, time: hhmm)
+              == "Tokentrail: no figures for today. The dashboard isn't answering", "spoken, from yesterday")
+        check(Freshness.staleSince(lastGood: noon - 60, failing: true, now: noon) == nil, "one missed poll: still current")
+        check(Freshness.staleSince(lastGood: noon - 121, failing: true, now: noon) == noon - 121, "two: stale")
+        check(Freshness.staleSince(lastGood: noon - 600, failing: false, now: noon) == nil,
+              "old but the daemon answers (a screen just woke): not stale")
+        check(Freshness.staleSince(lastGood: nil, failing: true, now: noon) == nil, "no answer yet: the dash says it")
+        check(Freshness.note(asOf: read, error: "dashboard not running", now: noon, calendar: utc, time: hhmm)
+              == "These figures are from 11:57: dashboard not running.", "the panel's line")
+        let answer = try? JSONDecoder().decode(TodayResponse.self, from: Data(#"{"todayUsd":12.5,"limits":null,"budget":null}"#.utf8))
+        let stub = Store(preloaded: answer, fetch: { throw URLError(.cannotConnectToHost) }, readTrail: { nil }, watch: false)
+        stub.lastGoodAt = noon - 300
+        check(stub.staleSince(now: noon) == nil, "the store: an answer, no failure yet")
+        stub.error = "dashboard not running"
+        check(stub.staleSince(now: noon) == noon - 300, "the store: a failure on an old answer is stale")
+        stub.today = nil
+        check(stub.staleSince(now: noon) == nil, "the store: nothing shown, nothing stale")
 
         // A live session's cache: warm, its last minute, lapsed.
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)

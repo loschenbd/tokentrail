@@ -96,12 +96,15 @@ describe('ingest records which tool calls failed', () => {
   });
 
   test('a result read after its call (a tail read) lands on the same turn; a full re-read changes nothing', async () => {
-    writeFileSync(file, assistant('msg_a', at(0), [use('toolu_a', 'Bash', { command: 'npm test' })]));
+    // An hour ago, not a fixed day: ingest drops a call still waiting for its
+    // result once it's older than the retry window by the real clock.
+    const recent = (min: number) => new Date(Date.now() - 3_600_000 + min * 60_000).toISOString();
+    writeFileSync(file, assistant('msg_a', recent(0), [use('toolu_a', 'Bash', { command: 'npm test' })]));
     await runIngest();
     assert.deepEqual(outcomes(), [{ id: 'msg_a', outcome: null, sig: null }]);
     assert.equal(openCalls(), 1);
 
-    appendFileSync(file, results(at(1), { id: 'toolu_a', error: true }));
+    appendFileSync(file, results(recent(1), { id: 'toolu_a', error: true }));
     await runIngest();
     const failed = [{ id: 'msg_a', outcome: 1, sig: toolSignature('Bash', { command: 'npm test' }) }];
     assert.deepEqual(outcomes(), failed);

@@ -5,6 +5,7 @@ import { clock, dayTrailSvg, money, type DayTrailPayload } from '../ui/day-trail
 import { budgetTip, gauge, limitTip, resets } from './gauge.js';
 import { atHour } from '../data/day-trail.js';
 import { near, nearRange } from '../ui/month-trail-svg.js';
+import { FORECAST_MIN_DAYS, FORECAST_WEEKS } from '../data/spend.js';
 
 // The top of Today: the day in a sentence, the figures that say whether it's
 // normal, and the trail that shows where it's heading.
@@ -74,10 +75,17 @@ export function deck(t: DayTrail, top: DeckTop | null = null): string {
   return parts.join(' ');
 }
 
-export function renderMasthead(t: DayTrail, now: Date, top: DeckTop | null = null): SafeHtml {
+/** The capture-stalled issue from the trail's health, as Today states it. */
+export type Stall = { detail: string; fix?: string };
+
+export function renderMasthead(t: DayTrail, now: Date, top: DeckTop | null = null, stall: Stall | null = null): SafeHtml {
   const when = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  // A stalled capture first: without it, a quiet day and a broken read look the same.
+  const note = stall
+    ? html`<p class="stall-note" role="status">Capture has stalled, so today may be missing recent work. ${stall.detail}${stall.fix ? ` ${stall.fix}` : ''}</p>`
+    : null;
   return html`<div class="mast">
-  <p class="meta">${when}, ${clock(t.nowH)} <span class="est">estimated at list prices</span></p>
+  ${note}<p class="meta">${when}, ${clock(t.nowH)} <span class="est">estimated at list prices</span></p>
   <h1>${headline(t)}</h1>
   <p class="deck">${deck(t, top)}</p>
 </div>`;
@@ -95,6 +103,20 @@ export function budgetName(label: string): string {
   return `${label === 'This cycle' ? 'This cycle’s' : label} budget`;
 }
 
+/** "31 Dec", from YYYY-MM-DD; `back` days earlier. */
+function shortDay(ymd: string, back = 0): string {
+  const d = new Date(Number(ymd.slice(0, 4)), Number(ymd.slice(5, 7)) - 1, Number(ymd.slice(8, 10)) - back);
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+/** "heading for about $940 by 31 Dec, likely $790–1,100", rounded as Spend's forecast is. */
+function heading(f: { usd: number; lowUsd: number; highUsd: number }, by: string): string {
+  return `heading for about ${near(f.usd)} by ${by}, likely ${nearRange(f.lowUsd, f.highUsd)}`;
+}
+
+const NO_FORECAST = 'not enough history yet to forecast';
+const FORECAST_HOW = `The forecast adds a usual day for each day left: the mean of the same kind of day, weekday or weekend, over the last ${FORECAST_WEEKS} weeks. The range is one standard deviation. It waits for ${FORECAST_MIN_DAYS} days of history.`;
+
 function delta(now: number, then: number, suffix: string): SafeHtml {
   if (then <= 0) return now > 0 ? html`nothing ${suffix}` : html`nothing either way`;
   const d = Math.round(((now - then) / then) * 100);
@@ -104,11 +126,15 @@ function delta(now: number, then: number, suffix: string): SafeHtml {
 
 export function renderFigures(t: DayTrail, f: TodayFigures, now: Date): SafeHtml {
   const figs: SafeHtml[] = [];
+  // What each figure counts, folded under the row: one entry per figure shown.
+  const defs: Array<[string, string]> = [];
   const usual = t.usualByNow;
   figs.push(html`<div class="fig"><span class="k">Today</span><b class="num">${money(t.totalUsd)}</b><em>${
     usual ? `usual by now: ${range(usual.low, usual.high)}` : 'no usual day yet'
   }</em></div>`);
+  defs.push(['Today', `Spend since midnight, estimated at list prices. “Usual by now” is the middle half of ${t.band ? `the last ${t.band.days}` : 'recent'} ${t.weekday}s at the same hour.`]);
   figs.push(html`<div class="fig"><span class="k">This week</span><b class="num">${money(f.week.usd)}</b><em>${delta(f.week.usd, f.week.lastWeekUsd, `last week by ${f.week.weekday}`)}</em></div>`);
+  defs.push(['This week', 'Since Monday at midnight, against last week up to the same moment.']);
 
   if (f.weekly) {
     const g = f.weekly.gauge;
@@ -118,25 +144,32 @@ export function renderFigures(t: DayTrail, f: TodayFigures, now: Date): SafeHtml
     const as = asOf ? ` · as of ${asOf}` : '';
     const when = resets(f.weekly.resetsAt, now);
     figs.push(html`<div class="fig"><span class="k">Weekly limit</span><b class="num">${Math.round(g.pct)}<small>%</small></b>${gauge(g, `${pct(g.pct)} of the weekly limit used${g.pace !== null ? `; a steady pace would be at ${pct(g.pace)}` : ''}`, limitTip('Weekly limit', g, when, { asOf }))}<em>${raw([pace, when].filter(Boolean).join(' · '))}${as}</em></div>`);
+    defs.push(['Weekly limit', 'How much of your plan’s weekly limit is used, as Claude reports it. The tick is where a steady pace through the week would be now.']);
   }
   if (f.session) {
     const g = f.session.gauge;
     const when = resets(f.session.resetsAt, now);
     figs.push(html`<div class="fig"><span class="k">5-hour window</span><b class="num">${Math.round(g.pct)}<small>%</small></b>${gauge(g, `${pct(g.pct)} of the 5-hour window used${g.pace !== null ? `; a steady pace would be at ${pct(g.pace)}` : ''}`, limitTip('5-hour window', g, when, { noReset: 'No window open' }))}<em>${when || 'no window open'}</em></div>`);
+    defs.push(['5-hour window', 'How much of the current five-hour usage window is used, as Claude reports it. The tick is where a steady pace through the window would be now.']);
   }
 
   const m = f.month;
   if (m.budget) {
     const b = m.budget;
     figs.push(html`<div class="fig"><span class="k">${m.label}</span><b class="num">${money(m.usd)}<small> of ${money(b.usd)}</small></b>${gauge(b.gauge, `${pct(b.gauge.pct)} of the budget spent${b.gauge.pace !== null ? `; a steady pace would be at ${pct(b.gauge.pace)}` : ''}`, budgetTip(budgetName(m.label), m.usd, b))}<em>${
-      b.forecast ? `heading for about ${near(b.forecast.usd)}, likely ${nearRange(b.forecast.lowUsd, b.forecast.highUsd)}` : 'not enough history yet to forecast'
+      b.forecast ? heading(b.forecast, shortDay(b.resetsOn, 1)) : NO_FORECAST
     }</em></div>`);
+    defs.push([m.label, `Spend in this budget cycle, against the monthly budget set in Settings. The tick is how much of the cycle has gone, and the hatching is the forecast. ${FORECAST_HOW}`]);
   } else {
+    // The forecast line is drawn when the figures carry one, or say why not.
+    const fc = m.forecast === undefined ? null : html`<em>${m.forecast ? heading(m.forecast, shortDay(m.forecast.ends)) : NO_FORECAST}</em>`;
     figs.push(html`<div class="fig"><span class="k">${m.label}</span><b class="num">${money(m.usd)}</b><em>${
       m.lastMonth ? delta(m.usd, m.lastMonth.usd, `${m.lastMonth.label} by the ${ordinal(now.getDate())}`) : ''
-    }</em></div>`);
+    }</em>${fc}</div>`);
+    defs.push([m.label, `This calendar month so far${m.lastMonth ? `, against ${m.lastMonth.label} up to the same day` : ''}. ${FORECAST_HOW}`]);
   }
-  return html`<section class="figs" aria-label="Key figures">${figs}</section>`;
+  return html`<section class="figs" aria-label="Key figures">${figs}</section>
+<details class="fig-defs"><summary>What these figures count</summary><dl>${defs.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl></details>`;
 }
 
 /** The sentence a screen reader hears for the chart. */

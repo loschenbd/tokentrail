@@ -166,24 +166,63 @@ export function cacheLeft(ms: number): string {
 
 const CLOCK_UNDER_MS = 5 * 60_000;
 
-/** Cut to at most `max` terminal columns, ending in an ellipsis when cut. */
-function clip(s: string, max: number): string {
+/** Cut to at most `max` terminal columns, ending in an ellipsis when cut. It
+ *  cuts between characters as a person sees them, never inside an emoji
+ *  sequence or before a combining accent. */
+export function clip(s: string, max: number): string {
   if (columnsOf(s) <= max) return s;
   let out = '';
-  for (const ch of s) {
-    if (columnsOf(out + ch) > max - 1) break;
-    out += ch;
+  let used = 0;
+  for (const { segment } of graphemes.segment(s)) {
+    const w = graphemeColumns(segment);
+    if (used + w > max - 1) break;
+    out += segment;
+    used += w;
   }
   return out + '…';
 }
 
-/** Terminal columns a plain string takes. The warning sign may draw two wide. */
+/** Terminal columns a plain string takes. A branch or feature name can be in
+ *  Chinese, Japanese or Korean, or carry an emoji, each of which a terminal
+ *  draws two columns wide; a line that counted them as one would wrap. */
 export function columnsOf(s: string): number {
   const plain = s.replace(/\x1b\[[0-9;]*m/g, '');
   let n = 0;
-  for (const ch of plain) n += ch === '⚠' ? 2 : 1;
+  for (const { segment } of graphemes.segment(plain)) n += graphemeColumns(segment);
   return n;
 }
+
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+/** Columns one grapheme takes. Overcounting a doubtful one is safe: the line
+ *  is a little short. Undercounting wraps it. */
+function graphemeColumns(g: string): number {
+  // The warning sign: some terminals draw it two wide.
+  if (g === '⚠') return 2;
+  // An emoji drawn as one (a flag's two letters included), or text drawn as emoji.
+  if (/\p{Emoji_Presentation}/u.test(g) || (/\p{Extended_Pictographic}/u.test(g) && g.includes('️'))) return 2;
+  const cp = g.codePointAt(0) ?? 0;
+  if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || /^[\p{Mn}\p{Me}\p{Cf}]+$/u.test(g)) return 0;
+  return WIDE.some(([lo, hi]) => cp >= lo && cp <= hi) ? 2 : 1;
+}
+
+/** East Asian Wide and Fullwidth blocks (Unicode's EastAsianWidth.txt, by block). */
+const WIDE: readonly (readonly [number, number])[] = [
+  [0x1100, 0x115f], // Hangul Jamo initials
+  [0x2e80, 0x303e], // CJK radicals, Kangxi, CJK symbols and punctuation
+  [0x3041, 0x33ff], // Hiragana, Katakana, Bopomofo, Hangul compatibility, CJK compatibility
+  [0x3400, 0x4dbf], // CJK extension A
+  [0x4e00, 0x9fff], // CJK unified ideographs
+  [0xa000, 0xa4cf], // Yi
+  [0xa960, 0xa97f], // Hangul Jamo extended A
+  [0xac00, 0xd7a3], // Hangul syllables
+  [0xf900, 0xfaff], // CJK compatibility ideographs
+  [0xfe10, 0xfe19], // vertical forms
+  [0xfe30, 0xfe6f], // CJK compatibility forms, small forms
+  [0xff00, 0xff60], // fullwidth forms
+  [0xffe0, 0xffe6], // fullwidth signs
+  [0x20000, 0x3fffd], // CJK extensions B onward
+];
 
 function segments(input: StatuslineInput, data: StatuslineData | null, now: number, status: TrailStatus | null): Segment[] {
   const out: Segment[] = [];

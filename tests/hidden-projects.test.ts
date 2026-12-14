@@ -105,21 +105,23 @@ describe('anomaly visibility predicates', () => {
   });
 
   test('shownAnomalyPredicate pairs the dismissed + visibility clauses', () => {
-    const notSnoozed = `(snoozed_until IS NULL OR snoozed_until <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`;
+    // The snooze is judged by the caller's clock, never SQLite's 'now'.
+    const now = new Date('2026-12-11T15:00:00Z');
+    const notSnoozed = `(snoozed_until IS NULL OR snoozed_until <= strftime('%Y-%m-%dT%H:%M:%SZ', '2026-12-11T15:00:00.000Z'))`;
     // Active-only (default): every clause, so a caller cannot keep one and
     // silently drop another — the bug that made the menubar disagree.
     assert.equal(
-      shownAnomalyPredicate(['h']),
+      shownAnomalyPredicate(['h'], { now }),
       `dismissed_at IS NULL AND ${notSnoozed} AND resolved_at IS NULL AND COALESCE(feature_key, '') NOT IN ('h')`
     );
     // includeDismissed keeps dismissed and snoozed rows but STILL drops
     // settled ones and applies visibility.
     assert.equal(
-      shownAnomalyPredicate(['h'], { includeDismissed: true }),
+      shownAnomalyPredicate(['h'], { includeDismissed: true, now }),
       `resolved_at IS NULL AND COALESCE(feature_key, '') NOT IN ('h')`
     );
     // No hidden projects → visibility is a no-op.
-    assert.equal(shownAnomalyPredicate([]), `dismissed_at IS NULL AND ${notSnoozed} AND resolved_at IS NULL AND 1=1`);
+    assert.equal(shownAnomalyPredicate([], { now }), `dismissed_at IS NULL AND ${notSnoozed} AND resolved_at IS NULL AND 1=1`);
   });
 });
 

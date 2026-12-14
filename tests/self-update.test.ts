@@ -15,6 +15,7 @@ import {
   watchForUpgrade,
   type Runner,
 } from '../src/commands/self-update.js';
+import { needsBackup } from '../src/lib/ledger-backup.js';
 
 const tmp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 
@@ -124,6 +125,29 @@ describe('compareVersions / bundleVersion', () => {
     assert.equal(compareVersions('0.19.0', '0.19.1'), -1);
     assert.equal(compareVersions('0.10.0', '0.9.9'), 1);
     assert.equal(compareVersions('0.19.0', '0.19.0'), 0);
+  });
+
+  test('orders pre-releases as semver does: before their release, fields one by one', () => {
+    // semver.org §11's example chain, then the case the menu-bar swap and the
+    // ledger backup meet: a beta, then its release.
+    const chain = [
+      '1.0.0-alpha', '1.0.0-alpha.1', '1.0.0-alpha.beta', '1.0.0-beta', '1.0.0-beta.2',
+      '1.0.0-beta.11', '1.0.0-rc.1', '1.0.0', '1.0.1-beta.1', '1.0.1',
+    ];
+    for (let i = 0; i < chain.length; i++) {
+      for (let j = 0; j < chain.length; j++) {
+        assert.equal(compareVersions(chain[i]!, chain[j]!), Math.sign(i - j), `${chain[i]} vs ${chain[j]}`);
+      }
+    }
+    assert.equal(compareVersions('0.27.0-beta.1', '0.27.0'), -1);
+    assert.equal(compareVersions('0.26.9', '0.27.0-beta.1'), -1);
+    assert.equal(compareVersions('1.0.0+build.7', '1.0.0'), 0);
+    assert.equal(compareVersions('1.0.0-rc.1+build.7', '1.0.0-rc.1'), 0);
+  });
+
+  test("moving from a beta to its release copies the ledger, as any newer version does", () => {
+    assert.equal(needsBackup('0.27.0-beta.1', '0.27.0', true), true);
+    assert.equal(needsBackup('0.27.0', '0.27.0-beta.1', true), false);
   });
 
   test('reads CFBundleShortVersionString, null when there is no bundle', () => {

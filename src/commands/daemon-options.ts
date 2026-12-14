@@ -35,7 +35,7 @@ export function plistWithNodeOptions(xml: string): string | null {
 type Execve = (file: string, argv: string[], env: Record<string, string>) => void;
 export type DaemonOptions = {
   plist: 'updated' | 'current' | 'kept' | 'missing' | 'failed';
-  process: 'running-with' | 're-exec' | 'kept' | 'no-execve';
+  process: 'running-with' | 're-exec' | 'kept' | 'no-execve' | 'exec-failed';
 };
 
 /** Daemon-only, first thing at start. Null for anything that isn't the launchd daemon. */
@@ -69,7 +69,15 @@ export function ensureDaemonNodeOptions(o: {
   for (const [k, v] of Object.entries(env)) if (v !== undefined) next[k] = v;
   next.NODE_OPTIONS = DAEMON_NODE_OPTIONS;
   log(`[daemon] started without NODE_OPTIONS=${DAEMON_NODE_OPTIONS}; running again in place with it.`);
-  execve(execPath, [execPath, ...(o.execArgv ?? process.execArgv), ...argv.slice(1)], next);
+  try {
+    execve(execPath, [execPath, ...(o.execArgv ?? process.execArgv), ...argv.slice(1)], next);
+  } catch (err) {
+    // execve throws with an errno code and leaves this process as it was.
+    // Carry on without the options rather than exit: KeepAlive would only
+    // start the daemon into the same failure again.
+    log(`[daemon] couldn't run again with NODE_OPTIONS (${err instanceof Error ? err.message : String(err)}); carrying on without it until the next load.`);
+    return { plist, process: 'exec-failed' };
+  }
   return { plist, process: 're-exec' };
 }
 

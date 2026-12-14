@@ -104,6 +104,17 @@ describe('the launchd daemon at start', () => {
     assert.ok(lines.some((l) => /next/i.test(l)), lines.join('\n'));
   });
 
+  test("a re-run that fails doesn't stop the daemon: it carries on without the options", () => {
+    // process.execve throws with an errno code, and the process carries on as it was.
+    const plistPath = plistAt(before);
+    const lines: string[] = [];
+    const execve = () => { throw Object.assign(new Error('ENOENT: no such file or directory, execve'), { code: 'ENOENT' }); };
+    const out = ensureDaemonNodeOptions({ ...run, env: { ...launchd }, plistPath, execve, log: (l) => lines.push(l) });
+    assert.deepEqual(out, { plist: 'updated', process: 'exec-failed' });
+    assert.equal(readFileSync(plistPath, 'utf8'), current);
+    assert.ok(lines.some((l) => l.includes('ENOENT')), lines.join('\n'));
+  });
+
   test("a plist it can't read or write doesn't stop the daemon", () => {
     const r = recorder();
     const gone = ensureDaemonNodeOptions({ ...run, env: { ...launchd }, plistPath: plistAt(null), execve: r.execve, log: () => {} });

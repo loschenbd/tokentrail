@@ -203,6 +203,8 @@ describe('meter output', () => {
     assert.match(renderTable(audit), /\$2\.50/);
     const csv = renderCsv(audit).split('\n');
     assert.match(csv[0]!, /estimated/);
+    // The two cache-write columns overlap: a reader adding them would count 1-hour writes twice.
+    assert.match(csv[0]!, /cache_write_1h_tokens is the part of it .*not more on top/);
     assert.equal(csv.length, 3);
     assert.match(csv[2]!, /,claude_code,100,2\.5,/);
     assert.match(renderMarkdown(audit, new Date('2026-12-09T00:00:00Z')), /\| \$100\.00 \| \$2\.50 \|/);

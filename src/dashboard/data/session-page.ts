@@ -7,7 +7,7 @@ import type { RebuildCause } from '../../services/context-costs.js';
 import { bucketProject } from '../lib/project-bucket.js';
 import { eventsVisiblePredicate, hiddenFeatureKeys } from '../lib/hidden-projects.js';
 import type { SessionReceiptVM } from './receipt.js';
-import { rebuildsOf } from './session-trail.js';
+import { rebuildJudge, sessionCallTimes } from './session-trail.js';
 import { indexTurns, loadPrompts } from './session-turns.js';
 import { addToKinds, emptyKinds, kindRows, TOKEN_KINDS, type KindRow, type TokenKind } from './token-kinds.js';
 import { buildRailFindings, type RailFindings } from './today-rail.js';
@@ -160,41 +160,88 @@ export function buildSessionPage(
   whole: SessionReceiptVM,
   opts: { now?: Date; hidden?: string[]; muted?: string[] } = {}
 ): SessionPageVM | null {
+  // Both reads see one snapshot, so the walk meets the calls the times came from.
+  return db.transaction(() => sessionPage(db, whole, opts))();
+}
+
+function sessionPage(
+  db: DatabaseType.Database,
+  whole: SessionReceiptVM,
+  opts: { now?: Date; hidden?: string[]; muted?: string[] }
+): SessionPageVM | null {
   const id = whole.sessionId;
-  const rows = db
-    .prepare(
-      `SELECT id, timestamp, model, input_tokens, output_tokens, cache_write_tokens, cache_write_1h_tokens, cache_read_tokens,
-              speed, inference_geo, web_search_requests, refusal_category, iterations_json, estimated_cost_usd AS usd,
-              repo, branch, agent_id, agent_type, workflow_id
-         FROM usage_events WHERE session_id = ? ORDER BY timestamp, id`
-    )
-    .all(id) as Row[];
-  if (rows.length === 0) return null;
+  // The call times first: the turns are cut from them. Then the calls, walked
+  // one at a time: a long session is tens of thousands of them, and every
+  // figure here is a fold. An open walk stops the connection writing, so it
+  // opens in the loop below, which closes it.
+  const callMs = sessionCallTimes(db, id);
+  if (callMs.length === 0) return null;
   const session = db.prepare(`SELECT title, ai_title AS aiTitle FROM sessions WHERE session_id = ?`).get(id) as
     | { title: string | null; aiTitle: string | null }
     | undefined;
   const book = loadRateBook(db);
-  const callMs = rows.map((r) => Date.parse(r.timestamp));
-
-  // Where the cost went, call by call.
-  const kinds = emptyKinds();
-  const splits = rows.map((r) => addToKinds(kinds, r, r.usd, book));
-
-  // Rebuilds past each thread's first call; the lapsed ones followed a pause.
-  const rebuilds = rebuildsOf(rows).filter((b) => b.cause !== 'first');
-  const lapsedAt = new Map(rebuilds.filter((b) => b.cause === 'idle_short' || b.cause === 'idle_long').map((b) => [b.index, b.gapMs]));
-  const lapsedUsd = [...lapsedAt.keys()].reduce((a, i) => a + (splits[i]?.cacheWrite ?? 0), 0);
-
-  // Turns, the runs across them, and the commits and merges they led to.
   const prompts = loadPrompts(db, id);
-  const built = prompts.length > 0 ? buildTurns(db, id, rows, callMs, splits, prompts, rebuilds, lapsedAt) : null;
+  const turning = prompts.length > 0 ? turnBuilder(db, id, prompts, callMs) : null;
+
+  const kinds = emptyKinds();
+  const judge = rebuildJudge();
+  let calls = 0;
+  let firstAt = '';
+  let lastAt = '';
+  let rebuilds = 0;
+  let lapsed = 0;
+  let lapsedUsd = 0;
+  let usd = 0;
+  let input = 0;
+  let reads = 0;
+  const agentRuns = new Set<string>();
+  const byRepo = new Map<string, number>();
+  const byBranch = new Map<string, { repo: string; branch: string; usd: number }>();
+  const walk = db.prepare(
+    `SELECT id, timestamp, model, input_tokens, output_tokens, cache_write_tokens, cache_write_1h_tokens, cache_read_tokens,
+            speed, inference_geo, web_search_requests, refusal_category, iterations_json, estimated_cost_usd AS usd,
+            repo, branch, agent_id, agent_type, workflow_id
+       FROM usage_events WHERE session_id = ? ORDER BY timestamp, id`
+  );
+  for (const r of walk.iterate(id) as IterableIterator<Row>) {
+    const i = calls++;
+    if (i === 0) firstAt = r.timestamp;
+    lastAt = r.timestamp;
+    // Where the cost went, call by call.
+    const split = addToKinds(kinds, r, r.usd, book);
+    // Rebuilds past each thread's first call; the lapsed ones followed a pause.
+    const judged = judge(r);
+    const rebuilt = judged && judged.cause !== 'first' ? judged : null;
+    const lapsedGap = rebuilt && (rebuilt.cause === 'idle_short' || rebuilt.cause === 'idle_long') ? rebuilt.gapMs : undefined;
+    if (rebuilt) rebuilds++;
+    if (lapsedGap !== undefined) {
+      lapsed++;
+      lapsedUsd += split?.cacheWrite ?? 0;
+    }
+    // Turns, and the runs across them.
+    turning?.add(r, i, split, rebuilt, lapsedGap);
+    usd += r.usd;
+    input += r.input_tokens + r.cache_read_tokens + r.cache_write_tokens;
+    reads += r.cache_read_tokens;
+    if (r.agent_id) agentRuns.add(r.workflow_id ?? r.agent_id);
+    // Where it ran: the repo the most cost ran in names the project, and the
+    // branch the most ran on is its track.
+    if (r.repo) byRepo.set(r.repo, (byRepo.get(r.repo) ?? 0) + r.usd);
+    const branch = (r.branch ?? '').replace(/^origin\//, '');
+    if (r.repo && branch && branch !== 'HEAD') {
+      const key = `${r.repo}\u0000${branch}`;
+      const b = byBranch.get(key) ?? { repo: r.repo, branch, usd: 0 };
+      b.usd += r.usd;
+      byBranch.set(key, b);
+    }
+  }
+
+  // The commits and merges the turns led to.
+  const built = turning?.finish() ?? null;
   const turns = built?.turns ?? null;
   const merges = turns ? placeEvents(db, id, turns) : [];
 
   // Figures.
-  const usd = rows.reduce((a, r) => a + r.usd, 0);
-  const input = rows.reduce((a, r) => a + r.input_tokens + r.cache_read_tokens + r.cache_write_tokens, 0);
-  const reads = rows.reduce((a, r) => a + r.cache_read_tokens, 0);
   const times = [...callMs, ...prompts.map((p) => p.atMs)].sort((a, b) => a - b);
   let activeMs = 0;
   let pauses = 0;
@@ -203,25 +250,21 @@ export function buildSessionPage(
     if (d > PAUSE_MS) pauses++;
     else activeMs += d;
   }
-  const runs = new Set(rows.filter((r) => r.agent_id).map((r) => r.workflow_id ?? r.agent_id));
   const figures: SessionFigures = {
     usd: round2(usd),
-    calls: rows.length,
+    calls,
     rank: rankOf(db, id, usd, callMs[0]!, callMs[callMs.length - 1]!, opts),
     activeMs,
     spanMs: times[times.length - 1]! - times[0]!,
     pauses,
     turns: turns ? turns.filter((t) => t.n > 0).length : null,
-    agentRuns: runs.size,
+    agentRuns: agentRuns.size,
     cacheHit: input > 0 ? reads / input : null,
-    rebuilds: rebuilds.length,
-    lapsed: lapsedAt.size,
+    rebuilds,
+    lapsed,
     lapsedUsd: round2(lapsedUsd),
   };
 
-  // Where it ran: the repo the most cost ran in names the project.
-  const byRepo = new Map<string, number>();
-  for (const r of rows) if (r.repo) byRepo.set(r.repo, (byRepo.get(r.repo) ?? 0) + r.usd);
   const topRepo = [...byRepo].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   const counted = countedToward(whole);
   const project = counted ? bucketProject({ featureKey: counted.featureKey, featureName: counted.featureName, repo: topRepo }) : null;
@@ -233,15 +276,15 @@ export function buildSessionPage(
     head: {
       aiTitle: session?.aiTitle ?? null,
       prompt: first?.prompt ?? session?.title ?? null,
-      firstAt: rows[0]!.timestamp,
-      lastAt: rows[rows.length - 1]!.timestamp,
+      firstAt,
+      lastAt,
       projectKey: project?.projectKey ?? null,
       projectName: project?.projectName ?? null,
       featureKey: counted?.featureKey ?? null,
       featureName: counted?.featureName ?? null,
     },
     figures,
-    track: trackOf(db, id, rows),
+    track: trackOf(db, id, byBranch),
     turns,
     runs: built?.runs ?? [],
     merges,
@@ -251,16 +294,20 @@ export function buildSessionPage(
   };
 }
 
-function buildTurns(
+/**
+ * The turns, built one call at a time: `add` each call in time order with its
+ * cost split and whether it rebuilt (and lapsed), then `finish`. The prompts
+ * and agent briefs are read here, before the walk opens.
+ */
+function turnBuilder(
   db: DatabaseType.Database,
   sessionId: string,
-  rows: readonly Row[],
-  callMs: readonly number[],
-  splits: ReadonlyArray<Record<TokenKind, number> | null>,
   prompts: ReturnType<typeof loadPrompts>,
-  rebuilds: ReadonlyArray<{ index: number; cause: string; gapMs: number | null }>,
-  lapsedAt: ReadonlyMap<number, number | null>
-): { turns: SessionTurn[]; runs: TurnRun[] } {
+  callMs: readonly number[]
+): {
+  add(r: Row, i: number, split: Record<TokenKind, number> | null, rebuilt: { cause: string; gapMs: number | null } | null, lapsedGap: number | null | undefined): void;
+  finish(): { turns: SessionTurn[]; runs: TurnRun[] };
+} {
   const { spans, turnOfCall } = indexTurns(prompts, callMs);
   type Building = SessionTurn & { runs: Map<string, TurnAgent>; read: number; pos: number };
   const byN = new Map<number, Building>();
@@ -280,9 +327,15 @@ function buildTurns(
     (db.prepare(`SELECT agent_id AS id, COALESCE(description, skill) AS brief FROM agents WHERE session_id = ?`).all(sessionId) as Array<{ id: string; brief: string | null }>)
       .map((a) => [a.id, a.brief])
   );
-  const rebuildAt = new Map(rebuilds.map((b) => [b.index, b]));
-  rows.forEach((r, i) => {
-    const t = byN.get(turnOfCall[i]!)!;
+  const add = (
+    r: Row,
+    i: number,
+    split: Record<TokenKind, number> | null,
+    rebuilt: { cause: string; gapMs: number | null } | null,
+    lapsedGap: number | null | undefined
+  ): void => {
+    const t = byN.get(turnOfCall[i]!);
+    if (!t) return;
     t.calls++;
     t.usd += r.usd;
     t.tokensIn += r.input_tokens + r.cache_read_tokens + r.cache_write_tokens;
@@ -290,17 +343,15 @@ function buildTurns(
     t.read += r.cache_read_tokens;
     t.startMs = Math.min(t.startMs, callMs[i]!);
     t.endMs = Math.max(t.endMs, callMs[i]!);
-    const split = splits[i];
     if (split) for (const k of TOKEN_KINDS) t.kinds[k] += split[k];
     else t.unsplitUsd += r.usd;
-    const rebuilt = rebuildAt.get(i);
     if (rebuilt) {
       t.rebuilds++;
       t.rebuild ??= { cause: rebuilt.cause as RebuildCause, gapMs: rebuilt.gapMs, tokens: 0, usd: 0 };
       t.rebuild.tokens += r.cache_write_tokens;
       t.rebuild.usd += split?.cacheWrite ?? 0;
     }
-    if (lapsedAt.has(i) && t.lapsedGapMs === null) t.lapsedGapMs = lapsedAt.get(i) ?? null;
+    if (lapsedGap !== undefined && t.lapsedGapMs === null) t.lapsedGapMs = lapsedGap ?? null;
     if (r.agent_id) {
       const key = r.workflow_id ? `wf:${r.workflow_id}` : `ag:${r.agent_id}`;
       let run = t.runs.get(key);
@@ -319,8 +370,14 @@ function buildTurns(
       span.usd += r.usd;
       across.set(key, span);
     }
-  });
+  };
+  return { add, finish: () => finishTurns(byN, across) };
+}
 
+function finishTurns(
+  byN: Map<number, SessionTurn & { runs: Map<string, TurnAgent>; read: number; pos: number }>,
+  across: Map<string, { from: number; to: number; kind: string; calls: number; usd: number }>
+): { turns: SessionTurn[]; runs: TurnRun[] } {
   // In time order: the running total, and the idle time before each turn.
   let total = 0;
   let prevEnd: number | null = null;
@@ -410,17 +467,9 @@ function rankOf(
   return { place, of, when: now - lastMs < WEEK_MS ? 'this week' : 'that week' };
 }
 
-function trackOf(db: DatabaseType.Database, id: string, rows: readonly Row[]): SessionTrack | null {
+/** `byBranch`: the session's cost per repo and branch, from the walk of its calls. */
+function trackOf(db: DatabaseType.Database, id: string, byBranch: ReadonlyMap<string, { repo: string; branch: string; usd: number }>): SessionTrack | null {
   const config = getConfig();
-  const byBranch = new Map<string, { repo: string; branch: string; usd: number }>();
-  for (const r of rows) {
-    const branch = (r.branch ?? '').replace(/^origin\//, '');
-    if (!r.repo || !branch || branch === 'HEAD') continue;
-    const key = `${r.repo}\u0000${branch}`;
-    const b = byBranch.get(key) ?? { repo: r.repo, branch, usd: 0 };
-    b.usd += r.usd;
-    byBranch.set(key, b);
-  }
   const ranked = [...byBranch.values()].sort((a, b) => b.usd - a.usd);
   const feature = ranked.find((b) => isFeatureBranch(b.repo, b.branch, config)) ?? null;
   const mainline = feature ? null : (ranked[0]?.branch ?? null);

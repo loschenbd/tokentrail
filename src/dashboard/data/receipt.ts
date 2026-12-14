@@ -253,13 +253,19 @@ export function buildSessionReceipt(
   filter: ReceiptFilter = {},
   opts: { page?: number; transcripts?: TranscriptLocator } = {}
 ): SessionReceiptVM | null {
+  // The walk and the read of its page see one snapshot, so the page holds the calls the totals counted.
+  return db.transaction(() => sessionReceipt(db, sessionId, filter, opts))();
+}
+
+function sessionReceipt(
+  db: DatabaseType.Database,
+  sessionId: string,
+  filter: ReceiptFilter,
+  opts: { page?: number; transcripts?: TranscriptLocator }
+): SessionReceiptVM | null {
   const session = db
     .prepare(`SELECT title, project_dir AS dir, first_seen_at AS first, last_seen_at AS last FROM sessions WHERE session_id = ?`)
     .get(sessionId) as { title: string | null; dir: string | null; first: string | null; last: string | null } | undefined;
-  const rows = db
-    .prepare(`SELECT ${CALL_COLUMNS}, ${SIGNAL_COLUMNS} ${SIGNAL_JOINS} WHERE e.session_id = ? ORDER BY e.timestamp, e.id`)
-    .all(sessionId) as CallRow[];
-  if (!session && rows.length === 0) return null;
 
   const resolve = resolver();
   const book = loadRateBook(db);
@@ -270,14 +276,39 @@ export function buildSessionReceipt(
   const inProject = filter.projectKey ? projectBuckets(db, filter.projectKey, since) : null;
   const wantPr = filter.pr ? prKey(filter.pr.repo, filter.pr.number) : null;
   const locator = opts.transcripts ?? new TranscriptLocator();
-  const dir = session?.dir ?? rows.find((r) => r.project_dir)?.project_dir ?? null;
-  const turnOf = filter.turn !== undefined ? indexTurns(loadPrompts(db, sessionId), rows.map((r) => Date.parse(r.timestamp))).turnOfCall : null;
+  // One turn's calls: the turn of each call, in the walk's order.
+  const turnOf = filter.turn !== undefined
+    ? indexTurns(
+        loadPrompts(db, sessionId),
+        (db.prepare(`SELECT e.timestamp FROM usage_events e WHERE e.session_id = ? ORDER BY e.timestamp, e.id`).pluck().all(sessionId) as string[])
+          .map((t) => Date.parse(t))
+      ).turnOfCall
+    : null;
 
+  // The session's calls, walked one at a time: a long session is tens of
+  // thousands of them, and the receipt shows one page. The rest only add to
+  // its totals, so the walk keeps their ids and the page is read by id after.
+  // An open walk stops the connection writing, so it opens in the loop, which
+  // closes it.
+  const walk = db.prepare(`SELECT ${CALL_COLUMNS}, ${SIGNAL_COLUMNS} ${SIGNAL_JOINS} WHERE e.session_id = ? ORDER BY e.timestamp, e.id`);
   let sessionUsd = 0;
+  let sessionCalls = 0;
+  let firstAt: string | null = null;
+  let lastAt: string | null = null;
+  let firstDir: string | null = null;
   let filterFeatureName: string | null = null;
-  const shown: Array<{ row: CallRow; res: Resolved; bucket: string }> = [];
-  for (const [i, row] of rows.entries()) {
+  const shownIds: string[] = [];
+  const groups = new Map<string, AttributionGroup>();
+  const slices = new Map<string, ShippedSlice>();
+  // The shown calls per agent run, to count those whose transcript is gone.
+  const runs = new Map<string, { agentId: string | null; workflowId: string | null; calls: number }>();
+  let shownUsd = 0;
+  for (const row of walk.iterate(sessionId) as IterableIterator<CallRow>) {
+    const i = sessionCalls++;
     sessionUsd += row.estimated_cost_usd;
+    firstAt ??= row.timestamp;
+    lastAt = row.timestamp;
+    if (!firstDir && row.project_dir) firstDir = row.project_dir;
     if (turnOf && turnOf[i] !== filter.turn) continue;
     const res = resolve(row);
     if (filter.featureKey && res.key === filter.featureKey) filterFeatureName = res.name;
@@ -286,14 +317,7 @@ export function buildSessionReceipt(
     if (inProject && !inProject.has(`${row.local_date}\u0000${res.key}`)) continue;
     const bucket = bucketOf(Date.parse(row.timestamp));
     if (wantPr && bucket !== wantPr) continue;
-    shown.push({ row, res, bucket });
-  }
-
-  const groups = new Map<string, AttributionGroup>();
-  const slices = new Map<string, ShippedSlice>();
-  let shownUsd = 0;
-  let gone = 0;
-  for (const { row, res, bucket } of shown) {
+    shownIds.push(row.id);
     shownUsd += row.estimated_cost_usd;
     const gid = `${res.key}\u0000${res.step}\u0000${row.repo}\u0000${row.branch}\u0000${row.project_dir}`;
     let g = groups.get(gid);
@@ -308,16 +332,35 @@ export function buildSessionReceipt(
     s.usd += row.estimated_cost_usd;
     s.calls++;
     slices.set(bucket, s);
-    if (!locator.file({ sessionId, agentId: row.agent_id, workflowId: row.workflow_id, projectDir: dir })) gone++;
+    const runKey = `${row.agent_id ?? ''}\u0000${row.workflow_id ?? ''}`;
+    const run = runs.get(runKey) ?? { agentId: row.agent_id, workflowId: row.workflow_id, calls: 0 };
+    run.calls++;
+    runs.set(runKey, run);
   }
+  if (!session && sessionCalls === 0) return null;
 
-  const pageCount = Math.max(1, Math.ceil(shown.length / CALLS_PER_PAGE));
+  const dir = session?.dir ?? firstDir ?? null;
+  let gone = 0;
+  for (const r of runs.values()) if (!locator.file({ sessionId, agentId: r.agentId, workflowId: r.workflowId, projectDir: dir })) gone += r.calls;
+
+  const pageCount = Math.max(1, Math.ceil(shownIds.length / CALLS_PER_PAGE));
   const page = Math.min(Math.max(1, Math.floor(opts.page ?? 1)), pageCount);
-  const calls = shown
-    .slice((page - 1) * CALLS_PER_PAGE, page * CALLS_PER_PAGE)
-    .map(({ row, res, bucket }) =>
-      toCall(row, res, sliceOf(bucket, cut.assignment), book, locator.file({ sessionId, agentId: row.agent_id, workflowId: row.workflow_id, projectDir: dir }) !== null)
-    );
+  const pageIds = shownIds.slice((page - 1) * CALLS_PER_PAGE, page * CALLS_PER_PAGE);
+  const pageRows = pageIds.length
+    ? (db
+        .prepare(`SELECT ${CALL_COLUMNS}, ${SIGNAL_COLUMNS} ${SIGNAL_JOINS}
+                   WHERE e.session_id = ? AND e.id IN (SELECT value FROM json_each(?)) ORDER BY e.timestamp, e.id`)
+        .all(sessionId, JSON.stringify(pageIds)) as CallRow[])
+    : [];
+  const calls = pageRows.map((row) =>
+    toCall(
+      row,
+      resolve(row),
+      sliceOf(bucketOf(Date.parse(row.timestamp)), cut.assignment),
+      book,
+      locator.file({ sessionId, agentId: row.agent_id, workflowId: row.workflow_id, projectDir: dir }) !== null
+    )
+  );
 
   const text = filterText(db, filter, filterFeatureName);
   return {
@@ -325,13 +368,13 @@ export function buildSessionReceipt(
     title: session?.title ?? null,
     copilot: copilotSessionIds(db, [sessionId]).has(sessionId),
     folder: dir ? tildify(dir) : null,
-    firstSeen: session?.first ?? rows[0]?.timestamp ?? null,
-    lastSeen: session?.last ?? rows[rows.length - 1]?.timestamp ?? null,
+    firstSeen: session?.first ?? firstAt,
+    lastSeen: session?.last ?? lastAt,
     sessionUsd: round2(sessionUsd),
-    sessionCalls: rows.length,
+    sessionCalls,
     filter: text ? { text, query: filter } : null,
     shownUsd: round2(shownUsd),
-    shownCalls: shown.length,
+    shownCalls: shownIds.length,
     attribution: [...groups.values()].sort((a, b) => b.usd - a.usd).map((g) => ({ ...g, usd: round2(g.usd) })),
     shipped: [...slices.values()].sort((a, b) => b.usd - a.usd).map((s) => ({ ...s, usd: round2(s.usd) })),
     calls,

@@ -165,32 +165,52 @@ export type RebuildRow = Pick<Row, 'timestamp' | 'agent_id' | 'input_tokens' | '
  * main thread, or one subagent): `first` when there was none.
  */
 export function rebuildsOf(rows: readonly RebuildRow[]): Array<{ index: number; cause: TrailRebuild['cause']; gapMs: number | null }> {
+  const judge = rebuildJudge();
   const out: Array<{ index: number; cause: TrailRebuild['cause']; gapMs: number | null }> = [];
-  const prev = new Map<string, { timestamp: string; promptTokens: number }>();
   rows.forEach((r, i) => {
-    const thread = r.agent_id ?? '';
-    const promptTokens = r.input_tokens + r.cache_read_tokens + r.cache_write_tokens;
-    const before = prev.get(thread) ?? null;
-    prev.set(thread, { timestamp: r.timestamp, promptTokens });
-    if (promptTokens < REBUILD.minPromptTokens || r.cache_write_tokens < promptTokens * REBUILD.minWriteShare) return;
-    out.push({
-      index: i,
-      cause: before ? rebuildCause(before, { timestamp: r.timestamp, promptTokens }) : 'first',
-      gapMs: before ? Date.parse(r.timestamp) - Date.parse(before.timestamp) : null,
-    });
+    const rebuilt = judge(r);
+    if (rebuilt) out.push({ index: i, ...rebuilt });
   });
   return out;
 }
 
+/**
+ * `rebuildsOf` one call at a time, for a walk that keeps no rows: give it
+ * each call in time order, and it says whether that call rebuilt and why.
+ */
+export function rebuildJudge(): (r: RebuildRow) => { cause: TrailRebuild['cause']; gapMs: number | null } | null {
+  const prev = new Map<string, { timestamp: string; promptTokens: number }>();
+  return (r) => {
+    const thread = r.agent_id ?? '';
+    const promptTokens = r.input_tokens + r.cache_read_tokens + r.cache_write_tokens;
+    const before = prev.get(thread) ?? null;
+    prev.set(thread, { timestamp: r.timestamp, promptTokens });
+    if (promptTokens < REBUILD.minPromptTokens || r.cache_write_tokens < promptTokens * REBUILD.minWriteShare) return null;
+    return {
+      cause: before ? rebuildCause(before, { timestamp: r.timestamp, promptTokens }) : 'first',
+      gapMs: before ? Date.parse(r.timestamp) - Date.parse(before.timestamp) : null,
+    };
+  };
+}
+
+/** A session's call times in order, as the walk of its calls will meet them. */
+export function sessionCallTimes(db: DatabaseType.Database, sessionId: string): number[] {
+  return (db.prepare(`SELECT timestamp FROM usage_events WHERE session_id = ? ORDER BY timestamp, id`).pluck().all(sessionId) as string[]).map((t) =>
+    Date.parse(t)
+  );
+}
+
 export function buildSessionTrail(db: DatabaseType.Database, sessionId: string): SessionTrail | null {
-  const rows = db
-    .prepare(
-      `SELECT timestamp, estimated_cost_usd AS usd, agent_id, agent_type, workflow_id,
-              input_tokens, cache_read_tokens, cache_write_tokens
-         FROM usage_events WHERE session_id = ? ORDER BY timestamp, id`
-    )
-    .all(sessionId) as Row[];
-  if (rows.length === 0) return null;
+  // Both reads see one snapshot, so the walk meets the calls the times came from.
+  return db.transaction(() => sessionTrail(db, sessionId))();
+}
+
+function sessionTrail(db: DatabaseType.Database, sessionId: string): SessionTrail | null {
+  // The call times first, to lay out the time axis; then the calls, walked one
+  // at a time: a long session is tens of thousands of them. An open walk stops
+  // the connection writing, so it opens in the loop below, which closes it.
+  const callMs = sessionCallTimes(db, sessionId);
+  if (callMs.length === 0) return null;
 
   const commitRows = db
     .prepare(`SELECT commit_sha AS sha, subject, authored_at AS at FROM session_commits WHERE session_id = ? AND authored_at IS NOT NULL ORDER BY authored_at`)
@@ -201,7 +221,6 @@ export function buildSessionTrail(db: DatabaseType.Database, sessionId: string):
 
   // Commits and merges belong on the trail too: a merge days later becomes a
   // collapsed gap and a mark, not an empty chart.
-  const callMs = rows.map((r) => Date.parse(r.timestamp));
   const tl = compressTimeline([
     ...callMs,
     ...commitRows.map((c) => Date.parse(c.at)),
@@ -210,13 +229,29 @@ export function buildSessionTrail(db: DatabaseType.Database, sessionId: string):
   const rel = (ms: number) => ms - tl.start;
 
   // Bars: one per call, or one per minute for long sessions.
-  const mode: SessionTrail['mode'] = rows.length > PER_CALL_LIMIT ? 'minute' : 'call';
+  const mode: SessionTrail['mode'] = callMs.length > PER_CALL_LIMIT ? 'minute' : 'call';
   const points: TrailPoint[] = [];
   let usd = 0;
   let bucket: TrailPoint | null = null;
   let bucketKey = -1;
-  rows.forEach((r, i) => {
-    const ms = callMs[i]!;
+  // Cache rebuilds, judged per thread the way `tokentrail context` judges them.
+  const judge = rebuildJudge();
+  const rebuilds: TrailRebuild[] = [];
+  // Lanes: each subagent's run, and each Workflow run as one bar.
+  const runs = new Map<string, TrailRun & { workflow: string | null; agentIds: Set<string> }>();
+  let first = '';
+  let last = '';
+  let calls = 0;
+  const walk = db.prepare(
+    `SELECT timestamp, estimated_cost_usd AS usd, agent_id, agent_type, workflow_id,
+            input_tokens, cache_read_tokens, cache_write_tokens
+       FROM usage_events WHERE session_id = ? ORDER BY timestamp, id`
+  );
+  for (const r of walk.iterate(sessionId) as IterableIterator<Row>) {
+    const i = calls++;
+    if (i === 0) first = r.timestamp;
+    last = r.timestamp;
+    const ms = Date.parse(r.timestamp);
     usd += r.usd;
     const key = mode === 'minute' ? Math.floor(ms / MINUTE) : i;
     if (!bucket || key !== bucketKey) {
@@ -227,31 +262,26 @@ export function buildSessionTrail(db: DatabaseType.Database, sessionId: string):
     if (r.agent_id) bucket.agents += r.usd;
     else bucket.main += r.usd;
     bucket.calls++;
-  });
 
-  // Cache rebuilds, judged per thread the way `tokentrail context` judges them.
-  const rebuilds: TrailRebuild[] = rebuildsOf(rows).map(({ index: i, cause, gapMs }) => {
-    const r = rows[i]!;
-    return {
-      t: rel(callMs[i]!),
-      c: tl.toCompressed(callMs[i]!),
-      at: r.timestamp,
-      thread: r.agent_id ? (r.agent_type ?? 'subagent') : 'main thread',
-      cause,
-      gapMs,
-      tokens: r.cache_write_tokens,
-      usd: r.usd,
-      text: rebuildText(cause, gapMs, r.cache_write_tokens, r.usd),
-    };
-  });
+    const rebuilt = judge(r);
+    if (rebuilt) {
+      const { cause, gapMs } = rebuilt;
+      rebuilds.push({
+        t: rel(ms),
+        c: tl.toCompressed(ms),
+        at: r.timestamp,
+        thread: r.agent_id ? (r.agent_type ?? 'subagent') : 'main thread',
+        cause,
+        gapMs,
+        tokens: r.cache_write_tokens,
+        usd: r.usd,
+        text: rebuildText(cause, gapMs, r.cache_write_tokens, r.usd),
+      });
+    }
 
-  // Lanes: each subagent's run, and each Workflow run as one bar.
-  const runs = new Map<string, TrailRun & { workflow: string | null; agentIds: Set<string> }>();
-  rows.forEach((r, i) => {
-    if (!r.agent_id) return;
-    const key = r.workflow_id ? `wf:${r.workflow_id}` : `ag:${r.agent_id}`;
-    const ms = callMs[i]!;
-    let run = runs.get(key);
+    if (!r.agent_id) continue;
+    const runKey = r.workflow_id ? `wf:${r.workflow_id}` : `ag:${r.agent_id}`;
+    let run = runs.get(runKey);
     if (!run) {
       run = {
         id: r.workflow_id ?? r.agent_id,
@@ -259,14 +289,14 @@ export function buildSessionTrail(db: DatabaseType.Database, sessionId: string):
         t0: rel(ms), t1: rel(ms), c0: tl.toCompressed(ms), c1: tl.toCompressed(ms),
         calls: 0, usd: 0, workflow: r.workflow_id, agentIds: new Set(),
       };
-      runs.set(key, run);
+      runs.set(runKey, run);
     }
     run.t1 = rel(ms);
     run.c1 = tl.toCompressed(ms);
     run.calls++;
     run.usd += r.usd;
     run.agentIds.add(r.agent_id);
-  });
+  }
   const strip = ({ workflow: _w, agentIds: _a, ...run }: TrailRun & { workflow: string | null; agentIds: Set<string> }): TrailRun => run;
   const allRuns = [...runs.values()];
 
@@ -274,11 +304,11 @@ export function buildSessionTrail(db: DatabaseType.Database, sessionId: string):
   return {
     sessionId,
     mode,
-    calls: rows.length,
+    calls,
     usd,
     start: tl.start,
-    first: rows[0]!.timestamp,
-    last: rows[rows.length - 1]!.timestamp,
+    first,
+    last,
     gaps: tl.gaps,
     knots: tl.knots,
     points,

@@ -230,6 +230,18 @@ export function forecastCycle(
   };
 }
 
+/**
+ * Where this calendar month is heading, as Spend's masthead forecasts it (null
+ * on thin history), and the ledger's first day (null for an empty ledger): for
+ * Today's month figure.
+ */
+export function monthOutlook(db: DatabaseType.Database, o: { now: Date; hidden?: string[] }): { forecast: MonthForecast | null; firstDate: string | null } {
+  const read = reader({ db, rollupTable: 'feature_rollups', hidden: o.hidden ?? [] });
+  const today = localYmd(o.now);
+  const firstDate = read.firstDate();
+  return { forecast: forecastMonth(read.daily(addDays(today, -FORECAST_WEEKS * 7), today), today, firstDate), firstDate };
+}
+
 // --- The masthead ----------------------------------------------------------------
 
 export type SpendHeadVM = {

@@ -5,7 +5,8 @@ import type { PrCost, RailFindings } from '../data/today-rail.js';
 import type { BuiltTab, WhatItBuilt } from '../data/what-it-built.js';
 import { escapeHtml } from './shell.js';
 import { receiptLink, sessionReceiptHref } from './receipt.js';
-import { renderFigures, renderMasthead, renderTrailCard, type DeckTop } from './today-head.js';
+import { renderFigures, renderMasthead, renderTrailCard, type DeckTop, type Stall } from './today-head.js';
+import { renderLedgerEmpty } from './ledger-empty.js';
 import { renderRailFindings, renderShippedToday } from './today-rail.js';
 import { renderWhatItBuilt } from './what-it-built.js';
 import { tipAttr, type ChartTip } from '../ui/chart-tip.js';
@@ -24,6 +25,8 @@ export type TodayHead = {
   now: Date;
   built: { built: WhatItBuilt; by: BuiltTab };
   rail: TodayRail;
+  /** Set when the trail's capture has stalled. */
+  stall?: Stall | null;
 };
 
 /** Today's biggest project, and its biggest feature when that has a real name. */
@@ -37,20 +40,28 @@ export function deckTop(vm: TodayVM): DeckTop | null {
 }
 
 export function renderToday(vm: TodayVM, head: TodayHead): string {
-  if (isEmpty(vm)) return renderEmptyState();
-  return `
-${renderMasthead(head.trail, head.now, deckTop(vm))}
-${renderFigures(head.trail, head.figures, head.now)}
-<div class="layout today-layout">
-  <section class="main-col">
-    ${renderTrailCard(head.trail, renderHourBars(vm.hourly))}
+  const quiet = isEmpty(vm);
+  // Four ways to have nothing to show, each said as itself: an empty ledger
+  // gets the onboarding (as Spend does); a quiet day keeps the figures and
+  // says so; a stalled capture says so above the headline (renderMasthead);
+  // and a dashboard that doesn't answer gets the service worker's last Today.
+  if (quiet && head.figures.firstDate === null) return renderLedgerEmpty();
+  const main = quiet
+    ? renderQuietDay()
+    : `${renderTrailCard(head.trail, renderHourBars(vm.hourly))}
 
     ${renderWhatItBuilt({ ...head.built, colors: vm.projectColors, prs: vm.shipped.knowledge?.prs ?? null })}
 
     <div class="card">
       <div class="label">Sessions today · ${vm.sessions.length}</div>
       ${renderSessions(vm.sessions)}
-    </div>
+    </div>`;
+  return `
+${renderMasthead(head.trail, head.now, deckTop(vm), head.stall ?? null)}
+${renderFigures(head.trail, head.figures, head.now)}
+<div class="layout today-layout">
+  <section class="main-col">
+    ${main}
   </section>
 
   <aside class="side-col">
@@ -143,14 +154,10 @@ function isEmpty(vm: TodayVM): boolean {
   return vm.todayUsd === 0 && vm.sessionsToday === 0 && vm.topProjects.length === 0;
 }
 
-function renderEmptyState(): string {
-  return `
-<div class="single-col">
-<div class="card empty-state">
-  <div class="hero">No trail today yet</div>
-  <p>Nothing's been logged for today's date. Run a Claude Code session and
-     refresh, or check <a href="/spend">Spend</a> for the longer trail.</p>
-</div>
-</div>
-  `;
+/** A day with nothing spent yet, in a ledger that has days before it. */
+function renderQuietDay(): string {
+  return `<div class="card quiet-day">
+      <div class="label">Today's trail</div>
+      <p>No Claude Code calls yet today. The trail starts with the first one; <a href="/spend">Spend</a> has the days before.</p>
+    </div>`;
 }

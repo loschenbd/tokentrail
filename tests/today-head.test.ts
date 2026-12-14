@@ -88,6 +88,12 @@ describe('the masthead sentence', () => {
     const m = String(renderMasthead(trail(), NOW));
     assert.match(m, /<p class="meta">Thursday 10 December, 14:30 <span class="est">estimated at list prices<\/span><\/p>/);
     assert.match(m, /<h1>\$120 so far today, on pace for about \$180 by midnight\.<\/h1>/);
+    assert.doesNotMatch(m, /stall-note/);
+  });
+
+  test('a stalled capture is said before the headline it qualifies', () => {
+    const m = String(renderMasthead(trail(), NOW, null, { detail: 'No transcript has been read since 09:05.' }));
+    assert.match(m, /<div class="mast">\s*<p class="stall-note" role="status">Capture has stalled, so today may be missing recent work\. No transcript has been read since 09:05\.<\/p><p class="meta">/);
   });
 });
 
@@ -117,7 +123,28 @@ describe('the figures', () => {
     }), NOW));
     assert.match(f, /<b class="num">\$497<small> of \$600<\/small><\/b><div class="gauge-chart"[^>]*><div class="gauge hot" style="--p:82\.8%;--pace:32%;--f:100%"/);
     // Rounded like Spend's forecast, so the two pages name the same figure.
-    assert.match(f, /<i><\/i><s><\/s><u><\/u><\/div><\/div><em>heading for about \$940, likely \$790–1,100<\/em>/);
+    assert.match(f, /<i><\/i><s><\/s><u><\/u><\/div><\/div><em>heading for about \$940 by 31 Dec, likely \$790–1,100<\/em>/);
+  });
+
+  test('without a budget, the month still forecasts, dated, or says why it can’t', () => {
+    const month = (forecast: TodayFigures['month']['forecast']) => String(renderFigures(trail(), figures({
+      month: { label: 'December', usd: 900, budget: null, lastMonth: { label: 'November', usd: 1000 }, forecast },
+    }), NOW));
+    assert.match(month({ usd: 1404, lowUsd: 1210, highUsd: 1600, ends: '2026-12-31' }),
+      /on November by the 10th<\/em><em>heading for about \$1,400 by 31 Dec, likely \$1,200–1,600<\/em><\/div>/);
+    assert.match(month(null), /on November by the 10th<\/em><em>not enough history yet to forecast<\/em><\/div>/);
+  });
+
+  test('each figure shown says what it counts, folded under the row', () => {
+    const defs = (f: TodayFigures) => [...String(renderFigures(trail(), f, NOW)).matchAll(/<dt>([^<]+)<\/dt>/g)].map((m) => m[1]);
+    assert.deepEqual(defs(figures()), ['Today', 'This week', 'December']);
+    const g = { pct: 40, pace: 50, forecast: null };
+    assert.deepEqual(defs(figures({ weekly: { gauge: g, resetsAt: null, stale: false, fetchedAt: null }, session: { gauge: g, resetsAt: null } })),
+      ['Today', 'This week', 'Weekly limit', '5-hour window', 'December']);
+    const f = String(renderFigures(trail(), figures(), NOW));
+    assert.match(f, /<\/section>\n<details class="fig-defs"><summary>What these figures count<\/summary><dl>/);
+    assert.match(f, /“Usual by now” is the middle half of the last 8 Thursdays at the same hour\./);
+    assert.match(f, /<dd>This calendar month so far, against November up to the same day\. The forecast adds a usual day for each day left/);
   });
 
   test('a budget without enough history to forecast says so', () => {

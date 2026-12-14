@@ -47,7 +47,8 @@ describe('buildTodayFigures', () => {
     seed(db, local(10, 10, 15), 7);   // November 10th, after 14:30: not counted
     seed(db, local(10, 20, 9), 500);
     const f = buildTodayFigures(db, { now: NOW });
-    assert.deepEqual(f.month, { label: 'December', usd: 30, budget: null, lastMonth: { label: 'November', usd: 20 } });
+    // No rollup history behind it, so no forecast.
+    assert.deepEqual(f.month, { label: 'December', usd: 30, budget: null, lastMonth: { label: 'November', usd: 20 }, forecast: null });
   });
 
   test('with a budget: its own cycle and spend, a steady pace, and the forecast', () => {

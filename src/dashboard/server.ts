@@ -509,6 +509,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         findings: buildRailFindings(db, { hidden, now, muted: mutedAnomalyKinds() }),
         costs: prCosts(db, vm.shipped.merged ?? []),
       },
+      stall: health()?.issues?.find((i) => i.id === 'capture-stalled') ?? null,
     };
     reply.type('text/html; charset=utf-8');
     return shell(

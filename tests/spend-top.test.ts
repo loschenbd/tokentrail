@@ -595,7 +595,10 @@ describe('GET /spend', () => {
   test('Today, the menu bar and Spend name one forecast for the month, hidden projects in', async () => {
     const budget = buildBudget(db, { budgetUsd: 600, cycleStartDay: 1 })!;
     assert.ok(budget.projectionReliable, 'the demo has eight weeks of history');
-    const said = `heading for about ${near(budget.projectedUsd)}, likely ${nearRange(budget.projectedLowUsd!, budget.projectedHighUsd!)}`;
+    // Dated to the cycle's last day: with a cycle from the 1st, the month's.
+    const now = new Date();
+    const by = new Date(now.getFullYear(), now.getMonth() + 1, 0).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const said = `heading for about ${near(budget.projectedUsd)} by ${by}, likely ${nearRange(budget.projectedLowUsd!, budget.projectedHighUsd!)}`;
     assert.ok((await get('/')).includes(said), `Today: ${said}`);
     // The menu bar draws its budget bar from /api/today.
     const api = JSON.parse(await get('/api/today')) as { budget: { projectedUsd: number; projectedLowUsd: number; projectedHighUsd: number } };

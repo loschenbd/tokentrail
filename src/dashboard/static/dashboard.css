@@ -991,6 +991,21 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 .fig em { display: block; font-style: normal; font-size: var(--size-caption); line-height: 18px; color: var(--color-ink-muted); }
 .fig em .up { color: var(--color-warm-deep); }
 .fig em .ok, .fig em .down { color: var(--color-sage-ink); }
+/* What each figure counts, folded under the row; the summary is a full tap target. */
+.fig-defs { margin: calc(-1 * var(--space-m)) 0 var(--space-l); font-size: var(--size-caption); line-height: 18px; color: var(--color-ink-muted); }
+.fig-defs summary { cursor: pointer; width: max-content; padding: 13px 0; }
+.fig-defs dl { display: grid; grid-template-columns: max-content minmax(0, 72ch); gap: 6px 16px; margin: 0 0 4px; }
+.fig-defs dt { color: var(--color-ink); }
+.fig-defs dd { margin: 0; }
+@media (max-width: 700px) { .fig-defs dl { grid-template-columns: minmax(0, 1fr); gap: 2px; } .fig-defs dd { margin-bottom: 8px; } }
+/* Today when capture has stalled: said before the headline it qualifies. */
+.stall-note {
+  max-width: 820px; margin: 0 0 12px; padding: 10px 14px; border-radius: 3px;
+  background: var(--color-card-bg); border: 1px solid var(--color-warn-ink); color: var(--color-warn-ink);
+  font-size: var(--size-small);
+}
+.quiet-day p { margin: 6px 0 0; }
+.quiet-day a { color: var(--color-sage-ink); }
 /* Squeeze: five tiles don't fit abreast at its narrow end, and auto-fit would
    leave the fifth alone under four. Three columns instead, through the whole
    band so pages change shape together: three over two. The tile that starts

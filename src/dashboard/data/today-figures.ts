@@ -2,6 +2,7 @@ import type DatabaseType from 'better-sqlite3';
 import { eventsVisiblePredicate, hiddenFeatureKeys } from '../lib/hidden-projects.js';
 import type { BudgetReport, BudgetStatus } from './budget.js';
 import type { ClaudeLimits, LimitWindow } from '../../services/claude-limits.js';
+import { localYmd, monthOutlook } from './spend.js';
 
 // The figures under Today's masthead. Each one carries its comparison, so no
 // number stands alone: this week against last week by the same moment, the
@@ -27,7 +28,11 @@ export type TodayFigures = {
     /** `forecast` is the budget's: Spend's forecast for the month, hidden projects counted; null without enough history. resetsOn: the day the next cycle starts, YYYY-MM-DD. */
     budget: { usd: number; forecast: { usd: number; lowUsd: number; highUsd: number } | null; resetsOn: string; gauge: Gauge } | null;
     lastMonth: { label: string; usd: number } | null;
+    /** Without a budget: where the calendar month is heading (Spend's forecast), null on thin history. ends: its last day, YYYY-MM-DD. */
+    forecast?: { usd: number; lowUsd: number; highUsd: number; ends: string } | null;
   };
+  /** The ledger's first day: null when it holds nothing yet. */
+  firstDate?: string | null;
   weekly: { gauge: Gauge; resetsAt: string | null; stale: boolean; fetchedAt: string | null } | null;
   session: { gauge: Gauge; resetsAt: string | null } | null;
 };
@@ -57,6 +62,7 @@ export function buildTodayFigures(
 
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const monthLabel = now.toLocaleDateString('en-US', { month: 'long' });
+  const outlook = monthOutlook(db, { now, hidden });
   const b = opts.budget ?? null;
   let month: TodayFigures['month'];
   if (b && b.budgetUsd > 0) {
@@ -76,6 +82,9 @@ export function buildTodayFigures(
       usd: sum(monthStart, now),
       budget: null,
       lastMonth: { label: prevStart.toLocaleDateString('en-US', { month: 'long' }), usd: sum(prevStart, sameMoment) },
+      forecast: outlook.forecast
+        ? { usd: outlook.forecast.usd, lowUsd: outlook.forecast.lowUsd, highUsd: outlook.forecast.highUsd, ends: localYmd(new Date(now.getFullYear(), now.getMonth() + 1, 0)) }
+        : null,
     };
   }
 
@@ -85,7 +94,7 @@ export function buildTodayFigures(
     : null;
   const session = limits?.session ? { gauge: limitGauge(limits.session, WINDOW_MS.session, now), resetsAt: limits.session.resetsAt } : null;
 
-  return { week, month, weekly, session };
+  return { week, month, weekly, session, firstDate: outlook.firstDate };
 }
 
 /** A budget (overall or one source's) as a gauge: spend so far, a steady pace through the cycle, and the forecast. */

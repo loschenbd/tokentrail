@@ -30,12 +30,11 @@ export type InitOptions = {
 };
 
 export const DAEMON_LABEL = 'com.tokentrail.daemon';
-const DAEMON_PLIST_PATH = join(
-  homedir(),
-  'Library',
-  'LaunchAgents',
-  `${DAEMON_LABEL}.plist`
-);
+/** Where `tokentrail init` writes this account's daemon plist. */
+export function daemonPlistPath(home: string = homedir()): string {
+  return join(home, 'Library', 'LaunchAgents', `${DAEMON_LABEL}.plist`);
+}
+const DAEMON_PLIST_PATH = daemonPlistPath();
 const DAEMON_LOG_PATH = join(homedir(), 'Library', 'Logs', 'tokentrail-daemon.log');
 export const APP_NAME = 'Tokentrail.app';
 const APP_DEST_DIR = join(homedir(), 'Applications');

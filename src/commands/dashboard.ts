@@ -8,6 +8,7 @@ import { withLimitAlerts } from '../services/limit-alerts.js';
 import { readSettings } from '../lib/settings.js';
 import { getDb } from '../db/db.js';
 import { followInstalledVersion, isLaunchdDaemon, runningVersion } from './self-update.js';
+import { ensureDaemonNodeOptions } from './daemon-options.js';
 import {
   TOKEN_QUERY,
   currentUid,
@@ -34,6 +35,9 @@ export function pickOpenPath(status: SetupStatus): '/' | '/welcome' {
 }
 
 export async function runDashboard(opts: DashboardOptions): Promise<void> {
+  // First: a launchd daemon started from an older plist runs itself again
+  // here, in place, with the V8 options it should have (daemon-options.ts).
+  ensureDaemonNodeOptions();
   const authToken = ensureDaemonToken();
   const limits = claudeLimitsMonitor();
   limits.start();

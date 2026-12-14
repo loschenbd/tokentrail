@@ -74,7 +74,9 @@ function seedFinding(db: DatabaseType.Database, o: Seed): number {
     iso(o.firstSeenDaysAgo ?? 30),
     iso(0),
     o.dismissed ? iso(1) : null,
-    o.snoozed ? iso(-3) : null,
+    // The snooze check reads SQLite's clock, not NOW, so a snooze dated from
+    // NOW runs out on the real calendar (NOW + 3 days did, on 2026-12-14).
+    o.snoozed ? '2999-01-01T00:00:00Z' : null,
     o.resolved ? iso(0) : null,
   );
   return Number(info.lastInsertRowid);

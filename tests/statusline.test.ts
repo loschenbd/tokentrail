@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { runMigrations } from '../src/db/migrations.js';
 import {
   cacheLeft,
+  clip,
   columnsOf,
   daemonBody,
   formatStatusline,
@@ -159,6 +160,46 @@ describe('formatStatusline', () => {
     const tight = formatStatusline(input, d, { ...plain, columns: 50 });
     assert.equal(tight.includes('Trail maps'), false);
     assert.equal(tight.includes('cache'), false);
+  });
+
+  test('columns are counted as a terminal draws them: wide scripts and emoji two, accents none', () => {
+    assert.equal(columnsOf('Trail maps'), 10);
+    assert.equal(columnsOf('路线图'), 6); // CJK ideographs
+    assert.equal(columnsOf('トレイル'), 8); // Katakana
+    assert.equal(columnsOf('지도'), 4); // Hangul
+    assert.equal(columnsOf('ＡＢ'), 4); // fullwidth Latin
+    assert.equal(columnsOf('🗺️'), 2); // a map with the emoji selector
+    assert.equal(columnsOf('👩‍💻'), 2); // a ZWJ sequence draws as one
+    assert.equal(columnsOf('🇯🇵'), 2); // a flag is two regional letters
+    assert.equal(columnsOf('Café'), 4); // e and a combining acute
+    assert.equal(columnsOf('\x1b[31mwk 41%\x1b[0m'), 6); // colour codes take none
+    assert.equal(columnsOf('⚠ x'), 4);
+  });
+
+  test('a cut name keeps whole characters and fits its width, at every width', () => {
+    const seg = (s: string) => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(s)].map((x) => x.segment);
+    for (const name of ['👩‍💻👨‍👩‍👧🏳️‍🌈 teams', '🇯🇵🇬🇧🇺🇸🇩🇪', 'résumé café', '路线图トレイル지도']) {
+      const whole = seg(name);
+      for (let max = 2; max <= 24; max++) {
+        const cut = clip(name, max);
+        assert.ok(columnsOf(cut) <= max, `${max}: "${cut}" is ${columnsOf(cut)} wide`);
+        const kept = seg(cut);
+        if (kept.at(-1) === '…') kept.pop();
+        assert.deepEqual(kept, whole.slice(0, kept.length), `${max}: "${cut}" ends inside a character of "${name}"`);
+      }
+    }
+  });
+
+  test('a branch or feature named in a wide script or with emoji still leaves the spare columns', () => {
+    const input = parseStatuslineInput(stdin());
+    const names = ['路线图与トレイルの地図を全部まとめる機能', 'trail 🗺️ maps 👩‍💻 for 🇯🇵 teams 🚀🚀🚀🚀', 'Café crème résumé déjà vu'];
+    for (const name of names) {
+      const d = data({ feature: { key: 'f', name }, alert: { kind: 'run_out', title: `${name} runs out` } });
+      for (let columns = 200; columns >= 10; columns -= 3) {
+        const line = formatStatusline(input, d, { ...plain, columns });
+        assert.ok(columnsOf(line) <= Math.max(20, columns - 6), `${columns}: ${line} (${columnsOf(line)})`);
+      }
+    }
   });
 
   test('a lapsed cache says so, as Running now does, with the rebuild price', () => {

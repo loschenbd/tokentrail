@@ -143,7 +143,7 @@ export function buildToday(
   // Built on the filter the Worth a look page uses (not dismissed, snoozed,
   // settled or on a hidden project), narrowed to what is current, so the
   // menubar can't count something the dashboard doesn't list.
-  const shownAnomalies = currentAnomalyPredicate(hiddenKeys, opts.muted ?? []);
+  const shownAnomalies = currentAnomalyPredicate(hiddenKeys, opts.muted ?? [], new Date());
 
   const anomalyCount = (db
     .prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE ${shownAnomalies}`)

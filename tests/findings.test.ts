@@ -188,7 +188,7 @@ describe('persistAnomalies: the lifecycle', () => {
     persist([det()], 0);
     persist([], 1);
     assert.equal(rows()[0]!.resolved_at, t(1).toISOString());
-    assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE ${shownAnomalyPredicate([])}`).get() as { n: number }).n, 0);
+    assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE ${shownAnomalyPredicate([], { now: t(1) })}`).get() as { n: number }).n, 0);
     persist([det()], 2);
     const r = rows()[0]!;
     assert.equal(r.resolved_at, null);
@@ -258,7 +258,7 @@ describe('what reaches the menu bar', () => {
     db.prepare(`INSERT INTO anomalies (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...vals);
   };
   const counted = (muted: string[] = []) =>
-    (db.prepare(`SELECT reason FROM anomalies WHERE ${currentAnomalyPredicate([], muted)} ORDER BY reason`).all() as Array<{ reason: string }>).map((r) => r.reason);
+    (db.prepare(`SELECT reason FROM anomalies WHERE ${currentAnomalyPredicate([], muted, new Date())} ORDER BY reason`).all() as Array<{ reason: string }>).map((r) => r.reason);
 
   test('only recent, medium-or-higher, unmuted findings count; the page still lists the rest', () => {
     seed('spike_day', today(), 'high');
@@ -281,5 +281,21 @@ describe('what reaches the menu bar', () => {
     assert.equal(page.dismissedCount, 1);
     const all = buildWorthALook(db, { showDismissed: true });
     assert.equal(all.items.find((i) => i.kind === 'spike_day')!.snoozedUntil, '2999-01-01T00:00:00Z');
+  });
+
+  test("a snooze and the current window follow the caller's clock, not SQLite's", () => {
+    // Fixed dates, away from the real one: SQL that read its own clock would
+    // let the snooze run out early, or keep a finding current too long.
+    seed('spike_day', '2026-12-14', 'high', { snoozed_until: '2026-12-14T15:00:00Z' });
+    const countedAt = (now: Date) =>
+      (db.prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE ${currentAnomalyPredicate([], [], now)}`).get() as { n: number }).n;
+    const before = new Date('2026-12-14T14:59:59Z');
+    const after = new Date('2026-12-14T15:00:00Z');
+    assert.equal(countedAt(before), 0, 'snoozed until 15:00');
+    assert.equal(buildWorthALook(db, { showDismissed: false, now: before }).dismissedCount, 1);
+    assert.equal(countedAt(after), 1, 'the snooze ran out at 15:00');
+    assert.deepEqual(buildWorthALook(db, { showDismissed: false, now: after }).items.map((i) => i.kind), ['spike_day']);
+    // Eight days on, it's no longer current, so the menu bar leaves it out.
+    assert.equal(countedAt(new Date('2026-12-22T15:00:00Z')), 0, 'older than the current window');
   });
 });

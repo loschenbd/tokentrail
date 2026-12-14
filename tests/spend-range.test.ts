@@ -366,9 +366,12 @@ describe('a range on the demo ledger', () => {
         const h = buildSpendHead(db, { window, now, rollupTable, scope });
         const b = buildSpendBreakdown(db, { window, from: r.from, to: r.to, scope, rollupTable, now }).built!;
         const what = `${scope} ${r.from}…${r.to}`;
-        assert.ok(Math.abs(b.totalUsd - h.totalUsd) <= 0.02, `${what}: breakdown ${b.totalUsd} vs masthead ${h.totalUsd}`);
+        const daily = db.prepare(`SELECT SUM(total_cost_usd) AS usd, COUNT(*) AS rows FROM ${rollupTable} WHERE date >= ? AND date <= ?`).get(r.from, r.to) as { usd: number | null; rows: number };
+        // The masthead adds the rollup's rows, each rounded to the cent; the
+        // breakdown adds the calls, then rounds once. They can part by half a
+        // cent a row, and half a cent more for the breakdown's own rounding.
+        const bound = (daily.rows + 1) * 0.005 + 1e-9;        assert.ok(Math.abs(b.totalUsd - h.totalUsd) <= bound, `${what}: breakdown ${b.totalUsd} vs masthead ${h.totalUsd}, over ${daily.rows} rows`);
         for (const p of b.projects) assert.ok(Object.keys(p.byDay).every((d) => d >= r.from && d <= r.to), `${what}: ${p.name} spends inside the range`);
-        const daily = db.prepare(`SELECT SUM(total_cost_usd) AS usd FROM ${rollupTable} WHERE date >= ? AND date <= ?`).get(r.from, r.to) as { usd: number | null };
         assert.ok(Math.abs((daily.usd ?? 0) - h.totalUsd) <= 0.02, `${what}: the masthead is the rollup's days ${daily.usd} vs ${h.totalUsd}`);
       }
     }

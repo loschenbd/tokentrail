@@ -214,6 +214,37 @@ describe('runIngest pricing completeness', () => {
     assert.deepEqual(summary.unrecognisedModels, [{ model: 'claude-opus-6', events: 1, pricedAs: 'Claude Opus 5.5' }]);
   });
 
+  test('reports cache writes in a bucket the rate card has no price for, priced at the 5-minute rate', async () => {
+    const write = (id: string, cacheCreation: Record<string, number>, total: number) =>
+      assistant({ id, usage: { cache_creation_input_tokens: total, cache_creation: cacheCreation } });
+    writeFileSync(
+      join(project, 'sess-1.jsonl'),
+      write('msg_known', { ephemeral_5m_input_tokens: M, ephemeral_1h_input_tokens: M }, 2 * M) +
+        write('msg_24h', { ephemeral_5m_input_tokens: 0, ephemeral_24h_input_tokens: M }, M) +
+        write('msg_24h_b', { ephemeral_24h_input_tokens: 2 * M }, 2 * M) +
+        // A refusal fallback's attempts carry their own buckets.
+        assistant({
+          id: 'msg_iter',
+          output: 1,
+          usage: {
+            iterations: [
+              { type: 'message', model: 'claude-opus-5-5', cache_creation_input_tokens: M, cache_creation: { ephemeral_24h_input_tokens: M } },
+              { type: 'fallback', model: 'claude-sonnet-5-5', output_tokens: 1 },
+            ],
+          },
+        })
+    );
+    const summary = await runIngest();
+    assert.deepEqual(summary.unpricedCacheBuckets, [{ bucket: 'ephemeral_24h_input_tokens', events: 3, tokens: 4 * M }]);
+    // Opus 5.5 writes $5 a million at 5 minutes, $8 at an hour.
+    assert.equal(cost('msg_known'), 13);
+    assert.equal(cost('msg_24h'), 5);
+
+    // Only new events are reported: a second pass over the same lines says nothing.
+    writeFileSync(join(project, 'sess-1.jsonl'), write('msg_24h', { ephemeral_24h_input_tokens: M }, M), { flag: 'a' });
+    assert.deepEqual((await runIngest()).unpricedCacheBuckets, []);
+  });
+
   test('a stored rate reprices history at the next reprice', async () => {
     writeFileSync(join(project, 'sess-1.jsonl'), assistant({ id: 'msg_new', model: 'claude-opus-6', output: M }));
     await runIngest();

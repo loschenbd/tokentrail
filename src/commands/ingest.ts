@@ -29,6 +29,9 @@ export type IngestSummary = {
   // Models among the new events that the rate card has no exact entry for,
   // so they were priced as their family's newest model (or as Sonnet).
   unrecognisedModels: Array<{ model: string; events: number; pricedAs: string }>;
+  // Cache writes among the new events in a bucket the rate card has no rate
+  // for (a TTL other than 5 minutes or an hour), priced at the 5-minute rate.
+  unpricedCacheBuckets: Array<{ bucket: string; events: number; tokens: number }>;
 };
 
 // Bump to force a full re-read of files whose (size, mtime) watermark is
@@ -109,6 +112,7 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       workUnitsInserted: 0,
       workUnitsUpdated: 0,
       unrecognisedModels: [],
+      unpricedCacheBuckets: [],
     };
   }
 
@@ -207,6 +211,9 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
   const book = loadRateBook(db);
   const repriceRow = rowRepricer(db, book);
   const unrecognised = new Map<string, { events: number; pricedAs: string }>();
+  // Per event in the current batch, then per bucket over the new events.
+  const unpricedByEvent = new Map<string, Record<string, number>>();
+  const unpriced = new Map<string, { events: number; tokens: number }>();
 
   // Backfill project_dir on existing rows. We overwrite previous values too
   // because the fs-aware decoder gives better paths than older naive
@@ -248,6 +255,12 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
           u.events++;
           unrecognised.set(row.model as string, u);
         }
+        for (const [bucket, tokens] of Object.entries(unpricedByEvent.get(row.id as string) ?? {})) {
+          const u = unpriced.get(bucket) ?? { events: 0, tokens: 0 };
+          u.events++;
+          u.tokens += tokens;
+          unpriced.set(bucket, u);
+        }
       } else {
         const filled = backfillPricing.run({
           id: row.id,
@@ -285,6 +298,7 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
         }
       }
       sessions.add(row.session_id as string);
+      unpricedByEvent.delete(row.id as string);
     }
     if (batchRepriced > 0) {
       repriced += batchRepriced;
@@ -333,6 +347,7 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
       book
     );
 
+    if (event.unpricedCacheBuckets) unpricedByEvent.set(event.eventId, event.unpricedCacheBuckets);
     batch.push({
       id: event.eventId,
       session_id: event.sessionId,
@@ -602,6 +617,16 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
         `\`tokentrail pricing set\`.`
     );
   }
+  const unpricedCacheBuckets = [...unpriced.entries()]
+    .map(([bucket, u]) => ({ bucket, ...u }))
+    .sort((a, b) => b.tokens - a.tokens);
+  for (const u of unpricedCacheBuckets) {
+    console.log(
+      `Rate card: ${u.events} event${u.events === 1 ? '' : 's'} wrote ${u.tokens.toLocaleString('en-US')} tokens ` +
+        `to the cache as ${u.bucket}, which has no rate, so they're priced at the 5-minute write rate. ` +
+        `A newer Tokentrail may price it.`
+    );
+  }
   if (hookResult.sessionsCovered > 0) {
     console.log(
       `Hook backfill: refined ${hookResult.updated} event${hookResult.updated === 1 ? '' : 's'} ` +
@@ -630,5 +655,6 @@ export async function runIngest(opts: IngestOptions = {}): Promise<IngestSummary
     workUnitsInserted: inserted,
     workUnitsUpdated: updated,
     unrecognisedModels,
+    unpricedCacheBuckets,
   };
 }

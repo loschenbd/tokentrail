@@ -263,7 +263,7 @@ export function buildOverview(
       SELECT id, kind, date, feature_key AS featureKey, session_id AS sessionId,
              ROUND(amount, 2) AS amount, reason
       FROM anomalies
-      WHERE ${shownAnomalyPredicate(hiddenKeys)} AND date >= ${startExpr}
+      WHERE ${shownAnomalyPredicate(hiddenKeys, { now: new Date() })} AND date >= ${startExpr}
       ORDER BY multiplier DESC, date DESC
       LIMIT 5
     `)

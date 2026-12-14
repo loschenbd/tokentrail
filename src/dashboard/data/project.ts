@@ -326,7 +326,7 @@ export function buildProjectDetail(
         -- viewed project's feature_keys, so hidden-project filtering doesn't
         -- apply (you navigated here explicitly). Still routed through the
         -- shared helper so the "not dismissed" semantics can't drift.
-        WHERE ${shownAnomalyPredicate([])}
+        WHERE ${shownAnomalyPredicate([], { now: new Date() })}
           AND date >= ${startExpr}
           AND feature_key IN (SELECT value FROM json_each(?))
         ORDER BY multiplier DESC, date DESC

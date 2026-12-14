@@ -281,6 +281,75 @@ describe('folder tabs and page scripts', opts, () => {
   });
 });
 
+describe('a change within the page leaves it where it was', opts, () => {
+  const bottomOf = (sel: string) => tab.evaluate<number>(`Math.round(document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect().bottom)`);
+  /** Scroll so `sel` sits `y` px down the screen; where its lower edge is then. */
+  async function placeAt(sel: string, y: number): Promise<number> {
+    await tab.evaluate(`window.scrollTo(0, scrollY + document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect().top - ${y}); true`);
+    await sleep(50);
+    return bottomOf(sel);
+  }
+
+  test('a folder tab keeps its strip on the spot, rather than jumping to #detail', async () => {
+    let href: string | null = null;
+    for (const from of ['/', '/spend']) {
+      await fresh(from);
+      href = await tab.evaluate<string | null>(`(() => { const a = document.querySelector('#main a[href^="/feature/"]'); return a && a.getAttribute('href').split('#')[0]; })()`);
+      if (href) break;
+    }
+    assert.ok(href, 'no feature page linked');
+    await fresh(href);
+    const strip = '.ent-folder .ftabs';
+    const at = await placeAt(strip, 420);
+    const swap = await armSwap();
+    await tab.click(`${strip} a:not([aria-current])`);
+    assert.match(await swap.done(), /[?&]tab=/);
+    assert.equal(await sameDocument(), true);
+    assert.ok(Math.abs((await bottomOf(strip)) - at) <= 1, `the strip moved from ${at} to ${await bottomOf(strip)}`);
+  });
+
+  test('a shorter sheet doesn’t pull the page up under the reader', async () => {
+    await fresh('/spend');
+    const strip = '.spend-breakdown .ftabs';
+    const at = await placeAt(strip, 300);
+    const y = await tab.evaluate<number>(`Math.round(scrollY)`);
+    await tab.click(`${strip} a[data-sheet="prs"]`);
+    await sleep(100);
+    assert.equal(await tab.evaluate<number>(`Math.round(scrollY)`), y, 'the page scrolled');
+    assert.equal(await bottomOf(strip), at);
+  });
+
+  test('a Spend filter changes the page in place: no load, no fade, its row and the keyboard stay', async () => {
+    const motion = (value: string) => tab.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+    try {
+      await motion('no-preference');
+      await fresh('/spend');
+      await tab.evaluate(`window.__fades = 0;
+        const a = Element.prototype.animate;
+        Element.prototype.animate = function (...x) { if (this.id === 'main') window.__fades++; return a.apply(this, x); };
+        true`);
+      const row = '.spend-filters';
+      const at = await placeAt(row, 160);
+      let swap = await armSwap();
+      await tab.click('.seg-window a[href^="/spend?days=7"]');
+      assert.equal(await swap.done(), '/spend?days=7');
+      assert.equal(await bottomOf(row), at, 'the filter row moved');
+      assert.equal(await tab.evaluate<string>(`document.activeElement.closest('.seg-window') ? document.activeElement.textContent.trim() : ''`), '7 days');
+      // Custom…: the popover closes, and its button stays put with the keyboard on it.
+      await tab.click('.seg-custom');
+      swap = await armSwap();
+      await tab.click('.range-go');
+      assert.match(await swap.done(), /^\/spend\?from=/);
+      assert.equal(await bottomOf(row), at, 'the filter row moved');
+      assert.equal(await tab.evaluate<boolean>(`document.activeElement === document.querySelector('.seg-custom')`), true);
+      assert.equal(await sameDocument(), true);
+      assert.equal(await tab.evaluate<number>(`window.__fades`), 0, 'the page faded in as if loaded again');
+    } finally {
+      await tab.send('Emulation.setEmulatedMedia', { features: [] });
+    }
+  });
+});
+
 describe('fetching ahead, motion and no script', opts, () => {
   test('a pointer resting on a link fetches it ahead, and the click uses it', async () => {
     await fresh('/');

@@ -20,6 +20,11 @@ export type AssistantUsage = {
   // The 1-hour-TTL part of cacheWriteTokens (usage.cache_creation
   // .ephemeral_1h_input_tokens), which bills at 2x input against 1.25x.
   cacheWrite1hTokens: number;
+  // Tokens in a usage.cache_creation bucket other than the 5-minute and
+  // 1-hour ones, by key, across the response and its iterations. They are
+  // in cacheWriteTokens, so they price at the 5-minute rate; ingest reports
+  // them. null when there are none.
+  unpricedCacheBuckets: Record<string, number> | null;
   // Billing modifiers from the usage block (see estimateCostUsd).
   speed: string | null;
   inferenceGeo: string | null;
@@ -608,6 +613,9 @@ function extractAssistantUsage(
   const raw = asString(row.timestamp);
   const timestamp = raw ? isoTimestamp(raw) : new Date().toISOString();
   const model = asString(msg.model) ?? 'unknown';
+  // When the iterations are what is billed, the top-level counts are one of them.
+  const iterations = billedIterations(usage.iterations, model);
+  const billedBlocks: unknown[] = iterations ? (usage.iterations as unknown[]) : [usage];
 
   return {
     eventId,
@@ -620,6 +628,7 @@ function extractAssistantUsage(
     cacheReadTokens: asNumber(usage.cache_read_input_tokens) ?? 0,
     cacheWriteTokens: asNumber(usage.cache_creation_input_tokens) ?? 0,
     cacheWrite1hTokens: cacheWrite1h(usage),
+    unpricedCacheBuckets: unpricedCacheBuckets(billedBlocks),
     speed: asString(usage.speed),
     inferenceGeo: asString(usage.inference_geo),
     webSearchRequests: isRecord(usage.server_tool_use)
@@ -629,7 +638,7 @@ function extractAssistantUsage(
       msg.stop_reason === 'refusal'
         ? (isRecord(msg.stop_details) ? asString(msg.stop_details.category) : null) ?? 'none'
         : null,
-    iterations: billedIterations(usage.iterations, model),
+    iterations,
     agentId: row.isSidechain === true ? asString(row.agentId) : null,
     agentType: row.isSidechain === true ? asString(row.attributionAgent) : null,
     workflowId: null,
@@ -641,6 +650,24 @@ function cacheWrite1h(usage: Record<string, unknown>): number {
   return isRecord(usage.cache_creation)
     ? asNumber(usage.cache_creation.ephemeral_1h_input_tokens) ?? 0
     : 0;
+}
+
+// The cache-write buckets the rate card prices; any other key in
+// usage.cache_creation is a TTL it has no rate for.
+const PRICED_CACHE_BUCKETS = new Set(['ephemeral_5m_input_tokens', 'ephemeral_1h_input_tokens']);
+
+function unpricedCacheBuckets(blocks: unknown[]): Record<string, number> | null {
+  let out: Record<string, number> | null = null;
+  for (const b of blocks) {
+    if (!isRecord(b) || !isRecord(b.cache_creation)) continue;
+    for (const [key, value] of Object.entries(b.cache_creation)) {
+      const n = asNumber(value) ?? 0;
+      if (PRICED_CACHE_BUCKETS.has(key) || n <= 0) continue;
+      out ??= {};
+      out[key] = (out[key] ?? 0) + n;
+    }
+  }
+  return out;
 }
 
 // usage.iterations is the per-attempt billing record. The top-level counts

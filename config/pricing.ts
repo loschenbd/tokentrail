@@ -1,7 +1,7 @@
 // Bundled Claude rate card, per million tokens in USD. Estimates only.
 //
 // Source: https://platform.claude.com/docs/en/about-claude/pricing
-// Checked 2026-11-29.
+// Checked 2026-12-13.
 //
 // This is the floor, not the whole story. src/lib/rate-book.ts merges these
 // entries with the model_rates table, which `tokentrail pricing refresh`

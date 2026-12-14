@@ -85,6 +85,62 @@ function promptOverOf(label: string): number {
   return Math.round(Number(m[1]!.replace(/,/g, '')) * unit);
 }
 
+// "Claude Haiku 5.5", "Sonnet 4.5": a model named in prose, with or without "Claude".
+const PROSE_MODEL = /\b(?:Claude\s+)?(Fable|Mythos|Opus|Sonnet|Haiku)\s+(\d+(?:\.\d+)?)(?![\d.]*\d)/gi;
+// A sentence that puts a price on prompt size, rather than saying it's free of one.
+const TIER_PROSE = /priced by prompt length|higher prices|premium|long[- ]context (?:rates|prices)/i;
+const PROSE_THRESHOLD = /\b(?:over|exceeds?|exceeding|above|more than)\s+([\d,]*\.?\d+)\s*([km])?\s*(?:input\s+)?tokens\b/i;
+
+/**
+ * The page's "Long context pricing" section, checked against the model
+ * table's tiers. The table is the only place rates are read from, so a
+ * section that prices long prompts some other way would otherwise leave
+ * them at the base rate without a word:
+ *   - a table of its own (how Sonnet 4 and 4.5's 200k tier was published);
+ *   - prose pricing a model by prompt length when the table has no tier
+ *     for it, or none at the threshold the prose gives.
+ * A page with no such section is read as it was.
+ */
+function checkLongContext(all: Table[], md: string, rates: ParsedRate[]): void {
+  // A table with no rows there names no price, so only one with rows counts.
+  if (all.some((t) => t.rows.length > 0 && /long context/i.test(t.heading))) {
+    throw new PricingParseError('the long-context section has a table of its own, which this check does not read');
+  }
+  const section = sectionText(md, /long context/i);
+  if (!section) return;
+  const sentences = plain(section).split(/(?<=[.!?])\s+(?=[A-Z(])/);
+  for (const sentence of sentences) {
+    if (!TIER_PROSE.test(sentence)) continue;
+    const t = sentence.match(PROSE_THRESHOLD);
+    const threshold = t ? Math.round(Number(t[1]!.replace(/,/g, '')) * ({ k: 1_000, m: 1_000_000 }[(t[2] ?? '').toLowerCase()] ?? 1)) : null;
+    const missing: string[] = [];
+    for (const m of sentence.matchAll(PROSE_MODEL)) {
+      const label = `Claude ${m[1]![0]!.toUpperCase()}${m[1]!.slice(1).toLowerCase()} ${m[2]}`;
+      const model = modelIdFromLabel(label);
+      const tiers = rates.filter((r) => r.model === model && r.promptOver > 0).map((r) => r.promptOver);
+      if (tiers.length === 0 || (threshold !== null && !tiers.includes(threshold))) missing.push(label);
+    }
+    if (missing.length > 0) {
+      const over = threshold === null ? '' : ` over ${threshold.toLocaleString('en-US')} tokens`;
+      throw new PricingParseError(
+        `the long-context section prices ${missing.join(' and ')} by prompt size${over}, ` +
+          `but the model table has no such tier: "${sentence.slice(0, 160)}"`
+      );
+    }
+  }
+}
+
+// The text under the first heading matching `heading`, to the next heading of the same or a higher level.
+function sectionText(md: string, heading: RegExp): string | null {
+  const lines = md.split('\n');
+  const start = lines.findIndex((l) => /^#+\s/.test(l) && heading.test(l));
+  if (start < 0) return null;
+  const level = lines[start]!.match(/^#+/)![0].length;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => { const h = l.match(/^#+(?=\s)/); return h !== null && h[0].length <= level; });
+  return (end < 0 ? rest : rest.slice(0, end)).join('\n');
+}
+
 function displayLabel(label: string, promptOver: number): string {
   const name = label.match(/^Claude\s+\w+\s+\d+(?:\.\d+)?/i)?.[0] ?? label;
   return promptOver > 0 ? `${name} (prompts over ${promptOver.toLocaleString('en-US')} tokens)` : name;
@@ -142,6 +198,7 @@ export function parsePricingMarkdown(md: string): ParsedRate[] {
     if (seen.has(key)) throw new PricingParseError(`two rows for ${r.label}`);
     seen.add(key);
   }
+  checkLongContext(all, md, rates);
 
   const fastTable = all.find(
     (t) => /fast mode/i.test(t.heading) && t.header.join('|') === 'model|input|output'

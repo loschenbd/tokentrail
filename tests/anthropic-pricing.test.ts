@@ -14,8 +14,23 @@ import {
   refreshRatesFromAnthropic,
 } from '../src/services/anthropic-pricing.js';
 
-const SONNET = '| Claude Sonnet 4.5 | $3 / MTok | $3.75 / MTok | $6 / MTok | $0.30 / MTok | $15 / MTok |';
-const FIXTURE = readFileSync(new URL('./fixtures/anthropic-pricing-2026-11-29.md', import.meta.url), 'utf8');
+const SONNET =
+  '| Claude Sonnet 4.5 ([retired, except on Amazon Bedrock (bedrock-runtime)](https://platform.claude.com/docs/en/about-claude/model-deprecations)) | $3 / MTok | $3.75 / MTok | $6 / MTok | $0.30 / MTok | $15 / MTok |';
+const FIXTURE_DATE = '2026-12-13';
+const FIXTURE = readFileSync(new URL(`./fixtures/anthropic-pricing-${FIXTURE_DATE}.md`, import.meta.url), 'utf8');
+const HAIKU_TIER = '| Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.625 / MTok | $1 / MTok | $0.05 / MTok | $2.50 / MTok |';
+const HAIKU_PROSE = 'a request whose prompt is over 100,000 tokens pays higher prices';
+// How the page described Sonnet 4 and 4.5's long-context prices in 2025: in prose and a table
+// of their own, with no rows in the model table.
+const PROSE_2025 =
+  'When using Claude Sonnet 4 or Sonnet 4.5 with the 1M token context window enabled, requests that exceed 200K input tokens are automatically charged at premium long context rates.';
+const TABLE_2025 = [
+  '| | ≤ 200K input tokens | > 200K input tokens |',
+  '| --- | --- | --- |',
+  '| Input | $3 / MTok | $6 / MTok |',
+  '| Output | $15 / MTok | $22.50 / MTok |',
+].join('\n');
+const LONG_CONTEXT = '### Long context pricing\n';
 
 describe('parsePricingMarkdown', () => {
   const rates = parsePricingMarkdown(FIXTURE);
@@ -44,8 +59,15 @@ describe('parsePricingMarkdown', () => {
   });
 
   test('splits combined fast-mode rows and long-context tiers', () => {
+    // Until 2026-11-30 the fast-mode table had a row for two models; it lists one per row now.
+    const combined = parsePricingMarkdown(
+      FIXTURE.replace('| Claude Opus 5 | $10 USD / MTok |', '| Claude Opus 5 / Claude Opus 4.8 | $10 USD / MTok |')
+    );
+    const inCombined = (model: string) => combined.find((r) => r.model === model && r.promptOver === 0);
+    assert.equal(inCombined('claude-opus-5')?.fastInput, 10);
+    assert.equal(inCombined('claude-opus-4-8')?.fastInput, 10);
     assert.equal(find('claude-opus-5')?.fastInput, 10);
-    assert.equal(find('claude-opus-4-8')?.fastInput, 10);
+    assert.equal(find('claude-opus-4-8')?.fastInput, null);
     assert.equal(find('claude-opus-4-7')?.fastInput, null);
     assert.equal(find('claude-haiku-5-5')?.input, 0.1);
     assert.equal(find('claude-haiku-5-5', 100_000)?.input, 0.5);
@@ -53,9 +75,12 @@ describe('parsePricingMarkdown', () => {
 
   test('matches the bundled rates in effect on the fixture date', () => {
     for (const r of rates) {
-      const bundled = bundledRateBook().current(r.model, r.promptOver, '2026-11-29');
+      const bundled = bundledRateBook().current(r.model, r.promptOver, FIXTURE_DATE);
       assert.ok(bundled, `${r.model} is on the pricing page but not in config/pricing.ts`);
       for (const f of ['input', 'output', 'cacheWrite5m', 'cacheWrite1h', 'cacheRead', 'fastInput', 'fastOutput'] as const) {
+        // A model the fast-mode table no longer lists keeps its fast rate in the book, for the
+        // calls that used it (Opus 4.8's fast mode ended 2026-11-30), as the refresh does.
+        if ((f === 'fastInput' || f === 'fastOutput') && r[f] === null) continue;
         assert.equal(bundled[f], r[f], `${r.model} ${f}`);
       }
     }
@@ -75,6 +100,53 @@ describe('parsePricingMarkdown', () => {
     assert.throws(() => parsePricingMarkdown(FIXTURE.replace(SONNET, `${SONNET}\n${SONNET}`)), PricingParseError);
     const vague = tier.replace('over 200k tokens', 'over two hundred thousand tokens');
     assert.throws(() => parsePricingMarkdown(FIXTURE.replace(SONNET, `${SONNET}\n${vague}`)), PricingParseError);
+  });
+
+  describe('the long-context section', () => {
+    test('the page as it stands reads cleanly: Haiku 5.5 has the tier its prose describes', () => {
+      assert.ok(FIXTURE.includes(LONG_CONTEXT) && FIXTURE.includes(HAIKU_PROSE) && FIXTURE.includes(HAIKU_TIER));
+      assert.doesNotThrow(() => parsePricingMarkdown(FIXTURE));
+    });
+
+    test('refuses a model priced by prompt length that the model table has no tier for', () => {
+      assert.throws(() => parsePricingMarkdown(FIXTURE.replace(`${HAIKU_TIER}\n`, '')), /prices Claude Haiku 5\.5 by prompt size over 100,000 tokens/);
+    });
+
+    test('refuses a threshold that disagrees with the tier the table has', () => {
+      const moved = FIXTURE.replace(HAIKU_PROSE, HAIKU_PROSE.replace('100,000', '200,000'));
+      assert.notEqual(moved, FIXTURE);
+      assert.throws(() => parsePricingMarkdown(moved), /prices Claude Haiku 5\.5 by prompt size over 200,000 tokens/);
+    });
+
+    test('refuses long-context prices given in prose without rows, as the page did in 2025', () => {
+      const page = FIXTURE.replace(LONG_CONTEXT, `${LONG_CONTEXT}\n${PROSE_2025}\n`);
+      assert.throws(() => parsePricingMarkdown(page), /prices Claude Sonnet 4 and Claude Sonnet 4\.5 by prompt size over 200,000 tokens/);
+      const tier = (n: string) => `| Claude Sonnet ${n} (prompts over 200k tokens) | $6 / MTok | $7.50 / MTok | $12 / MTok | $0.60 / MTok | $22.50 / MTok |`;
+      const withRows = page.replace(SONNET, `${SONNET}\n${tier('4.5')}`);
+      assert.throws(() => parsePricingMarkdown(withRows), /prices Claude Sonnet 4 by prompt size/, 'Sonnet 4 still has no tier');
+      const sonnet4Row = FIXTURE.split('\n').find((l) => l.startsWith('| Claude Sonnet 4 ('))!;
+      const both = withRows.replace(sonnet4Row, `${sonnet4Row}\n${tier('4')}`);
+      assert.deepEqual(
+        parsePricingMarkdown(both).filter((r) => r.promptOver > 0).map((r) => [r.model, r.promptOver]),
+        [['claude-sonnet-4-5', 200_000], ['claude-sonnet-4', 200_000], ['claude-haiku-5-5', 100_000]]
+      );
+    });
+
+    test('refuses a table of its own, which the reader does not price from', () => {
+      const page = FIXTURE.replace(LONG_CONTEXT, `${LONG_CONTEXT}\n${TABLE_2025}\n`);
+      assert.throws(() => parsePricingMarkdown(page), /long-context/i);
+    });
+
+    test('a table there with no rows names no price, and reads', () => {
+      const header = TABLE_2025.split('\n').slice(0, 2).join('\n');
+      const page = FIXTURE.replace(LONG_CONTEXT, `${LONG_CONTEXT}\n${header}\n`);
+      assert.equal(parsePricingMarkdown(page).length, 22);
+    });
+
+    test('a page with no long-context section still reads', () => {
+      const cut = FIXTURE.slice(0, FIXTURE.indexOf(LONG_CONTEXT));
+      assert.equal(parsePricingMarkdown(cut).length, 22);
+    });
   });
 
   test('refuses implausible rows rather than storing them', () => {
@@ -158,9 +230,11 @@ describe('refreshRatesFromAnthropic', () => {
   });
 
   test('a model leaving the fast-mode table is not a price change', async () => {
-    const page = FIXTURE.replace('| Claude Opus 5 / Claude Opus 4.8 |', '| Claude Opus 5 |');
-    assert.notEqual(page, FIXTURE);
-    const r = await refreshRatesFromAnthropic(db, { now, fetchMarkdown: async () => page });
+    // The page as of the fixture no longer lists Opus 4.8 for fast mode; the book still prices
+    // the fast calls it made.
+    assert.equal(parsePricingMarkdown(FIXTURE).find((x) => x.model === 'claude-opus-4-8')?.fastInput, null);
+    assert.equal(bundledRateBook().current('claude-opus-4-8', 0, FIXTURE_DATE)?.fastInput, 10);
+    const r = await refreshRatesFromAnthropic(db, { now, fetchMarkdown: async () => FIXTURE });
     assert.equal(r.status, 'unchanged', JSON.stringify(r));
   });
 

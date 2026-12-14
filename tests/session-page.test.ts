@@ -175,6 +175,21 @@ describe('session page data', () => {
     assert.deepEqual(c.others, []);
   });
 
+  test("the track is the branch the most cost ran on, a remote's name folded into its own", () => {
+    const s = new Database(':memory:');
+    runMigrations(s);
+    seed(s, 's-remote', [{ at: T0, usd: 0.8, read: 1_000, write: 1_000 }], { branch: 'feat/other' });
+    const ins = s.prepare(
+      `INSERT INTO usage_events (id, session_id, timestamp, model, input_tokens, output_tokens, cache_write_tokens, cache_read_tokens,
+         estimated_cost_usd, source, repo, branch)
+       VALUES (?, 's-remote', ?, 'claude-opus-5-5', 10, 400, 1000, 1000, ?, 'jsonl', 'acme/atlas', ?)`
+    );
+    ins.run('remote-1', iso(T0 + MIN), 0.6, 'origin/feat/tiles');
+    ins.run('remote-2', iso(T0 + 2 * MIN), 0.5, 'feat/tiles');
+    // Apart, each half costs less than feat/other; as one branch, more.
+    assert.equal(pageOf(s, 's-remote').track?.branch, 'feat/tiles');
+  });
+
   test('where it went: kinds add up to the session', () => {
     const sum = page.kinds.rows.reduce((a, k) => a + k.usd, 0) + page.kinds.unsplitUsd;
     assert.ok(Math.abs(sum - page.kinds.totalUsd) < 0.02);

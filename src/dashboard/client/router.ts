@@ -35,8 +35,18 @@ import {
 
 type How = 'push' | 'replace' | 'pop';
 type Fetched = { url: string; html: string };
-/** The control that asked for the new page, to put the keyboard back on its twin there. */
-type Hint = { href: string } | { name: string } | null;
+/**
+ * Where a control that asked for this page again (a tab, a filter) sits: the
+ * element, and a selector its twin on the new copy answers to, within the
+ * labelled part of the page it's in (another link with the same href may come
+ * first on the page).
+ */
+type Keep = { el: Element; sel: string };
+/**
+ * The control that asked for the new page, to put the keyboard back on its
+ * twin there (by `href` or `name`), and to keep its place on screen (`keep`).
+ */
+type Hint = { href?: string; name?: string; keep?: Keep } | null;
 
 const SCROLLS_KEY = 'tt-scrolls';
 const SCROLLS_KEPT = 50;
@@ -262,8 +272,103 @@ export function startRouter(): void {
 
   const twinOf = (main: HTMLElement, hint: Hint): HTMLElement | null => {
     if (!hint) return null;
-    const sel = 'href' in hint ? `[href="${CSS.escape(hint.href)}"]` : `[name="${CSS.escape(hint.name)}"]`;
-    return main.querySelector<HTMLElement>(sel);
+    const kept = hint.keep ? main.querySelector<HTMLElement>(hint.keep.sel) : null;
+    const named =
+      hint.href !== undefined ? main.querySelector<HTMLElement>(`[href="${CSS.escape(hint.href)}"]`)
+      : hint.name ? main.querySelector<HTMLElement>(`[name="${CSS.escape(hint.name)}"]`) : null;
+    // A link's twin in the same part of the page first; a control that's out
+    // of sight now (in a closed popover) gives way to the one that stayed put.
+    for (const t of hint.href !== undefined ? [kept, named] : [named, kept]) if (t?.getClientRects().length) return t;
+    return null;
+  };
+
+  /** A selector for the closest labelled part of <main> around `el`, to find its twin by. */
+  const partOf = (el: Element, main: HTMLElement): string | null => {
+    for (let e = el.parentElement; e && e !== main; e = e.parentElement) {
+      for (const attr of ['id', 'aria-labelledby', 'aria-label']) {
+        const v = e.getAttribute(attr);
+        if (v) return attr === 'id' ? `#${CSS.escape(v)}` : `${e.localName}[${attr}="${CSS.escape(v)}"]`;
+      }
+    }
+    return null;
+  };
+
+  /** Where `el` sits, for its twin on a new copy of this page to sit there too. */
+  const keepOf = (el: Element | null, sel: string, to: URL): Keep | undefined => {
+    const main = document.getElementById('main');
+    if (!el || !main?.contains(el) || to.pathname !== shown.pathname || !el.getClientRects().length) return undefined;
+    const part = partOf(el, main);
+    return { el, sel: part ? `${part} ${sel}` : sel };
+  };
+
+  // ── Holding the page still ──────────────────────────────────────────────
+  // A change within this page (a tab, a filter) leaves the page where it was.
+  // The part that changed keeps its height for now, so what's below it doesn't
+  // rise, and the page doesn't get shorter under the reader, which would pull
+  // the scroll up. The room it keeps goes once it's out of sight: below the
+  // screen as it is, or above it, with the scroll moved up by as much.
+  const holds = new Map<HTMLElement, number>();
+  let holdFrame = 0;
+  const letGo = (): void => {
+    window.cancelAnimationFrame(holdFrame);
+    holdFrame = 0;
+    for (const el of holds.keys()) el.style.minHeight = '';
+    holds.clear();
+  };
+  /** Keep `el` at least `px` tall for now. */
+  const holdHeight = (el: HTMLElement, px: number): void => {
+    if (px <= 0) return;
+    holds.set(el, px);
+    el.style.minHeight = `${px}px`;
+  };
+  /** Where `el`'s own content ends on screen, above any room held under it. */
+  const contentEnd = (el: HTMLElement): number => {
+    const cs = getComputedStyle(el);
+    let end = el.getBoundingClientRect().top + parseFloat(cs.borderTopWidth) + parseFloat(cs.paddingTop);
+    for (const c of Array.from(el.children)) {
+      if (!c.getClientRects().length) continue;
+      const ccs = getComputedStyle(c);
+      if (ccs.position === 'absolute' || ccs.position === 'fixed') continue;
+      end = Math.max(end, c.getBoundingClientRect().bottom + Math.max(0, parseFloat(ccs.marginBottom) || 0));
+    }
+    return end + parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth);
+  };
+  const checkHolds = (): void => {
+    holdFrame = 0;
+    for (const el of holds.keys()) {
+      if (!el.isConnected) {
+        holds.delete(el);
+        continue;
+      }
+      const end = el.getBoundingClientRect().bottom;
+      const ends = contentEnd(el);
+      const below = ends >= window.innerHeight;
+      if (!below && end > 0) continue;
+      const y = window.scrollY;
+      holds.delete(el);
+      el.style.minHeight = '';
+      if (below) continue;
+      // Above the screen: a browser that anchors its scroll moves it up as it
+      // lays the page out again (read here); for one that doesn't, this does.
+      const want = y - Math.max(0, end - ends);
+      void el.offsetHeight;
+      if (Math.abs(window.scrollY - want) >= 0.5) window.scrollTo(window.scrollX, want);
+    }
+  };
+  const watchHolds = (): void => {
+    if (holds.size && !holdFrame) holdFrame = window.requestAnimationFrame(checkHolds);
+  };
+  window.addEventListener('scroll', watchHolds, { passive: true });
+  window.addEventListener('resize', watchHolds, { passive: true });
+
+  /**
+   * Scroll so `el`'s lower edge sits `bottom` pixels down the screen again.
+   * The lower edge, because an open folder tab is taller than the rest and
+   * rises from the strip's line: the line is what stays.
+   */
+  const keepAt = (el: Element, bottom: number): void => {
+    const by = el.getBoundingClientRect().bottom - bottom;
+    if (Math.abs(by) >= 0.5) window.scrollTo(window.scrollX, window.scrollY + by);
   };
 
   // The keyboard goes to the new page's heading, so a screen reader reads
@@ -280,11 +385,16 @@ export function startRouter(): void {
     h.focus({ preventScroll: true });
   };
 
-  const show = (doc: Document, plan: ScrollPlan, how: How, hint: Hint): void => {
+  const show = (doc: Document, plan: ScrollPlan, how: How, hint: Hint, samePage: boolean): void => {
     const oldMain = document.getElementById('main')!;
     const wasInMain = oldMain.contains(document.activeElement);
+    const oldHeight = oldMain.offsetHeight;
+    // Read now, not at the click: the reader may have scrolled while it loaded.
+    const keep = samePage && hint?.keep && oldMain.contains(hint.keep.el) ? hint.keep : null;
+    const asked = keep ? keep.el.getBoundingClientRect().bottom : null;
     document.dispatchEvent(new CustomEvent('tt:beforeswap'));
     endPage();
+    letGo();
     document.title = doc.title;
     // Before <main> leaves the parsed page: some pages write their script
     // inside it. An added script runs only after this task, on the new page.
@@ -293,9 +403,16 @@ export function startRouter(): void {
     oldMain.replaceWith(fresh);
     syncChrome(doc);
     restartPage();
-    place(plan);
+    // A tab or a filter on this page: its twin where it was, and the page no
+    // shorter, rather than a jump to the folder's #detail or a pulled scroll.
+    const twin = keep ? fresh.querySelector(keep.sel) : null;
+    if (samePage) holdHeight(fresh, oldHeight);
+    if (twin && asked !== null && twin.getClientRects().length) keepAt(twin, asked);
+    else place(plan);
     settleFocus(fresh, how, hint, wasInMain);
-    if (!stillPlease() && typeof fresh.animate === 'function') {
+    // Only a new page fades in. A change to this one shows in place, as
+    // itself, not as a page loading again.
+    if (!samePage && !stillPlease() && typeof fresh.animate === 'function') {
       // From part-way, so the paper never shows bare under the header.
       fresh.animate([{ opacity: FADE_FROM }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' });
     }
@@ -345,7 +462,8 @@ export function startRouter(): void {
     }
     shown = final;
     try {
-      show(doc, scrollPlan(how, from, final, how === 'pop' ? scrolls[key] : undefined), how, hint);
+      const samePage = how !== 'pop' && final.pathname === from.pathname;
+      show(doc, scrollPlan(how, from, final, how === 'pop' ? scrolls[key] : undefined), how, hint, samePage);
     } catch (err) {
       console.error('[tokentrail] swapping the page in failed; loading it in full', err);
       location.reload();
@@ -365,11 +483,16 @@ export function startRouter(): void {
     const sheet = sheets.find((s) => s.getAttribute('data-sheet-for') === name);
     if (!sheet) return false;
     document.dispatchEvent(new CustomEvent('tt:beforeswap'));
+    const line = a.getBoundingClientRect().bottom;
+    const before = box.offsetHeight;
     for (const t of Array.from(strip.querySelectorAll('a[data-sheet]'))) {
       if (t === a) t.setAttribute('aria-current', 'page');
       else t.removeAttribute('aria-current');
     }
     for (const s of sheets) s.hidden = s !== sheet;
+    // A shorter sheet doesn't shorten the page under the reader.
+    holdHeight(box, before);
+    keepAt(a, line);
     const url = new URL(a.href);
     url.hash = '';
     history.replaceState({ ...stateOf(), ttKey: key }, '', url.pathname + url.search);
@@ -428,7 +551,8 @@ export function startRouter(): void {
     const url = swapUrl(linkOf(a), location.href);
     if (!url) return;
     e.preventDefault();
-    void navigate(url, 'push', { href: a.getAttribute('href')! });
+    const href = a.getAttribute('href')!;
+    void navigate(url, 'push', { href, keep: keepOf(a, `a[href="${CSS.escape(href)}"]`, url) });
   };
   document.addEventListener('click', (e) => {
     const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
@@ -456,7 +580,14 @@ export function startRouter(): void {
     e.preventDefault();
     const control = document.activeElement;
     const name = control instanceof HTMLElement && form.contains(control) ? control.getAttribute('name') : null;
-    void navigate(url, 'push', name ? { name } : null);
+    // What stays put: a form in a popover (Spend's Custom…) by the button
+    // that opened it, for the popover closes; any other by the control that asked.
+    const pop = form.closest<HTMLElement>('[popover][id]');
+    const opener = pop ? `[popovertarget="${CSS.escape(pop.id)}"]` : null;
+    const keep = opener
+      ? keepOf(document.querySelector(`#main ${opener}`), opener, url)
+      : name ? keepOf(control, `[name="${CSS.escape(name)}"]`, url) : undefined;
+    void navigate(url, 'push', name || keep ? { name: name ?? undefined, keep } : null);
   });
 
   window.addEventListener('popstate', (e) => {

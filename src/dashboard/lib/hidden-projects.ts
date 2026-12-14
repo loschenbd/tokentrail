@@ -99,32 +99,45 @@ export function anomalyVisiblePredicate(hiddenKeys: string[]): string {
  * shown, and snoozed ones only alongside dismissed ones. Pass
  * includeDismissed to keep dismissed and snoozed rows (still
  * visibility-filtered), e.g. Worth a look's "Show dismissed" toggle.
- * Always truthy.
+ * `now` decides which snoozes have run out. Always truthy.
  */
 export function shownAnomalyPredicate(
   hiddenKeys: string[],
-  opts: { includeDismissed?: boolean } = {}
+  opts: { includeDismissed?: boolean; now: Date }
 ): string {
   const live = `resolved_at IS NULL AND ${anomalyVisiblePredicate(hiddenKeys)}`;
-  return opts.includeDismissed ? live : `dismissed_at IS NULL AND ${NOT_SNOOZED} AND ${live}`;
+  return opts.includeDismissed ? live : `dismissed_at IS NULL AND ${notSnoozed(opts.now)} AND ${live}`;
 }
 
-const NOW_ISO = `strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`;
-const NOT_SNOOZED = `(snoozed_until IS NULL OR snoozed_until <= ${NOW_ISO})`;
+// The predicates take the caller's clock, never SQLite's own ('now'). The
+// code around them reads `now` (a snooze shown as running out, a finding's
+// state, an alert's freshness), so SQL that read another clock could disagree
+// with it, and a test that pins `now` would still age with the real date.
+// toISOString() gives only digits, '-', ':', '.', 'T' and 'Z', and is quoted.
+function nowSql(now: Date): string {
+  return sqlQuote(now.toISOString());
+}
 
-/** Set aside by hand: dismissed, or snoozed for now. */
-export const SET_ASIDE_ANOMALY = `(dismissed_at IS NOT NULL OR NOT ${NOT_SNOOZED})`;
+function notSnoozed(now: Date): string {
+  return `(snoozed_until IS NULL OR snoozed_until <= strftime('%Y-%m-%dT%H:%M:%SZ', ${nowSql(now)}))`;
+}
+
+/** Set aside by hand: dismissed, or snoozed past `now`. */
+export function setAsideAnomaly(now: Date): string {
+  return `(dismissed_at IS NOT NULL OR NOT ${notSnoozed(now)})`;
+}
 
 /**
  * The anomalies the menu bar and Today count: shown, medium or high
- * severity, not of a muted kind, and dated within CURRENT_DAYS or raised or
- * reopened within them. The Worth a look page still lists the rest.
+ * severity, not of a muted kind, and dated within CURRENT_DAYS of `now` or
+ * raised or reopened within them. The Worth a look page still lists the rest.
  */
-export function currentAnomalyPredicate(hiddenKeys: string[], mutedKinds: string[] = []): string {
-  const since = `strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-${CURRENT_DAYS} days')`;
+export function currentAnomalyPredicate(hiddenKeys: string[], mutedKinds: string[], now: Date): string {
+  const at = nowSql(now);
+  const since = `strftime('%Y-%m-%dT%H:%M:%SZ', ${at}, '-${CURRENT_DAYS} days')`;
   const muted = mutedKinds.length > 0 ? ` AND kind NOT IN (${mutedKinds.map(sqlQuote).join(', ')})` : '';
-  return `${shownAnomalyPredicate(hiddenKeys)} AND severity IN ('medium', 'high')${muted}
-    AND (date >= date('now', 'localtime', '-${CURRENT_DAYS - 1} days') OR raised_at >= ${since} OR reopened_at >= ${since})`;
+  return `${shownAnomalyPredicate(hiddenKeys, { now })} AND severity IN ('medium', 'high')${muted}
+    AND (date >= date(${at}, 'localtime', '-${CURRENT_DAYS - 1} days') OR raised_at >= ${since} OR reopened_at >= ${since})`;
 }
 
 /** LIKE-escape for user patterns interpolated into NOT LIKE fragments. */

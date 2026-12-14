@@ -14,6 +14,7 @@ import { LARGE_PR } from '../demo/large-ledger.js';
 import { MENUBAR_APP_BINARY, MENUBAR_APP_SRC_REL } from './init.js';
 import { sandboxEnv } from './smoke.js';
 import { runningVersion } from './self-update.js';
+import { DAEMON_NODE_OPTIONS } from '../lib/daemon-node-options.js';
 
 // `tokentrail footprint`: three daemons, each in its own temporary folder
 // like the smoke test's. Two run on the demo's made-up ledger, one with
@@ -186,6 +187,11 @@ export function childEnvFor(env: Record<string, string>): NodeJS.ProcessEnv {
   return out;
 }
 
+/** A measured daemon's environment: its port, and the V8 options launchd gives the real one. */
+export function daemonEnvFor(env: Record<string, string>, port: number): NodeJS.ProcessEnv {
+  return childEnvFor({ ...env, TOKENTRAIL_PORT: String(port), NODE_OPTIONS: DAEMON_NODE_OPTIONS });
+}
+
 /** The newest transcript, and a turn to append to it with fresh ids. */
 function turnAppender(claudeDir: string): () => void {
   const files: string[] = [];
@@ -226,7 +232,7 @@ async function runDaemon(
   beside?: (port: number, env: Record<string, string>, msLeft: number) => void,
 ): Promise<FootprintRun> {
   const port = await freePort();
-  const childEnv = childEnvFor({ ...env, TOKENTRAIL_PORT: String(port) });
+  const childEnv = daemonEnvFor(env, port);
   const timeOut = join(dir, 'time.txt');
   const flag = process.platform === 'darwin' ? '-l' : '-v';
   const started = Date.now();

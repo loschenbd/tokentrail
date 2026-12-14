@@ -3,7 +3,7 @@ import {
   hiddenFeatureKeys,
   anomalyVisiblePredicate,
   shownAnomalyPredicate,
-  SET_ASIDE_ANOMALY,
+  setAsideAnomaly,
 } from '../lib/hidden-projects.js';
 import { anomalyState, fixFor, type AnomalyState } from '../../services/anomalies.js';
 import { FINDINGS_CHECKED_KEY } from '../../services/anomalies-db.js';
@@ -94,14 +94,14 @@ export function buildWorthALook(
   const muted = new Set(opts.muted ?? []);
 
   const dismissedCount = (db
-    .prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE ${SET_ASIDE_ANOMALY} AND resolved_at IS NULL AND ${visibleSql}`)
+    .prepare(`SELECT COUNT(*) AS n FROM anomalies WHERE ${setAsideAnomaly(now)} AND resolved_at IS NULL AND ${visibleSql}`)
     .get() as { n: number }).n;
   const checkedAt = (db.prepare(`SELECT value FROM app_meta WHERE key = ?`).get(FINDINGS_CHECKED_KEY) as { value: string } | undefined)?.value ?? null;
 
   // Active rows always; dismissed and snoozed rows only when requested.
   // ORDER BY `dismissedInt ASC` puts active (0) before set-aside (1) and
   // tie-breaks by date desc then multiplier desc within each group.
-  const whereClause = `WHERE ${shownAnomalyPredicate(hiddenKeys, { includeDismissed: opts.showDismissed })}`;
+  const whereClause = `WHERE ${shownAnomalyPredicate(hiddenKeys, { includeDismissed: opts.showDismissed, now })}`;
   const rows = db
     .prepare(`
       SELECT id, kind, date,
@@ -111,7 +111,7 @@ export function buildWorthALook(
              baseline,
              ROUND(multiplier, 2) AS multiplier,
              reason,
-             CASE WHEN ${SET_ASIDE_ANOMALY} THEN 1 ELSE 0 END AS dismissedInt,
+             CASE WHEN ${setAsideAnomaly(now)} THEN 1 ELSE 0 END AS dismissedInt,
              snoozed_until AS snoozedUntil,
              severity,
              extra_usd     AS extraUsd,

@@ -144,7 +144,8 @@ export function buildAnomalyList(
   hidden: string[] = [],
   opts: { muted?: string[]; now?: Date } = {}
 ): AnomalyRow[] {
-  const where = shownAnomalyPredicate(hidden.length > 0 ? hiddenFeatureKeys(db, hidden) : []);
+  const now = opts.now ?? new Date();
+  const where = shownAnomalyPredicate(hidden.length > 0 ? hiddenFeatureKeys(db, hidden) : [], { now });
   const muted = new Set(opts.muted ?? []);
   const rows = db
     .prepare(`
@@ -162,7 +163,7 @@ export function buildAnomalyList(
     severity: r.severity ?? 'low',
     state: anomalyState(
       { date: r.date, first_seen_at: r.firstSeenAt, raised_at: raisedAt, reopened_at: reopenedAt, resolved_at: null },
-      opts.now
+      now
     ),
     fix: fixFor(r.kind, evidenceJson ? (JSON.parse(evidenceJson) as Record<string, unknown>) : null),
     muted: muted.has(r.kind),

@@ -16,6 +16,7 @@ import { pkgRoot } from '../lib/pkg-root.js';
 import { resolveTrackerDbPath } from '../lib/tracker-db-path.js';
 import { dashboardBaseUrl } from '../lib/daemon-identity.js';
 import { settingsDir } from '../lib/settings.js';
+import { DAEMON_NODE_OPTIONS } from '../lib/daemon-node-options.js';
 
 export type InitOptions = {
   dryRun?: boolean;
@@ -298,6 +299,8 @@ export function renderDaemonPlist(args: {
   <dict>
     <key>TRACKER_DB_PATH</key>
     <string>${args.trackerDbPath}</string>
+    <key>NODE_OPTIONS</key>
+    <string>${DAEMON_NODE_OPTIONS}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>

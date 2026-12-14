@@ -62,7 +62,7 @@ export function findingAlerts(
 ): FindingAlert[] {
   const rows = db
     .prepare(`SELECT id, kind, severity, first_seen_at, raised_at, reopened_at FROM anomalies
-              WHERE ${currentAnomalyPredicate(opts.hiddenKeys, opts.muted)}`)
+              WHERE ${currentAnomalyPredicate(opts.hiddenKeys, opts.muted, opts.now)}`)
     .all() as Row[];
   const since = opts.now.getTime() - FINDING_ALERT_FRESH_HOURS * 3_600_000;
   const out: Array<FindingAlert & { at: string }> = [];

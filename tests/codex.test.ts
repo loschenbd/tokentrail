@@ -373,10 +373,28 @@ describe('Codex on the pages', () => {
     assert.match(html, /not linked for Codex/);
     assert.doesNotMatch(html, /No commits|cache held throughout/);
     assert.match(html, /API-equivalent estimate at OpenAI/);
+    assert.match(html, /Not linked/);
+    assert.doesNotMatch(html, /After its last commit|>What it led to</);
 
     const found = buildCall(db, 's1', 'codex:resp_1')!;
     assert.match(renderCallDetail({ sessionId: 's1', sessionTitle: null, sessionTool: found.sessionTool, call: found.call, file: null, lines: [] }), /Codex/);
     assert.match(shippedKnowledge(db, ['s1'], []).commits!.reason, /these are Codex sessions/);
+  });
+
+  // The shape of a real 0.180.0 session: no git, a turn that failed before any
+  // response, then one that worked on another model.
+  test('a failed turn adds nothing, and a session outside a repo goes by its folder', async () => {
+    rollout('11-00-00-s9', [
+      meta('s9', { git: undefined, cwd: '/nowhere/loose', source: 'vscode' }),
+      turn('gpt-5.4', '/nowhere/loose'), line('event_msg', { type: 'task_complete', turn_id: 't', error: { message: 'made up' } }),
+      settings('default'), turn('gpt-5.6-luna', '/nowhere/loose'),
+      record('s9', 'resp_9', { input: 17_000, output: 30 }, { model: 'gpt-5.6-luna' }), count({ input: 17_000, output: 30 }),
+    ]);
+    assert.equal((await ingest()).newEvents, 1);
+    const r = rows().find((x) => x.session_id === 's9')!;
+    assert.deepEqual([r.model, r.repo, r.speed, r.estimated_cost_usd], ['gpt-5.6-luna', null, null, 0.003436]);
+    const report = buildSourceReport(db, { sourceLabel: 'codex', sources: ['codex'], days: 7 });
+    assert.match(sourceReportLines(report).join('\n'), /\/nowhere\/loose · \(none\)/);
   });
 
   test('a model with no price of its own is reported', () => {

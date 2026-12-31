@@ -4,6 +4,7 @@ import {
   rollupVisiblePredicate,
   eventsVisiblePredicate,
 } from '../dashboard/lib/hidden-projects.js';
+import { tildify } from '../dashboard/data/feature-provenance.js';
 import {
   envelope,
   fail,
@@ -72,7 +73,8 @@ export type SourceReport = {
   days: number;
   source: string;
   filters: { repo: string | null };
-  branches: Array<{ repo: string; branch: string; costUsd: number; sessions: number; events: number }>;
+  /** `folder`: where a Codex session outside any repo ran. */
+  branches: Array<{ repo: string; branch: string; folder?: string | null; costUsd: number; sessions: number; events: number }>;
   models: Array<{ model: string; costUsd: number; events: number }>;
   totals: { costUsd: number; sessions: number };
 };
@@ -149,16 +151,19 @@ export function buildSourceReport(
     params.push(opts.repo);
   }
 
+  // Codex runs outside a git repo too: its folder is then all there is to go by.
+  const folderSql = `CASE WHEN repo IS NULL AND source = 'codex' THEN project_dir END`;
   const branches = db
     .prepare(
       `SELECT COALESCE(repo, '(unattributed)') AS repo,
               COALESCE(branch, '(none)')       AS branch,
+              ${folderSql}                     AS folder,
               SUM(estimated_cost_usd)          AS costUsd,
               COUNT(DISTINCT session_id)       AS sessions,
               COUNT(*)                         AS events
        FROM usage_events
        WHERE ${where}
-       GROUP BY repo, branch
+       GROUP BY repo, branch, ${folderSql}
        ORDER BY costUsd DESC`
     )
     .all(...params) as SourceReport['branches'];
@@ -344,7 +349,7 @@ export function sourceReportLines(d: SourceReport): string[] {
   const table = columns(
     [
       ['Repo · Branch', 'Cost', 'Sessions'],
-      ...d.branches.map((r) => [shorten(`${r.repo} · ${r.branch}`, 38), cliUsd(r.costUsd), String(r.sessions)]),
+      ...d.branches.map((r) => [shorten(`${r.folder ? tildify(r.folder) : r.repo} · ${r.branch}`, 38), cliUsd(r.costUsd), String(r.sessions)]),
       ['Total', cliUsd(d.totals.costUsd), String(d.totals.sessions)],
     ],
     ['left', 'right', 'right'],

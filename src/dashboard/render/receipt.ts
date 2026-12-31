@@ -104,6 +104,11 @@ function noTranscript(tool: OtherTool | null): string {
   return tool ? notRecorded(TOOL_TRANSCRIPT_REASON[tool], 'No transcript') : notRecorded(TRANSCRIPT_GONE_REASON, 'Transcript gone');
 }
 
+/** What another tool's call led to: its sessions have no commits on record to say. */
+function notLinked(tool: OtherTool): string {
+  return notRecorded(`Commits and PRs are linked to Claude Code sessions only, not ${TOOL_NAMES[tool]}'s.`, 'Not linked');
+}
+
 function titleOf(title: string | null, max = 140, tool: OtherTool | null = null): string {
   if (title) return escapeHtml(shortTitle(title, max));
   return tool
@@ -163,7 +168,7 @@ export function renderAttribution(vm: SessionReceiptVM): string {
 }
 
 export function renderSlices(vm: SessionReceiptVM): string {
-  if (vm.shipped.length === 0) return '';
+  if (vm.shipped.length === 0 || (vm.tool && vm.shipped.every((s) => s.kind === 'not-shipped'))) return '';
   const back = vm.filter?.query ?? {};
   const rows = vm.shipped
     .map((s) => {
@@ -245,7 +250,7 @@ function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter, tool
   const feature = c.feature.inferred
     ? `<a href="/feature/${encodeURIComponent(c.feature.key)}">${escapeHtml(c.feature.name)}</a> <span class="muted">(inferred)</span>`
     : `<a href="/feature/${encodeURIComponent(c.feature.key)}">${escapeHtml(c.feature.name)}</a>`;
-  let shipped = escapeHtml(c.shipped.label);
+  let shipped = tool && c.shipped.kind === 'not-shipped' ? notLinked(tool) : escapeHtml(c.shipped.label);
   if (c.shipped.kind === 'pr') {
     const [repo, n] = splitPrKey(c.shipped.key);
     if (repo && n) shipped = `<a href="${escapeHtml(prReceiptHref(repo, n, { featureKey: back.featureKey, days: back.days }))}">${shipped}</a>`;

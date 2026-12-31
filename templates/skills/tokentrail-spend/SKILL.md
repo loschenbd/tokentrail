@@ -66,6 +66,7 @@ the numbers yourself. All commands accept `--help`.
 - `tokentrail report --days 7` — last week's spend by feature
 - `tokentrail report --feature <key>` — one feature's history
 - `tokentrail report --source copilot` — GitHub Copilot spend by branch and model
+- `tokentrail report --source codex` — OpenAI Codex spend by branch and model (API-equivalent)
 - `tokentrail sessions --top 20` — biggest individual sessions, with each one's subagent and Workflow spend
 - `tokentrail sessions --feature <key>` — the sessions behind one feature
 - `tokentrail agents --days 30` — main thread vs subagents vs Workflow runs, cost by agent type, and the costliest runs

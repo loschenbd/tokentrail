@@ -1,3 +1,4 @@
+import { TOOL_NAMES, untitledReason, type OtherTool } from '../lib/other-tools.js';
 import { PRICE_BASIS_TEXT } from '../../lib/attribution.js';
 import { PROMPT_MAX } from '../../services/jsonl-reader.js';
 import type { SessionReceiptVM } from '../data/receipt.js';
@@ -82,15 +83,15 @@ function masthead(p: SessionPageVM): SafeHtml {
   const prompt = p.head.prompt;
   const h1 = title
     ? html`${title}`
-    : raw(p.copilot ? notRecorded('Copilot sessions come in without a title.', 'Copilot session') : notRecorded('Claude Code wrote no title for this session, and no prompt of it is on record.', 'Untitled session'));
-  const who = p.copilot ? 'Copilot session' : 'Session';
+    : raw(p.tool ? notRecorded(untitledReason(p.tool), `${TOOL_NAMES[p.tool]} session`) : notRecorded('Claude Code wrote no title for this session, and no prompt of it is on record.', 'Untitled session'));
+  const who = p.tool ? `${TOOL_NAMES[p.tool]} session` : 'Session';
   const where = p.head.projectName ? ` in ${p.head.projectName}` : '';
-  const basis = p.copilot ? 'estimated from the recorded cost' : 'estimated at list prices';
+  const basis = p.tool === 'copilot' ? 'estimated from the recorded cost' : p.tool === 'codex' ? "API-equivalent estimate at OpenAI's list prices" : 'estimated at list prices';
   return entityMasthead({
     meta: html`${who}${where}, ${span(p.head.firstAt, p.head.lastAt)} <span class="est">${basis}</span>`,
     title: h1,
     deck: deck(prompt, Boolean(p.head.aiTitle)),
-    track: p.track ? track(trackSteps(p.track)) : null,
+    track: p.track ? track(trackSteps(p.track, p.tool)) : null,
   });
 }
 
@@ -123,11 +124,16 @@ function hhmm(d: Date): string {
 }
 
 /** Branch → commits → PR → merged, each step done, under way, or not yet. */
-export function trackSteps(t: SessionTrack): Step[] {
+export function trackSteps(t: SessionTrack, tool: OtherTool | null = null): Step[] {
   const steps: Step[] = [];
   if (t.branch) steps.push({ state: 'done', text: html`Branch<small>${branchName(t.branch)}</small>` });
   else if (t.mainline) steps.push({ state: 'done', text: html`Main line<small>${t.mainline}</small>` });
   else steps.push({ state: 'todo', text: html`No branch` });
+  // Nothing links another tool's sessions to commits or PRs, so "No commits" would be a guess.
+  if (tool && t.commits === 0 && t.prs.length === 0) {
+    steps.push({ state: 'todo', text: html`Commits and PRs<small>not linked for ${TOOL_NAMES[tool]}</small>` });
+    return steps;
+  }
   steps.push(t.commits > 0
     ? { state: 'done', text: html`${t.commits.toLocaleString('en-US')} ${t.commits === 1 ? 'commit' : 'commits'}` }
     : { state: 'todo', text: html`No commits` });
@@ -165,7 +171,9 @@ function figures(p: SessionPageVM): SafeHtml {
     { k: 'Active', v: duration(f.activeMs), note: `of ${duration(f.spanMs)}; ${pauses}` },
     turns,
     { k: 'Cache hit', v: f.cacheHit === null ? '—' : html`${Math.round(f.cacheHit * 100)}<small>%</small>`, note: 'of input tokens read from cache' },
-    { k: 'Rebuilds', v: f.rebuilds.toLocaleString('en-US'), note: rebuilt },
+    p.tool === 'codex'
+      ? { k: 'Rebuilds', v: '—', note: html`not judged for Codex's cache` }
+      : { k: 'Rebuilds', v: f.rebuilds.toLocaleString('en-US'), note: rebuilt },
   ]);
 }
 

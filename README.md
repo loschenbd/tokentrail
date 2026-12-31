@@ -305,6 +305,7 @@ It reads these and never changes them.
 | Cursor's AI-line tracking | `~/.cursor/ai-tracking/ai-code-tracking.db` | AI-written lines per branch (`tokentrail cursor`). |
 | Cursor's local storage | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | Only with `cursor-cloud` on: the session token it sends to cursor.com. |
 | GitHub Copilot CLI's store | `~/.copilot/session-store.db` (`$COPILOT_HOME`) | `tokentrail copilot`. |
+| Codex's session files | `~/.codex/sessions` and `~/.codex/archived_sessions` (`$CODEX_HOME`) | Token counts, models, folders and branches (`tokentrail codex`, and the daemon every 10 minutes). It keeps nothing of the conversation, and never opens `auth.json`. |
 | The Keychain item `Claude Code-credentials` | Your login keychain | Only with `claude-limits` on: the login token it sends to api.anthropic.com. It never refreshes or stores it. |
 | What Claude Code passes the statusline | Standard input | The 5-hour and weekly percentages, which go to the daemon on this Mac. |
 | Its own files | `.env`, `~/.config/tokentrail/config.json`, `settings.json` | Your settings and tokens. |
@@ -528,6 +529,7 @@ tokentrail network     # Turn a network switch on or off: offline, claude-limits
 tokentrail ingest      # Load new usage events into the local ledger.
 tokentrail cursor      # Track Cursor AI usage (local lines, plus cloud account spend when it's on).
 tokentrail copilot     # Ingest GitHub Copilot CLI usage into the ledger.
+tokentrail codex       # Ingest OpenAI Codex usage into the ledger.
 tokentrail enrich      # Pull PR metadata for branches we've seen.
 tokentrail rollup      # Aggregate events into daily feature rollups (the dates changed since the last; --full for every date).
 tokentrail report      # Follow token usage across recent work.
@@ -1014,11 +1016,55 @@ unaffected.
 > authorized… requires an enterprise or organization policy"). In that case no
 > usage is recorded locally and there is nothing to ingest.
 
+## Codex integration
+
+`tokentrail codex` tracks usage from [OpenAI Codex](https://github.com/openai/codex),
+from the session files it keeps on this Mac.
+
+### How it works
+
+Codex writes each session to `~/.codex/sessions` (or `$CODEX_HOME/sessions`),
+and moves the ones you archive to `archived_sessions`. Tokentrail reads both
+**read-only** and writes each response into `usage_events` with
+`source='codex'`, so Codex spend counts toward your total and attributes to
+repo, branch and feature as Claude Code's does.
+
+- **Cost** is an API-equivalent estimate at
+  [OpenAI's list prices](https://developers.openai.com/api/docs/pricing),
+  including the long-context rates and the Fast, Ultrafast and Flex tiers. If
+  you use Codex on a ChatGPT plan, OpenAI doesn't bill you per token: the
+  figure is what the same tokens would have cost on the API, not a charge.
+- **Prices** come with Tokentrail (`config/pricing-openai.ts`). A model they
+  don't list borrows the nearest one's, and [trail health](#trail-health) says so.
+- **Cached input** is priced at its own rate and counted once. So are forked,
+  resumed, archived and compressed sessions, and subagents count under the
+  session that started them. Compressed files need Node 22.15 or newer.
+- **Branch** is the one the session started on. Codex sessions have no title,
+  and their commits and PRs aren't linked.
+
+It makes no network calls. Spend on the OpenAI API outside Codex isn't covered.
+
+### Configuration
+
+| Key | Type | Default | Notes |
+|-----|------|---------|-------|
+| `codexHome` | string | `~/.codex` (honors `$CODEX_HOME`) | Codex's home folder. Set it here if you use `$CODEX_HOME`, because the daemon doesn't see your shell's variables. |
+
+### Running the command
+
+```bash
+tokentrail codex                 # Ingest new Codex usage into the ledger
+tokentrail report --source codex # Codex spend by branch + model
+```
+
+`tokentrail run-all` includes Codex, and the daemon looks for new Codex usage
+every 10 minutes.
+
 ## Budget & burn rate
 
 Set a monthly budget and Tokentrail tracks cycle-to-date spend against it, with
 a forecast to cycle end. The budget covers **all sources you see in your
-total** — Claude Code, Copilot, and Cursor combined — and every project,
+total** — Claude Code, Copilot, Codex, and Cursor combined — and every project,
 hidden ones too: hiding a project tidies the pages, but the bill still
 includes it.
 
@@ -1033,7 +1079,7 @@ Budget — cycle 2026-08-01 → 2026-09-01 (day 15/31)
   Spent $126.40 of $200.00 (63.2%).
   On track to finish at $231.80, 1.2× the budget.
   Likely $198.40 to $265.20, from your usual weekdays and weekends.
-  (estimated · Claude + Copilot + Cursor)
+  (estimated · Claude + Copilot + Codex + Cursor)
 ```
 
 The bar fills with what's spent, and a caret marks where the cycle is
@@ -1444,7 +1490,7 @@ receipt:
 Claude Code deletes transcripts after `cleanupPeriodDays` (30 days by
 default). Older calls say **Transcript gone**. Their tokens and cost stay in
 the ledger. Receipts read the transcripts and never change them. Copilot
-calls say **No transcript**, because Tokentrail reads only Claude Code's.
+and Codex calls say **No transcript**, because Tokentrail reads only Claude Code's.
 
 ### Running now
 
@@ -1496,12 +1542,12 @@ design.)
 ### Per-harness views
 
 Spend has a **Source** row beside its Window that narrows the page to a
-single harness: **Claude Code**, **GitHub Copilot**, or **Cursor**. **All**
+single harness: **Claude Code**, **GitHub Copilot**, **Codex**, or **Cursor**. **All**
 (the default) shows the blended total. The row lists only sources that have
 data, and the choice rides in the address (`/spend?source=claude&days=30`),
 so scoped views are linkable.
 
-Claude and Copilot are re-aggregated from `usage_events` with the *same*
+Claude, Copilot and Codex are re-aggregated from `usage_events` with the *same*
 attribution the blended rollup uses, so a project's scoped spend always sums
 back to its share of the total. Cursor is metered per day, so its view has
 each day's total but nothing to break down by project or feature, and says

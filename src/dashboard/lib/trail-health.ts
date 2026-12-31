@@ -17,10 +17,12 @@ export type IssueId =
 
 export type UnpricedModel = {
   model: string;
-  /** Claude Code calls in the last 30 days. */
+  /** Its calls in the last 30 days. */
   calls: number;
   /** The rate it borrows, e.g. "Claude Opus 5.5". */
   pricedAs: string;
+  /** A Codex model: its rates come with a release, not from Anthropic's page. */
+  openai?: boolean;
 };
 
 export type TrailIssue = {
@@ -240,7 +242,10 @@ function unpricedIssue(l: LedgerReadings): TrailIssue | null {
     detail: ms.length === 1
       ? `${first.model} has no rate of its own, so its ${plural(first.calls, 'call')} in the last 30 days are priced as ${first.pricedAs}.`
       : `${ms.length} models have no rate of their own, so their calls in the last 30 days are priced as the nearest model: ${list}.`,
-    fix: 'Run `tokentrail pricing refresh` for the latest rates, or set one with `tokentrail pricing set`.',
+    fix: [
+      ms.some((m) => !m.openai) ? 'Run `tokentrail pricing refresh` for the latest rates, or set one with `tokentrail pricing set`.' : '',
+      ms.some((m) => m.openai) ? 'OpenAI rates come with Tokentrail, so a newer version may have them.' : '',
+    ].filter(Boolean).join(' '),
     models: ms,
   };
 }

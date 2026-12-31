@@ -445,6 +445,8 @@ describe('POST /api/statusline', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'tokentrail-statusline-'));
     process.env.TRACKER_DB_PATH = join(tmp, 'test.db');
     process.env.CLAUDE_CONFIG_DIR = tmp; // no transcripts for the background freshen to find
+    const originalCodex = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = tmp;
     const observed: unknown[] = [];
     const app = buildServer({
       defaultDays: 30, authToken: 'secret', port: 4999,
@@ -473,6 +475,8 @@ describe('POST /api/statusline', () => {
       closeDb();
       if (originalPath === undefined) delete process.env.TRACKER_DB_PATH;
       else process.env.TRACKER_DB_PATH = originalPath;
+      if (originalCodex === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = originalCodex;
       if (originalConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = originalConfig;
     }

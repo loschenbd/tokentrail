@@ -224,6 +224,7 @@ function main(): void {
         sourceBudgets: {
           claude: numOrNull(fd.get('claude')),
           copilot: numOrNull(fd.get('copilot')),
+          codex: numOrNull(fd.get('codex')),
           cursor: numOrNull(fd.get('cursor')),
         },
       };

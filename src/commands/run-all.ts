@@ -48,6 +48,14 @@ export async function runAll(opts: RunAllOptions = {}): Promise<void> {
   }
 
   try {
+    console.log('\n→ codex');
+    const { runCodex } = await import('./codex.js');
+    await runCodex();
+  } catch (err) {
+    console.warn(`Codex stage failed (non-fatal): ${(err as Error).message}`);
+  }
+
+  try {
     // Once a day at most, and skipped when it's switched off or offline
     // (lib/network.ts). Runs before rollup so a repricing lands in this
     // run's totals.

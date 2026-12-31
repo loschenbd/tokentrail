@@ -1,5 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
-import { copilotSessionIds } from './session-rows.js';
+import { otherToolSessions } from './session-rows.js';
+import type { OtherTool } from '../lib/other-tools.js';
+import { openAiRates } from '../../lib/openai-rates.js';
 import {
   explainStep,
   NOT_SHIPPED,
@@ -93,8 +95,8 @@ export type ShippedSlice = { kind: 'pr' | 'other' | 'not-shipped'; key: string; 
 export type SessionReceiptVM = {
   sessionId: string;
   title: string | null;
-  // Copilot ingest records no title, so an untitled one says so.
-  copilot: boolean;
+  // Set when it isn't Claude Code's: those sessions have no title or transcript.
+  tool: OtherTool | null;
   folder: string | null;
   firstSeen: string | null;
   lastSeen: string | null;
@@ -209,11 +211,12 @@ function agentLabel(r: CallRow): string | null {
 
 function rateOf(r: CallRow, book: ReturnType<typeof loadRateBook>): CallRate {
   const prompt = r.input_tokens + r.cache_write_tokens + r.cache_read_tokens;
-  const res = book.resolve(r.model, r.timestamp, prompt);
+  const res = (r.source === 'codex' ? openAiRates(r.speed) : book).resolve(r.model, r.timestamp, prompt);
   const notes: string[] = [];
   if (res.match === 'family') notes.push(`no rate for ${r.model} that day, so priced as its family's nearest model`);
   if (res.entry && res.entry.promptOver > 0) notes.push(`long-context rate (prompt over ${res.entry.promptOver.toLocaleString('en-US')} tokens)`);
   if (r.speed === 'fast') notes.push('fast mode');
+  else if (r.source === 'codex' && r.speed) notes.push(`${r.speed} tier`);
   if (r.inference_geo === 'us') notes.push(`US-only inference ×${US_INFERENCE_MULTIPLIER}`);
   if (r.web_search_requests > 0) notes.push(`${r.web_search_requests} web search${r.web_search_requests === 1 ? '' : 'es'}`);
   if (r.iterations_json) notes.push('billed for more than one attempt (fallback, advisor or compaction)');
@@ -366,7 +369,7 @@ function sessionReceipt(
   return {
     sessionId,
     title: session?.title ?? null,
-    copilot: copilotSessionIds(db, [sessionId]).has(sessionId),
+    tool: otherToolSessions(db, [sessionId]).get(sessionId) ?? null,
     folder: dir ? tildify(dir) : null,
     firstSeen: session?.first ?? firstAt,
     lastSeen: session?.last ?? lastAt,
@@ -413,7 +416,7 @@ export function buildCall(
   sessionId: string,
   eventId: string,
   transcripts: TranscriptLocator = new TranscriptLocator()
-): { call: ReceiptCall; sessionTitle: string | null; sessionCopilot: boolean; file: string | null } | null {
+): { call: ReceiptCall; sessionTitle: string | null; sessionTool: OtherTool | null; file: string | null } | null {
   const row = db
     .prepare(`SELECT ${CALL_COLUMNS}, ${SIGNAL_COLUMNS} ${SIGNAL_JOINS} WHERE e.session_id = ? AND e.id = ?`)
     .get(sessionId, eventId) as CallRow | undefined;
@@ -427,7 +430,7 @@ export function buildCall(
   return {
     call: toCall(row, resolver()(row), sliceOf(bucket, cut.assignment), loadRateBook(db), file !== null),
     sessionTitle: session?.title ?? null,
-    sessionCopilot: copilotSessionIds(db, [sessionId]).has(sessionId),
+    sessionTool: otherToolSessions(db, [sessionId]).get(sessionId) ?? null,
     file,
   };
 }
@@ -447,7 +450,7 @@ function inputsOf(r: SignalRow): Array<[string, string]> {
 
 // --- Feature and project receipts --------------------------------------------
 
-export type ScopeSession = { sessionId: string; title: string | null; copilot?: boolean; first: string; last: string; usd: number; calls: number };
+export type ScopeSession = { sessionId: string; title: string | null; tool?: OtherTool; first: string; last: string; usd: number; calls: number };
 export type ScopeModel = { model: string; calls: number; input: number; output: number; cacheWrite: number; cacheRead: number; usd: number };
 
 export type ScopeReceiptVM = {
@@ -544,7 +547,7 @@ export function buildScopeReceipt(
     JSON.stringify([...sessions.keys()])
   ) as Array<{ id: string; title: string | null }>;
   for (const t of titles) sessions.get(t.id)!.title = t.title;
-  for (const id of copilotSessionIds(db, [...sessions.keys()])) sessions.get(id)!.copilot = true;
+  for (const [id, tool] of otherToolSessions(db, [...sessions.keys()])) sessions.get(id)!.tool = tool;
 
   const f = scope.kind === 'project' ? parseProjectKey(scope.projectKey) : null;
   return {
@@ -721,7 +724,7 @@ export function buildPrReceipt(
     .all(JSON.stringify([...sessions.keys()])) as Array<{ id: string; title: string | null }>) {
     sessions.get(t.id)!.title = t.title;
   }
-  for (const id of copilotSessionIds(db, [...sessions.keys()])) sessions.get(id)!.copilot = true;
+  for (const [id, tool] of otherToolSessions(db, [...sessions.keys()])) sessions.get(id)!.tool = tool;
   const byFeature = [...features.values()].sort((a, b) => b.usd - a.usd).map((f) => ({ ...f, usd: round2(f.usd) }));
   const top = byFeature[0];
   const shas = [...cut.assignment.byCommit].filter(([, k]) => k === key).map(([sha]) => sha);

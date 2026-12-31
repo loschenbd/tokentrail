@@ -6,7 +6,7 @@ import { addDays, FORECAST_WEEKS, forecastCycle, type MonthForecast } from './sp
 
 // Budget status for the current billing cycle. Null when no budget is
 // configured (feature is opt-in). Spend covers ALL sources the user sees as
-// their total: usage_events (Claude + Copilot) + Cursor's per-day rollup — so
+// their total: usage_events (Claude + Copilot + Codex) + Cursor's per-day rollup — so
 // the budget tracks the same blended number as the headline total. It counts
 // every project, hidden ones too: hiding a project tidies the pages, but the
 // bill still includes it.
@@ -40,12 +40,12 @@ export type BudgetStatus = {
   state: 'ok' | 'warn' | 'over';
 };
 
-export type BudgetSourceKey = 'claude' | 'copilot' | 'cursor';
+export type BudgetSourceKey = 'claude' | 'copilot' | 'codex' | 'cursor';
 export type SourceBudgetStatus = BudgetStatus & { key: BudgetSourceKey; label: string };
 export type BudgetReport = BudgetStatus & { sources: SourceBudgetStatus[] };
 
 const SOURCE_LABELS: Record<BudgetSourceKey, string> = {
-  claude: 'Claude Code', copilot: 'Copilot', cursor: 'Cursor',
+  claude: 'Claude Code', copilot: 'Copilot', codex: 'Codex', cursor: 'Cursor',
 };
 
 // Pure: spend + forecast + budget + cycle position → the full status shape.
@@ -117,7 +117,7 @@ export function buildBudget(
   // leaves it undefined and we take the local day.
   opts: { budgetUsd: number | null; cycleStartDay: number; sourceBudgets?: SourceBudgets; today?: string }
 ): BudgetReport | null {
-  const sb: SourceBudgets = opts.sourceBudgets ?? { claude: null, copilot: null, cursor: null };
+  const sb: SourceBudgets = opts.sourceBudgets ?? { claude: null, copilot: null, codex: null, cursor: null };
   const hasGlobal = !!opts.budgetUsd && opts.budgetUsd > 0;
   const configuredSources = (Object.keys(sb) as BudgetSourceKey[]).filter((k) => sb[k] && sb[k]! > 0);
   if (!hasGlobal && configuredSources.length === 0) return null;

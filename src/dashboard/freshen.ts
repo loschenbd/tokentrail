@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { runIngest, type IngestSummary } from '../commands/ingest.js';
+import { runCodex } from '../commands/codex.js';
 import { activeTranscripts } from '../services/active-transcripts.js';
 import { rollupPending, runRollup } from '../commands/rollup.js';
 import { getDb } from '../db/db.js';
@@ -112,6 +113,18 @@ let liveIngestOn = false;
 let lastIngestOkAt = 0;
 let ingestFailures = 0;
 
+// Codex sessions, with each full scan. No hook of Claude Code's would bring
+// them in for someone who only uses Codex. Its failure isn't Claude's: the
+// trail stays healthy without it.
+async function codexCycle(): Promise<number> {
+  try {
+    return (await runCodex({ quiet: true })).newEvents;
+  } catch (err) {
+    console.error('[dashboard] Codex ingest failed:', err instanceof Error ? err.message : err);
+    return 0;
+  }
+}
+
 async function ingestCycle(now: number): Promise<IngestSummary> {
   lastIngestAt = now;
   try {
@@ -119,6 +132,7 @@ async function ingestCycle(now: number): Promise<IngestSummary> {
     if (fullScanDue(now, lastFullScanAt)) {
       lastFullScanAt = now;
       summary = await runIngest();
+      summary.newEvents += await codexCycle();
     } else {
       summary = await runIngest({ files: activeTranscripts(getDb(), { now }) });
     }

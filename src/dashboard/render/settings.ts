@@ -124,6 +124,7 @@ function renderBudgetFieldset(vm: SettingsViewModel): string {
       <label>Cycle start day <input name="budgetCycleStartDay" type="number" min="1" max="28" step="1" value="${b.budgetCycleStartDay}"></label>
       <label>Claude Code cap $ <input name="claude" type="number" min="0" step="1" value="${num(b.sourceBudgets.claude)}"></label>
       <label>Copilot cap $ <input name="copilot" type="number" min="0" step="1" value="${num(b.sourceBudgets.copilot)}"></label>
+      <label>Codex cap $ <input name="codex" type="number" min="0" step="1" value="${num(b.sourceBudgets.codex)}"></label>
       <label>Cursor cap $ <input name="cursor" type="number" min="0" step="1" value="${num(b.sourceBudgets.cursor)}"></label>
       <button type="submit">Save budget</button>
     </fieldset>

@@ -13,7 +13,7 @@ export type UsageEvent = {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   estimatedCostUsd: number;
-  source: 'jsonl' | 'hook' | 'copilot';
+  source: 'jsonl' | 'hook' | 'copilot' | 'codex';
 };
 
 export type WorkUnit = {

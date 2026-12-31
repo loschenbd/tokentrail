@@ -1,3 +1,4 @@
+import { TOOL_NAMES, type OtherTool } from './lib/other-tools.js';
 import { readFile } from 'node:fs/promises';
 import { daemonNetworkView, isLoopbackUrl, offlineReason, readNetworkInputs } from '../lib/network.js';
 import { userInfo } from 'node:os';
@@ -221,8 +222,8 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const q = req.url.indexOf('?');
     return reply.code(302).header('location', to + (q >= 0 ? req.url.slice(q) : '')).send();
   };
-  const sessionName = (title: string | null, copilot: boolean) =>
-    title ? shortTitle(title, 60) : copilot ? 'Copilot session' : 'Session';
+  const sessionName = (title: string | null, tool: OtherTool | null) =>
+    title ? shortTitle(title, 60) : tool ? `${TOOL_NAMES[tool]} session` : 'Session';
 
   // Spend: any window of the ledger. The masthead, filters, calendar and PR
   // strip sit on top; below them, the window broken down five ways (?by=).
@@ -352,7 +353,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     // The calls' trail lives in the Calls sheet; the turn chart above the tabs.
     const trail = tab === 'calls' ? buildSessionTrail(db, req.params.id) : null;
     const scripts = [...(page.turns?.length ? ['turn-chart.js'] : []), ...(trail ? ['session-trail.js'] : [])];
-    const name = shortTitle(sessionTitle(page) ?? sessionName(vm.title, vm.copilot), 60);
+    const name = shortTitle(sessionTitle(page) ?? sessionName(vm.title, vm.tool), 60);
     // Spend › project › feature › this session, each step that has a page of its own.
     const crumbs: Crumb[] = [spendCrumb(opts.defaultDays)];
     if (page.head.projectKey && page.head.projectName && !page.head.projectKey.startsWith('__')) {
@@ -380,10 +381,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     return receiptPage(
       reply,
       'Call',
-      renderCallDetail({ sessionId: req.params.id, sessionTitle: found.sessionTitle, sessionCopilot: found.sessionCopilot, call: found.call, file: found.file, lines }),
+      renderCallDetail({ sessionId: req.params.id, sessionTitle: found.sessionTitle, sessionTool: found.sessionTool, call: found.call, file: found.file, lines }),
       [
         spendCrumb(opts.defaultDays),
-        { label: sessionName(found.sessionTitle, found.sessionCopilot), href: `/session/${encodeURIComponent(req.params.id)}` },
+        { label: sessionName(found.sessionTitle, found.sessionTool), href: `/session/${encodeURIComponent(req.params.id)}` },
         { label: 'Call' },
       ]
     );
@@ -768,7 +769,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.post('/api/budget', async (req, reply) => {
     const body = req.body as {
       monthlyBudgetUsd?: unknown; budgetCycleStartDay?: unknown;
-      sourceBudgets?: { claude?: unknown; copilot?: unknown; cursor?: unknown };
+      sourceBudgets?: { claude?: unknown; copilot?: unknown; codex?: unknown; cursor?: unknown };
     };
     // Maps blank/whitespace/null/undefined/0 -> null (no cap), matching the
     // config's canonical meaning (lib/config.ts positiveOrNull collapses
@@ -794,7 +795,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     }
     if (body.sourceBudgets) {
       const sb: Partial<SourceBudgets> = {};
-      for (const k of ['claude', 'copilot', 'cursor'] as const) {
+      for (const k of ['claude', 'copilot', 'codex', 'cursor'] as const) {
         if (k in body.sourceBudgets) {
           const v = posOrNull((body.sourceBudgets as Record<string, unknown>)[k]);
           if (v === undefined) { reply.code(400); return { error: `${k} cap must be >= 0 or blank` }; }

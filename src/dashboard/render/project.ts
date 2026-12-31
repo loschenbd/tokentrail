@@ -1,3 +1,4 @@
+import { TOOL_NAMES, untitledReason } from '../lib/other-tools.js';
 import type { ProjectDetailVM } from '../data/project.js';
 import type { BranchLifecycle } from '../data/branches.js';
 import type { RailFindings } from '../data/today-rail.js';
@@ -292,7 +293,7 @@ function sessionsSheet(v: ProjectPageView): SafeHtml {
   const rows = shown.map((s) => {
     const title = s.title
       ? html`<a href="${`/session/${encodeURIComponent(s.sessionId)}`}">${shortTitle(s.title, 90)}</a>`
-      : html`<a href="${`/session/${encodeURIComponent(s.sessionId)}`}">${raw(s.copilot ? notRecorded('Copilot sessions come in without a title.', 'Copilot session') : notRecorded('Claude Code wrote no title for this session.', 'Untitled session'))}</a>`;
+      : html`<a href="${`/session/${encodeURIComponent(s.sessionId)}`}">${raw(s.tool ? notRecorded(untitledReason(s.tool), `${TOOL_NAMES[s.tool]} session`) : notRecorded('Claude Code wrote no title for this session.', 'Untitled session'))}</a>`;
     return html`<tr><td><span class="b-name"><span>${title}<span class="b-sub">${monthDay(s.date)} · ${s.sessionId.slice(0, 8)}</span></span></span></td><td class="r">${raw(receiptLink(sessionReceiptHref(s.sessionId), escapeText(money(s.cost))))}</td></tr>`;
   });
   const restUsd = all.slice(shown.length).reduce((a, s) => a + s.cost, 0);

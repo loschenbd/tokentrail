@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { estimateCostParts, estimateCostUsd, type CostInputs, type CostParts, type UsageIteration } from '../lib/cost.js';
 import type { RateBook } from '../lib/rate-book.js';
+import { openAiFingerprint, openAiRates } from '../lib/openai-rates.js';
 import { loadRateBook } from './model-rates.js';
 
 const FINGERPRINT_KEY = 'rate_card_fingerprint';
@@ -27,15 +28,17 @@ type PricedRow = {
   estimated_cost_usd: number;
 };
 
-export type CostedRow = Omit<PricedRow, 'id' | 'estimated_cost_usd'>;
+// `source` matters for Codex rows alone, which price at OpenAI's rates; a
+// read that can return them must select it.
+export type CostedRow = Omit<PricedRow, 'id' | 'estimated_cost_usd'> & { source?: string };
 
 export function costOfRow(row: CostedRow, book: RateBook): number {
-  return estimateCostUsd(costInputsOfRow(row), book);
+  return estimateCostUsd(costInputsOfRow(row), row.source === 'codex' ? openAiRates(row.speed) : book);
 }
 
 /** costOfRow split into what each kind of token cost. */
 export function costPartsOfRow(row: CostedRow, book: RateBook): CostParts {
-  return estimateCostParts(costInputsOfRow(row), book);
+  return estimateCostParts(costInputsOfRow(row), row.source === 'codex' ? openAiRates(row.speed) : book);
 }
 
 function costInputsOfRow(row: CostedRow): CostInputs {
@@ -47,7 +50,8 @@ function costInputsOfRow(row: CostedRow): CostInputs {
       cacheWriteTokens: row.cache_write_tokens,
       cacheWrite1hTokens: row.cache_write_1h_tokens,
       cacheReadTokens: row.cache_read_tokens,
-      speed: row.speed,
+      // A Codex row's service tier is in its rates already (openAiRates).
+      speed: row.source === 'codex' ? null : row.speed,
       inferenceGeo: row.inference_geo,
       webSearchRequests: row.web_search_requests,
       refusalCategory: row.refusal_category,
@@ -55,10 +59,11 @@ function costInputsOfRow(row: CostedRow): CostInputs {
   };
 }
 
-const SELECT_PRICED = `SELECT id, timestamp, model, input_tokens, output_tokens, cache_write_tokens,
+const SELECT_COLUMNS = `SELECT id, timestamp, model, input_tokens, output_tokens, cache_write_tokens,
             cache_write_1h_tokens, cache_read_tokens, speed, inference_geo,
             web_search_requests, refusal_category, iterations_json, estimated_cost_usd
-     FROM usage_events WHERE source = 'jsonl'`;
+     FROM usage_events`;
+const SELECT_PRICED = `${SELECT_COLUMNS} WHERE source = 'jsonl'`;
 // Highest rowid a reprice has covered at the current fingerprint. Rows above
 // it were inserted since, possibly by another tokentrail version sharing the
 // database (the old daemon during a brew upgrade) at another rate card.
@@ -134,6 +139,34 @@ export function repriceUsageEvents(
       setMeta(db, FINGERPRINT_KEY, fingerprint);
       setMeta(db, WATERMARK_KEY, String(maxRowid));
     }
+    if (changed > 0) markCostsChanged(db);
+  })();
+  return changed;
+}
+
+const OPENAI_FINGERPRINT_KEY = 'openai_rate_fingerprint';
+
+/**
+ * The same for Codex rows, at OpenAI's rates. Its own fingerprint, so an
+ * OpenAI price change doesn't reprice every Claude row, and an older version
+ * sharing the database doesn't see a changed one and reprice in turn.
+ */
+export function repriceCodexEvents(db: Database.Database): number {
+  const fingerprint = openAiFingerprint();
+  const known = db.prepare('SELECT value FROM app_meta WHERE key = ?').get(OPENAI_FINGERPRINT_KEY) as { value: string } | undefined;
+  if (known?.value === fingerprint) return 0;
+  const book = loadRateBook(db);
+  const update = db.prepare('UPDATE usage_events SET estimated_cost_usd = ? WHERE id = ?');
+  let changed = 0;
+  db.transaction(() => {
+    const rows = db.prepare(`${SELECT_COLUMNS} WHERE source = 'codex'`).all() as PricedRow[];
+    for (const row of rows) {
+      const cost = costOfRow({ ...row, source: 'codex' }, book);
+      if (cost === row.estimated_cost_usd) continue;
+      update.run(cost, row.id);
+      changed++;
+    }
+    setMeta(db, OPENAI_FINGERPRINT_KEY, fingerprint);
     if (changed > 0) markCostsChanged(db);
   })();
   return changed;

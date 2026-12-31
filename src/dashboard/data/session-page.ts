@@ -1,6 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
 import { isFeatureBranch, type PriceBasis } from '../../lib/attribution.js';
 import { getConfig } from '../../lib/config.js';
+import type { OtherTool } from '../lib/other-tools.js';
 import { loadRateBook } from '../../db/model-rates.js';
 import type { CostedRow } from '../../db/reprice.js';
 import type { RebuildCause } from '../../services/context-costs.js';
@@ -129,7 +130,7 @@ export type CountedToward = {
 
 export type SessionPageVM = {
   sessionId: string;
-  copilot: boolean;
+  tool: OtherTool | null;
   head: SessionHead;
   figures: SessionFigures;
   track: SessionTrack | null;
@@ -200,7 +201,7 @@ function sessionPage(
   const walk = db.prepare(
     `SELECT id, timestamp, model, input_tokens, output_tokens, cache_write_tokens, cache_write_1h_tokens, cache_read_tokens,
             speed, inference_geo, web_search_requests, refusal_category, iterations_json, estimated_cost_usd AS usd,
-            repo, branch, agent_id, agent_type, workflow_id
+            repo, branch, agent_id, agent_type, workflow_id, source
        FROM usage_events WHERE session_id = ? ORDER BY timestamp, id`
   );
   for (const r of walk.iterate(id) as IterableIterator<Row>) {
@@ -210,7 +211,8 @@ function sessionPage(
     // Where the cost went, call by call.
     const split = addToKinds(kinds, r, r.usd, book);
     // Rebuilds past each thread's first call; the lapsed ones followed a pause.
-    const judged = judge(r);
+    // The judge knows Claude's cache, not the one Codex uses.
+    const judged = r.source === 'codex' ? null : judge(r);
     const rebuilt = judged && judged.cause !== 'first' ? judged : null;
     const lapsedGap = rebuilt && (rebuilt.cause === 'idle_short' || rebuilt.cause === 'idle_long') ? rebuilt.gapMs : undefined;
     if (rebuilt) rebuilds++;
@@ -272,7 +274,7 @@ function sessionPage(
 
   return {
     sessionId: id,
-    copilot: whole.copilot,
+    tool: whole.tool,
     head: {
       aiTitle: session?.aiTitle ?? null,
       prompt: first?.prompt ?? session?.title ?? null,
@@ -516,7 +518,7 @@ export function countedToward(whole: SessionReceiptVM): CountedToward | null {
     calls: main.calls,
     totalCalls: whole.sessionCalls,
     usd: round2(main.usd),
-    basis: whole.copilot ? 'vendor-recorded' : 'list-price',
+    basis: whole.tool === 'copilot' ? 'vendor-recorded' : 'list-price',
     others: ranked.slice(1).map(({ featureKey, featureName, calls, usd }) => ({ featureKey, featureName, calls, usd: round2(usd) })),
   };
 }

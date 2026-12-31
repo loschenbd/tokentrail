@@ -99,6 +99,14 @@ program
   });
 
 program
+  .command('codex')
+  .description('Ingest OpenAI Codex usage from ~/.codex/sessions.')
+  .action(async () => {
+    const { runCodex } = await import('./commands/codex.js');
+    await runCodex();
+  });
+
+program
   .command('budget')
   .description('Show cycle-to-date spend vs your monthly budget, with a burn-rate forecast.')
   .option('--json', JSON_HELP)
@@ -130,7 +138,7 @@ program
   .option('--days <n>', 'Number of days to include (default 30)', '30')
   .option('--repo <slug>', 'Filter to a specific repo (substring match).')
   .option('--feature <key>', 'Filter to a specific feature (substring match).')
-  .option('--source <name>', 'Scope to one source: copilot | claude.')
+  .option('--source <name>', 'Scope to one source: claude | codex | copilot.')
   .option('--json', JSON_HELP)
   .option('--csv', CSV_HELP)
   .action(reportAction);
@@ -141,7 +149,7 @@ program
   .option('--days <n>', 'Number of days to include (default 30)', '30')
   .option('--repo <slug>', 'Filter to a specific repo (substring match).')
   .option('--feature <key>', 'Filter to a specific feature (substring match).')
-  .option('--source <name>', 'Scope to one source: copilot | claude.')
+  .option('--source <name>', 'Scope to one source: claude | codex | copilot.')
   .option('--json', JSON_HELP)
   .option('--csv', CSV_HELP)
   .action(reportAction);

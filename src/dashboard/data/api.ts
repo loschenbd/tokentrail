@@ -132,7 +132,7 @@ export function buildToday(
   // Hidden patterns, muted kinds + budget config join the cache key so editing
   // settings.json takes effect on the next poll without waiting for a DB write.
   const sb = cfg.sourceBudgets;
-  const cacheKey = `${todayCacheKey(db)};base=${baseUrl};hidden=${hidden.join(',')};muted=${(opts.muted ?? []).join(',')};budget=${cfg.monthlyBudgetUsd}:${cfg.budgetCycleStartDay}:${sb.claude},${sb.copilot},${sb.cursor}`;
+  const cacheKey = `${todayCacheKey(db)};base=${baseUrl};hidden=${hidden.join(',')};muted=${(opts.muted ?? []).join(',')};budget=${cfg.monthlyBudgetUsd}:${cfg.budgetCycleStartDay}:${sb.claude},${sb.copilot},${sb.codex},${sb.cursor}`;
   const cached = todayCache.get(db);
   if (cached && cached.key === cacheKey) return cached.value;
 

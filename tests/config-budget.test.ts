@@ -35,7 +35,7 @@ describe('saveBudgetConfig', () => {
     writeFileSync(cfgPath, JSON.stringify({ sourceBudgets: { claude: 150, copilot: 0, cursor: -5 } }));
     const cfg = loadConfigFrom(cfgPath);
     // 0 and negative coerce to null (no cap); positive kept.
-    assert.deepEqual(cfg.sourceBudgets, { claude: 150, copilot: null, cursor: null });
+    assert.deepEqual(cfg.sourceBudgets, { claude: 150, copilot: null, codex: null, cursor: null });
   });
 
   test('explicit null clears a budget key', () => {

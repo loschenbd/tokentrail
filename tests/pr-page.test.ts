@@ -28,7 +28,7 @@ function vm(over: Partial<PrReceiptVM> = {}): PrReceiptVM {
     activeDays: 3,
     sessions: [
       session(1, { title: 'Wire saved searches into the sidebar', usd: 48.55, calls: 432 }),
-      session(2, { title: null, copilot: true, first: '2026-12-01T09:00:00Z', last: '2026-12-02T09:00:00Z', usd: 25.46, calls: 208 }),
+      session(2, { title: null, tool: 'copilot', first: '2026-12-01T09:00:00Z', last: '2026-12-02T09:00:00Z', usd: 25.46, calls: 208 }),
       session(3, { title: null, usd: 20.6, calls: 176 }),
     ],
     commits: [

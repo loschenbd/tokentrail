@@ -624,7 +624,7 @@ describe('GET /spend', () => {
 
       writeFileSync(join(dir, 'config.json'), JSON.stringify({ monthlyBudgetUsd: 600, sourceBudgets: { claude: 400 } }));
       resetConfigCache();
-      const claude = buildBudget(db, { budgetUsd: 600, cycleStartDay: 1, sourceBudgets: { claude: 400, copilot: null, cursor: null } })!.sources[0]!;
+      const claude = buildBudget(db, { budgetUsd: 600, cycleStartDay: 1, sourceBudgets: { claude: 400, copilot: null, codex: null, cursor: null } })!.sources[0]!;
       assert.ok(Math.round(claude.projectedUsd) !== Math.round(budget.projectedUsd), 'the demo spends outside Claude Code, or this proves nothing');
       const claudeVisible = buildSpendHead(db, { window: { kind: 'month' }, now: new Date(), hidden: [DEMO_HIDDEN_PATTERN], rollupTable: materializeScopedRollup(db, 'claude') }).month.forecast!;
       const scoped = await h1Of('/spend?days=month&source=claude');

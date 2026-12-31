@@ -26,7 +26,7 @@ export const COMMAND_GROUPS: readonly CommandGroup[] = [
   {
     title: 'Maintain',
     commands: [
-      'run-all', 'ingest', 'cursor', 'copilot', 'rollup', 'cluster', 'enrich',
+      'run-all', 'ingest', 'cursor', 'copilot', 'codex', 'rollup', 'cluster', 'enrich',
       'infer-mainline', 'merges', 'label', 'attribute',
     ],
   },

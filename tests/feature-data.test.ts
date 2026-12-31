@@ -152,10 +152,10 @@ test('a Copilot session with no sessions row still gets its row in the list', ()
   assert.deepEqual(vm.sessions.map((s) => s.sessionId).sort(), ['c0ffee00-abcd', 's1']);
   const copilot = vm.sessions.find((s) => s.sessionId === 'c0ffee00-abcd')!;
   assert.equal(copilot.title, null);
-  assert.equal(copilot.copilot, true);
+  assert.equal(copilot.tool, 'copilot');
   assert.equal(copilot.date, d);
   assert.equal(copilot.cost, 10);
-  assert.equal(vm.sessions.find((s) => s.sessionId === 's1')!.copilot, false);
+  assert.equal(vm.sessions.find((s) => s.sessionId === 's1')!.tool, null);
 });
 
 test('the entity page: its project, its open PRs, its commit lines, and the period before', () => {

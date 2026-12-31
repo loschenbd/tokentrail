@@ -1,3 +1,4 @@
+import { TOOL_NAMES, untitledReason } from '../lib/other-tools.js';
 import { PER_PR_METHOD_TEXT, PRICE_BASIS_TEXT, type PrStanding } from '../../lib/attribution.js';
 import type { PrReceiptVM } from '../data/receipt.js';
 import { isGithubSlug } from '../data/shipped-state.js';
@@ -192,7 +193,7 @@ function sessionsSheet(v: PrPageView): SafeHtml {
     const href = sessionReceiptHref(s.sessionId, filter);
     const name = s.title
       ? html`${shortTitle(s.title, 90)}`
-      : raw(s.copilot ? notRecorded('Copilot sessions come in without a title.', 'Copilot session') : notRecorded('Claude Code wrote no title for this session.', 'Untitled session'));
+      : raw(s.tool ? notRecorded(untitledReason(s.tool), `${TOOL_NAMES[s.tool]} session`) : notRecorded('Claude Code wrote no title for this session.', 'Untitled session'));
     const when = monthDay(s.first) === monthDay(s.last) ? monthDay(s.first) : `${monthDay(s.first)}–${monthDay(s.last)}`;
     return html`<tr><td><span class="b-name"><span><a href="${`/session/${encodeURIComponent(s.sessionId)}`}">${name}</a><span class="b-sub">${when} · ${plural(s.calls, 'call')}</span></span></span></td><td class="r">${raw(receiptLink(href, escapeHtml(usd(s.usd))))}</td></tr>`;
   });

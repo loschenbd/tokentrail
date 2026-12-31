@@ -69,16 +69,16 @@ function withCopilot(): Database.Database {
 }
 
 describe("Today's sources", () => {
-  test("Copilot's share reads Copilot's calls alone, not every call in the window", () => {
+  test("Copilot's and Codex's shares read those tools' calls alone, not every call in the window", () => {
     const db = withCopilot();
     const reads = eventReads(db, () => {
       buildSources(db, { days: 1, claudeUsd: 100 });
       buildSources(db, { days: 30, claudeUsd: 1_000 });
     });
-    assert.equal(reads.length, 2, 'one read of the calls for each window');
-    for (const r of reads) {
-      const p = plan(db, r);
-      assert.ok(p.some((d) => d.includes('idx_usage_events_copilot')), `walks other calls to find Copilot's: ${oneLine(r.sql)}\n  ${p.join(' | ')}`);
+    assert.equal(reads.length, 4, 'one read of the calls for each tool and window');
+    for (const tool of ['copilot', 'codex']) {
+      const own = reads.filter((r) => plan(db, r).some((d) => d.includes(`idx_usage_events_${tool}`)));
+      assert.equal(own.length, 2, `walks other calls to find ${tool}'s:\n${reads.map((r) => `${oneLine(r.sql)}\n  ${plan(db, r).join(' | ')}`).join('\n')}`);
     }
     db.close();
   });

@@ -1,3 +1,5 @@
+import { TOOL_NAMES, untitledReason, type OtherTool } from '../lib/other-tools.js';
+import { NOT_OPENAI } from '../../lib/openai-rates.js';
 import type { CostParts } from '../../lib/cost.js';
 import { TRANSCRIPT_GONE_REASON, type TranscriptLine } from '../../services/transcripts.js';
 import type {
@@ -92,17 +94,20 @@ export function shortTitle(title: string, max = 140): string {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
-const COPILOT_TRANSCRIPT_REASON = "Tokentrail reads Claude Code transcripts only. Copilot's stay in its own session store. The call's tokens and cost are in the ledger.";
+const TOOL_TRANSCRIPT_REASON: Record<OtherTool, string> = {
+  copilot: "Tokentrail reads Claude Code transcripts only. Copilot's stay in its own session store. The call's tokens and cost are in the ledger.",
+  codex: "Tokentrail opens Claude Code transcripts only. From Codex's session files it takes the tokens, not the conversation. The call's tokens and cost are in the ledger.",
+};
 
 /** The marker for a call whose transcript can't be opened here, and why. */
-function noTranscript(copilot: boolean): string {
-  return copilot ? notRecorded(COPILOT_TRANSCRIPT_REASON, 'No transcript') : notRecorded(TRANSCRIPT_GONE_REASON, 'Transcript gone');
+function noTranscript(tool: OtherTool | null): string {
+  return tool ? notRecorded(TOOL_TRANSCRIPT_REASON[tool], 'No transcript') : notRecorded(TRANSCRIPT_GONE_REASON, 'Transcript gone');
 }
 
-function titleOf(title: string | null, max = 140, copilot = false): string {
+function titleOf(title: string | null, max = 140, tool: OtherTool | null = null): string {
   if (title) return escapeHtml(shortTitle(title, max));
-  return copilot
-    ? notRecorded('Copilot sessions come in without a title.', 'Copilot session')
+  return tool
+    ? notRecorded(untitledReason(tool), `${TOOL_NAMES[tool]} session`)
     : notRecorded('Claude Code wrote no title for this session.', '(no title)');
 }
 
@@ -127,9 +132,9 @@ export function sessionCallsNotes(vm: SessionReceiptVM): string {
       ? `Showing the ${plural(vm.shownCalls, 'call')} ${escapeHtml(vm.filter.text)}: <b>${usd(vm.shownUsd)}</b> of this session's ${usd(vm.sessionUsd)}. <a href="${sessionReceiptHref(vm.sessionId)}?tab=calls#detail">All its calls</a>`
       : '',
     vm.transcriptsGone > 0
-      ? vm.copilot
-        ? `${noTranscript(true)} for these calls: Tokentrail reads Claude Code transcripts only. Their tokens and cost are here.`
-        : `${noTranscript(false)} for ${vm.transcriptsGone === vm.shownCalls ? 'every one of these calls' : plural(vm.transcriptsGone, 'of these calls', 'of these calls')}. Their tokens and cost are still here.`
+      ? vm.tool
+        ? `${noTranscript(vm.tool)} for these calls: Tokentrail opens Claude Code transcripts only. Their tokens and cost are here.`
+        : `${noTranscript(null)} for ${vm.transcriptsGone === vm.shownCalls ? 'every one of these calls' : plural(vm.transcriptsGone, 'of these calls', 'of these calls')}. Their tokens and cost are still here.`
       : '',
     vm.folder ? `Ran in <span class="rc-mono">${escapeHtml(vm.folder)}</span>.` : '',
   ].filter(Boolean);
@@ -172,7 +177,7 @@ export function renderSlices(vm: SessionReceiptVM): string {
     .join('');
   return `<section class="rc-sheet-part"><h3 class="label">What it led to</h3>
     ${rows}
-    <div class="rc-note muted">Session-joined: each call counts toward the first commit or merge after it, at ${escapeHtml(PRICE_BASIS_TEXT[vm.copilot ? 'vendor-recorded' : 'list-price'])}. Calls after the last one are exploration, or work not committed yet.</div>
+    <div class="rc-note muted">Session-joined: each call counts toward the first commit or merge after it, at ${escapeHtml(PRICE_BASIS_TEXT[vm.tool === 'copilot' ? 'vendor-recorded' : 'list-price'])}. Calls after the last one are exploration, or work not committed yet.</div>
   </section>`;
 }
 
@@ -199,7 +204,7 @@ export function renderCalls(vm: SessionReceiptVM): string {
     <div class="rc-call rc-call-headrow" aria-hidden="true">
       <div class="rc-call-sum"><span class="rc-c-time">Time</span><span class="rc-c-model">Model</span><span class="rc-c-num">Input</span><span class="rc-c-num">Output</span><span class="rc-c-num">Cache write</span><span class="rc-c-num">Cache read</span><span class="rc-c-usd">Cost</span></div>
     </div>
-    ${vm.calls.map((c) => renderCall(vm.sessionId, c, vm.filter?.query ?? {}, vm.copilot)).join('')}
+    ${vm.calls.map((c) => renderCall(vm.sessionId, c, vm.filter?.query ?? {}, vm.tool)).join('')}
     ${pager}
   </div>`;
 }
@@ -229,13 +234,14 @@ function partsText(p: CostParts, c: ReceiptCall): string {
 
 function rateText(c: ReceiptCall): string {
   const r = c.rate;
+  if (r.pricedAs === NOT_OPENAI) return 'Not an OpenAI model: priced at $0.';
   if (r.match === 'free') return 'Not a Claude model: priced at $0.';
   const from = r.from ? `rate from ${r.from}` : 'rate since the model launched';
   const src = r.source ? `, ${r.source === 'bundled' ? 'bundled with Tokentrail' : r.source === 'manual' ? 'set by you' : "from Anthropic's pricing page"}` : '';
   return `${escapeHtml(r.pricedAs)} · ${from}${src}${r.notes.length ? ` · ${escapeHtml(r.notes.join(' · '))}` : ''}`;
 }
 
-function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter, copilot = false): string {
+function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter, tool: OtherTool | null = null): string {
   const feature = c.feature.inferred
     ? `<a href="/feature/${encodeURIComponent(c.feature.key)}">${escapeHtml(c.feature.name)}</a> <span class="muted">(inferred)</span>`
     : `<a href="/feature/${encodeURIComponent(c.feature.key)}">${escapeHtml(c.feature.name)}</a>`;
@@ -246,7 +252,7 @@ function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter, copi
   }
   const transcript = c.transcript
     ? `<a href="/session/${encodeURIComponent(sessionId)}/call/${encodeURIComponent(c.id)}">Open its lines</a>`
-    : noTranscript(copilot);
+    : noTranscript(tool);
   return `<details class="rc-call">
     <summary class="rc-call-sum">${callSummary(c)}</summary>
     <dl class="rc-dl">
@@ -264,7 +270,7 @@ function renderCall(sessionId: string, c: ReceiptCall, back: ReceiptFilter, copi
 export type CallDetail = {
   sessionId: string;
   sessionTitle: string | null;
-  sessionCopilot?: boolean;
+  sessionTool?: OtherTool | null;
   call: ReceiptCall;
   file: string | null;
   lines: TranscriptLine[];
@@ -273,7 +279,7 @@ export type CallDetail = {
 export function renderCallDetail(d: CallDetail): string {
   const c = d.call;
   const lines = [
-    `${escapeHtml(when(c.at))} · ${escapeHtml(c.model)}${c.agent ? ` · ${escapeHtml(c.agent)}` : ''} · from <a href="${sessionReceiptHref(d.sessionId)}">${titleOf(d.sessionTitle, 70, d.sessionCopilot)}</a>`,
+    `${escapeHtml(when(c.at))} · ${escapeHtml(c.model)}${c.agent ? ` · ${escapeHtml(c.agent)}` : ''} · from <a href="${sessionReceiptHref(d.sessionId)}">${titleOf(d.sessionTitle, 70, d.sessionTool)}</a>`,
     `Input ${tokens(c.tokens.input)} · output ${tokens(c.tokens.output)} · cache write ${tokens(c.tokens.cacheWrite)} · cache read ${tokens(c.tokens.cacheRead)}`,
     `Priced as ${rateText(c)}`,
     partsText(c.parts, c),
@@ -281,7 +287,7 @@ export function renderCallDetail(d: CallDetail): string {
   let body: string;
   if (!d.file) {
     body = `<div class="card"><div class="label">Transcript</div>
-      <p>${noTranscript(!!d.sessionCopilot)}. ${escapeHtml(d.sessionCopilot ? COPILOT_TRANSCRIPT_REASON : TRANSCRIPT_GONE_REASON)}</p></div>`;
+      <p>${noTranscript(d.sessionTool ?? null)}. ${escapeHtml(d.sessionTool ? TOOL_TRANSCRIPT_REASON[d.sessionTool] : TRANSCRIPT_GONE_REASON)}</p></div>`;
   } else if (d.lines.length === 0) {
     body = `<div class="card"><div class="label">Transcript</div>
       <p class="muted">The transcript is there, but no line in it carries this call's message id (<span class="rc-mono">${escapeHtml(c.id)}</span>). Claude Code may have rewritten the file.</p>
@@ -329,7 +335,7 @@ function sessionRows(rows: ScopeSession[], filter: ReceiptFilter): string {
   return rows
     .map(
       (s) => `<a class="rc-row rc-row-link" href="${escapeHtml(sessionReceiptHref(s.sessionId, filter))}">
-        <span class="rc-row-name">${titleOf(s.title, 90, s.copilot)}<span class="rc-row-meta">${escapeHtml(day(s.first))}${day(s.first) !== day(s.last) ? `–${escapeHtml(day(s.last))}` : ''} · ${plural(s.calls, 'call')}</span></span>
+        <span class="rc-row-name">${titleOf(s.title, 90, s.tool)}<span class="rc-row-meta">${escapeHtml(day(s.first))}${day(s.first) !== day(s.last) ? `–${escapeHtml(day(s.last))}` : ''} · ${plural(s.calls, 'call')}</span></span>
         <span class="rc-amt">${usd(s.usd)}</span>
       </a>`
     )

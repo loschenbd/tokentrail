@@ -3,7 +3,7 @@ import {
   US_INFERENCE_MULTIPLIER,
   WEB_SEARCH_USD_PER_REQUEST,
 } from '../../config/pricing.js';
-import { bundledRateBook, type RateBook } from './rate-book.js';
+import { bundledRateBook, type RateLookup } from './rate-book.js';
 import { copilotPricingFor } from '../../config/pricing-copilot.js';
 
 type TokenCounts = {
@@ -43,7 +43,7 @@ export type CostInputs = TokenCounts & {
   iterations?: UsageIteration[] | null;
 };
 
-export function estimateCostUsd(inputs: CostInputs, book: RateBook = bundledRateBook()): number {
+export function estimateCostUsd(inputs: CostInputs, book: RateLookup = bundledRateBook()): number {
   let tokens = 0;
   for (const [model, t] of billedAttempts(inputs)) tokens += priceAttempt(book, model, t, inputs);
   const search = (inputs.webSearchRequests ?? 0) * WEB_SEARCH_USD_PER_REQUEST;
@@ -60,7 +60,7 @@ export type CostParts = {
   webSearch: number;
 };
 
-export function estimateCostParts(inputs: CostInputs, book: RateBook = bundledRateBook()): CostParts {
+export function estimateCostParts(inputs: CostInputs, book: RateLookup = bundledRateBook()): CostParts {
   const parts: CostParts = { input: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, webSearch: 0 };
   const per = 1_000_000;
   for (const [model, t] of billedAttempts(inputs)) {
@@ -92,7 +92,7 @@ function billedAttempts(inputs: CostInputs): Array<[string, TokenCounts]> {
 }
 
 function priceAttempt(
-  book: RateBook,
+  book: RateLookup,
   model: string,
   t: TokenCounts,
   mods: Pick<CostInputs, 'speed' | 'inferenceGeo' | 'timestamp'>
@@ -104,7 +104,7 @@ function priceAttempt(
 // Token count times rate for each kind of token (per-million rates, so
 // divide by 1e6), plus the regional multiplier.
 function attemptParts(
-  book: RateBook,
+  book: RateLookup,
   model: string,
   t: TokenCounts,
   mods: Pick<CostInputs, 'speed' | 'inferenceGeo' | 'timestamp'>

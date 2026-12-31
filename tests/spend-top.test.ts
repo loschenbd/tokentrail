@@ -588,7 +588,8 @@ describe('GET /spend', () => {
   test('This month is a window of its own, with the budget', async () => {
     const page = await get('/spend?days=month');
     assert.match(page, /<a href="\/spend\?days=month" aria-current="true">This month<\/a>/);
-    assert.match(page, /<h1>\$[\d,]+ in [A-Z][a-z]+ so far\./);
+    // With cents while it's small, early on the 1st.
+    assert.match(page, /<h1>\$[\d,]+(\.\d\d)? in [A-Z][a-z]+ so far\./);
     assert.match(page, /\$600 budget/);
   });
 

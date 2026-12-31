@@ -16,13 +16,17 @@ import { captureStdout } from './fixtures/spend-ledger.js';
 // `tokentrail budget` says where the cycle is heading with the dashboard's
 // forecast: the figure, its likely range, or that there isn't enough history.
 
+// The cycle resets about two weeks from today, whatever today is. On a cycle's
+// last day there are no days left to be unsure of, so the range has no width.
+const cycleStartDay = ((new Date().getDate() + 13) % 28) + 1;
+
 const prev = process.env.TOKENTRAIL_CONFIG;
 let dir: string;
 let db: Database.Database;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'tt-budget-cmd-'));
-  writeFileSync(join(dir, 'config.json'), JSON.stringify({ monthlyBudgetUsd: 500 }));
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ monthlyBudgetUsd: 500, budgetCycleStartDay: cycleStartDay }));
   process.env.TOKENTRAIL_CONFIG = join(dir, 'config.json');
   resetConfigCache();
   db = new Database(':memory:');
@@ -53,7 +57,7 @@ describe('tokentrail budget', () => {
       const d = addDays(today, -i);
       seed(`e${i}`, d, weekdayOf(d) >= 5 ? 4 : i % 2 ? 8 : 14);
     }
-    const b = buildBudget(db, { budgetUsd: 500, cycleStartDay: 1 })!;
+    const b = buildBudget(db, { budgetUsd: 500, cycleStartDay })!;
     assert.ok(b.projectionReliable && b.projectedLowUsd! < b.projectedHighUsd!, 'the seed gives a forecast with a range');
     const out = await captureStdout(() => runBudget());
     assert.ok(out.includes(`  On track to finish at ${usd(b.projectedUsd)}, ${shareOfBudget(b.projectedUsd, 500)}.`), out);

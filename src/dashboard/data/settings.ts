@@ -3,6 +3,9 @@ import { readSettings, type AlertSettings } from '../../lib/settings.js';
 import { getConfig, type SourceBudgets } from '../../lib/config.js';
 import { bucketProject } from '../lib/project-bucket.js';
 import { matchesHiddenPattern, normalizeProjectToken } from '../lib/hidden-projects.js';
+import { TOOL_KEYS, type ToolKey } from '../lib/tools.js';
+import { firstCursorSlot } from './cursor-spend.js';
+import { presentScopes } from './scoped-rollup.js';
 
 export type SettingsViewModel = {
   llm: {
@@ -22,8 +25,19 @@ export type SettingsViewModel = {
     monthlyBudgetUsd: number | null;
     budgetCycleStartDay: number;
     sourceBudgets: SourceBudgets;
+    // The tools to offer a cap for: those this ledger has ever recorded, and
+    // any that has a cap already, so it can be changed or cleared.
+    tools: ToolKey[];
   };
 };
+
+function capTools(db: DatabaseType.Database | undefined, caps: SourceBudgets): ToolKey[] {
+  const used = new Set<string>(db ? presentScopes(db) : []);
+  // Cursor's daily rows go with each cycle; its quarter hours stay.
+  if (db && firstCursorSlot(db)) used.add('cursor');
+  const tools = TOOL_KEYS.filter((k) => used.has(k) || caps[k] != null);
+  return tools.length > 0 ? tools : ['claude'];
+}
 
 export function buildSettingsVM(db?: DatabaseType.Database): SettingsViewModel {
   const s = readSettings();
@@ -72,6 +86,7 @@ export function buildSettingsVM(db?: DatabaseType.Database): SettingsViewModel {
       monthlyBudgetUsd: cfg.monthlyBudgetUsd,
       budgetCycleStartDay: cfg.budgetCycleStartDay,
       sourceBudgets: cfg.sourceBudgets,
+      tools: capTools(db, cfg.sourceBudgets),
     },
   };
 }

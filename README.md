@@ -1186,7 +1186,8 @@ along the foot of the screen on a phone:
 - **Today** (`/`) says how the day is going in a sentence, then gives what
   each tool (Claude Code, Codex, Cursor, Copilot) cost today, this week and
   this month, the month against your budget if you set one, and, on a
-  Claude plan, its limits.
+  Claude plan, its limits. A tool with nothing spent this week or month
+  isn't listed, so one you don't use never shows.
   Below: the day's trail, what the day's spend built, and its sessions.
   With two tools or more in the day, the trail has a line for each, shaded
   out to where it's likely to end; choose a tool in the table to see it

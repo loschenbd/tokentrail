@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import type DatabaseType from 'better-sqlite3';
 import { buildSettingsVM } from '../src/dashboard/data/settings.js';
-import { saveBudgetConfig, resetConfigCache } from '../src/lib/config.js';
+import { renderSettings } from '../src/dashboard/render/settings.js';
+import { saveBudgetConfig,resetConfigCache } from '../src/lib/config.js';
 import { buildServer } from '../src/dashboard/server.js';
 import { _setDbForTest } from '../src/db/db.js';
 import { _setSettingsDirForTest } from '../src/lib/settings.js';
@@ -29,6 +30,28 @@ test('settings VM pre-fills budget values from config', () => {
   assert.equal(vm.budget.monthlyBudgetUsd, 200);
   assert.equal(vm.budget.budgetCycleStartDay, 5);
   assert.equal(vm.budget.sourceBudgets.claude, 150);
+});
+
+test('a cap is offered only for a tool used here, or one that has a cap already', () => {
+  const db = new Database(':memory:');
+  runMigrations(db);
+  const fields = () => [...renderSettings(buildSettingsVM(db)).matchAll(/ cap \$ <input name="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(fields(), ['claude'], 'an empty ledger');
+  const call = db.prepare(`INSERT INTO usage_events (id, session_id, timestamp, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd, source)
+    VALUES (?, 's', '2026-12-10T10:00:00.000Z', 'm', 0, 0, 0, 0, 1, ?)`);
+  call.run('a', 'codex');
+  assert.deepEqual(fields(), ['codex'], 'Codex alone');
+  call.run('b', 'jsonl');
+  db.prepare(`INSERT INTO cursor_slot_cost (at, usd, updated_at) VALUES ('2026-12-10T10:00:00.000Z', 1, 'x')`).run();
+  assert.deepEqual(fields(), ['claude', 'codex', 'cursor']);
+  writeFileSync(cfg, JSON.stringify({ sourceBudgets: { copilot: 10 } }));
+  resetConfigCache();
+  assert.deepEqual(fields(), ['claude', 'codex', 'cursor', 'copilot']);
+  // The form sends only the caps it shows: one left out is left alone.
+  saveBudgetConfig({ sourceBudgets: { claude: 50 } });
+  resetConfigCache();
+  assert.equal(buildSettingsVM(db).budget.sourceBudgets.copilot, 10);
+  db.close();
 });
 
 describe('POST /api/budget', () => {

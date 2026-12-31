@@ -1,5 +1,6 @@
 import { escapeHtml } from './shell.js';
 import type { SettingsViewModel } from '../data/settings.js';
+import { TOOL_LABELS } from '../lib/tools.js';
 
 export function renderSettings(vm: SettingsViewModel): string {
   const orHasKey = vm.llm.openrouter.hasKey;
@@ -122,10 +123,7 @@ function renderBudgetFieldset(vm: SettingsViewModel): string {
       <p class="hidden-projects-hint">Monthly spend caps (estimated). Leave a field blank for no cap.</p>
       <label>Monthly budget $ <input name="monthlyBudgetUsd" type="number" min="0" step="1" value="${num(b.monthlyBudgetUsd)}"></label>
       <label>Cycle start day <input name="budgetCycleStartDay" type="number" min="1" max="28" step="1" value="${b.budgetCycleStartDay}"></label>
-      <label>Claude Code cap $ <input name="claude" type="number" min="0" step="1" value="${num(b.sourceBudgets.claude)}"></label>
-      <label>Copilot cap $ <input name="copilot" type="number" min="0" step="1" value="${num(b.sourceBudgets.copilot)}"></label>
-      <label>Codex cap $ <input name="codex" type="number" min="0" step="1" value="${num(b.sourceBudgets.codex)}"></label>
-      <label>Cursor cap $ <input name="cursor" type="number" min="0" step="1" value="${num(b.sourceBudgets.cursor)}"></label>
+      ${b.tools.map((k) => `<label>${TOOL_LABELS[k]} cap $ <input name="${k}" type="number" min="0" step="1" value="${num(b.sourceBudgets[k])}"></label>`).join('\n      ')}
       <button type="submit">Save budget</button>
     </fieldset>
   </form>`;

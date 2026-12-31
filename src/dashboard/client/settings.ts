@@ -221,12 +221,11 @@ function main(): void {
       const body = {
         monthlyBudgetUsd: numOrNull(fd.get('monthlyBudgetUsd')),
         budgetCycleStartDay: Number(fd.get('budgetCycleStartDay') || 1),
-        sourceBudgets: {
-          claude: numOrNull(fd.get('claude')),
-          copilot: numOrNull(fd.get('copilot')),
-          codex: numOrNull(fd.get('codex')),
-          cursor: numOrNull(fd.get('cursor')),
-        },
+        // Only the caps on the form: a tool never used here has no field, and
+        // saving mustn't touch it.
+        sourceBudgets: Object.fromEntries(
+          ['claude', 'copilot', 'codex', 'cursor'].filter((k) => fd.has(k)).map((k) => [k, numOrNull(fd.get(k))]),
+        ),
       };
       const r = await fetch('/api/budget', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),

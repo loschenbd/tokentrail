@@ -123,6 +123,19 @@ describe("the day's trail, by tool", () => {
     db.close();
   });
 
+  test("a tool that isn't used here is never named, on the page or to the menu bar", () => {
+    const { db, call } = ledger();
+    call(at(0, 9), 19);
+    call(at(0, 10), 6, 'codex');
+    const t = buildDayTrail(db, { now: NOW });
+    const page = String(renderFigures(t, buildTodayFigures(db, { now: NOW }), NOW)) + String(renderTrailCard(t, ''));
+    assert.match(page, /Codex/);
+    assert.doesNotMatch(page, /cursor|copilot/i);
+    // The menu bar's list is made from these.
+    assert.deepEqual(t.tools.map((x) => x.key), ['claude', 'codex']);
+    db.close();
+  });
+
   test('one tool alone keeps the plain chart, and no total under its own row', () => {
     const { db, call } = ledger();
     call(at(0, 9), 19);

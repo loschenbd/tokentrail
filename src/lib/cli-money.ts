@@ -7,6 +7,8 @@ export function cliUsd(n: number): string {
 
 /** The line every money table ends with (constitution rule 3). */
 export const LIST_PRICES = 'Estimated at list prices.';
+/** Codex's: on a ChatGPT plan none of it is billed per token. */
+export const CODEX_PRICES = "API-equivalent estimate at OpenAI's list prices. A ChatGPT plan isn't billed per token.";
 
 /**
  * Rows of cells as aligned columns, two spaces apart: text columns padded

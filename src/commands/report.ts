@@ -4,6 +4,7 @@ import {
   rollupVisiblePredicate,
   eventsVisiblePredicate,
 } from '../dashboard/lib/hidden-projects.js';
+import { tildify } from '../dashboard/data/feature-provenance.js';
 import {
   envelope,
   fail,
@@ -16,13 +17,13 @@ import {
   type OutputFormat,
   printHiddenNote,
 } from '../lib/output-format.js';
-import { cliUsd, columns, LIST_PRICES } from '../lib/cli-money.js';
+import { cliUsd, columns, CODEX_PRICES, LIST_PRICES } from '../lib/cli-money.js';
 
 export type ReportOptions = {
   days?: number;
   repo?: string;
   feature?: string;
-  /** Scope the whole report to one usage source: 'copilot' | 'claude'. */
+  /** Scope the whole report to one usage source: 'claude' | 'codex' | 'copilot'. */
   source?: string;
   format?: OutputFormat;
 };
@@ -32,6 +33,7 @@ export type ReportOptions = {
 function sourceFilter(name: string): string[] | null {
   const n = name.toLowerCase();
   if (n === 'copilot') return ['copilot'];
+  if (n === 'codex') return ['codex'];
   if (n === 'claude') return ['jsonl', 'hook'];
   return null;
 }
@@ -71,7 +73,8 @@ export type SourceReport = {
   days: number;
   source: string;
   filters: { repo: string | null };
-  branches: Array<{ repo: string; branch: string; costUsd: number; sessions: number; events: number }>;
+  /** `folder`: where a Codex session outside any repo ran. */
+  branches: Array<{ repo: string; branch: string; folder?: string | null; costUsd: number; sessions: number; events: number }>;
   models: Array<{ model: string; costUsd: number; events: number }>;
   totals: { costUsd: number; sessions: number };
 };
@@ -148,16 +151,19 @@ export function buildSourceReport(
     params.push(opts.repo);
   }
 
+  // Codex runs outside a git repo too: its folder is then all there is to go by.
+  const folderSql = `CASE WHEN repo IS NULL AND source = 'codex' THEN project_dir END`;
   const branches = db
     .prepare(
       `SELECT COALESCE(repo, '(unattributed)') AS repo,
               COALESCE(branch, '(none)')       AS branch,
+              ${folderSql}                     AS folder,
               SUM(estimated_cost_usd)          AS costUsd,
               COUNT(DISTINCT session_id)       AS sessions,
               COUNT(*)                         AS events
        FROM usage_events
        WHERE ${where}
-       GROUP BY repo, branch
+       GROUP BY repo, branch, ${folderSql}
        ORDER BY costUsd DESC`
     )
     .all(...params) as SourceReport['branches'];
@@ -198,7 +204,7 @@ export async function runReport(opts: ReportOptions): Promise<void> {
   if (opts.source) {
     const sources = sourceFilter(opts.source);
     if (!sources) {
-      const msg = `Unknown source "${opts.source}". Try: copilot | claude.`;
+      const msg = `Unknown source "${opts.source}". Try: claude | codex | copilot.`;
       if (format === 'text') console.log(msg);
       else fail(msg);
       return;
@@ -343,7 +349,7 @@ export function sourceReportLines(d: SourceReport): string[] {
   const table = columns(
     [
       ['Repo · Branch', 'Cost', 'Sessions'],
-      ...d.branches.map((r) => [shorten(`${r.repo} · ${r.branch}`, 38), cliUsd(r.costUsd), String(r.sessions)]),
+      ...d.branches.map((r) => [shorten(`${r.folder ? tildify(r.folder) : r.repo} · ${r.branch}`, 38), cliUsd(r.costUsd), String(r.sessions)]),
       ['Total', cliUsd(d.totals.costUsd), String(d.totals.sessions)],
     ],
     ['left', 'right', 'right'],
@@ -354,7 +360,7 @@ export function sourceReportLines(d: SourceReport): string[] {
     d.models.map((m) => [m.model, cliUsd(m.costUsd), `${m.events.toLocaleString('en-US')} ${(m.events === 1 ? 'turn' : 'turns').padEnd(5)}`]),
     ['left', 'right', 'right'],
   );
-  out.push(...models.map((l) => `  ${l}`), LIST_PRICES);
+  out.push(...models.map((l) => `  ${l}`), d.source.toLowerCase() === 'codex' ? CODEX_PRICES : LIST_PRICES);
   return out;
 }
 

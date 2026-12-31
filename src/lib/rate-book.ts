@@ -40,6 +40,9 @@ export type ResolvedRate = {
   pricedAs: string;
 };
 
+/** What pricing a call needs of a rate book: Claude's, or OpenAI's (openai-rates.ts). */
+export type RateLookup = Pick<RateBook, 'resolve'>;
+
 /**
  * Canonical form of a model id as Claude Code, the API or a cloud provider
  * reports it: lowercase, no `[1m]` tag, no Vertex `@date`, no Bedrock

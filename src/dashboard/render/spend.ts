@@ -27,7 +27,7 @@ export { near };
 // filter row, the month as a calendar ledger beside its running total, and
 // what each PR merged in the window cost.
 
-const SOURCE_NAMES: Record<SourceScope, string> = { all: 'All', claude: 'Claude Code', copilot: 'Copilot', cursor: 'Cursor' };
+const SOURCE_NAMES: Record<SourceScope, string> = { all: 'All', claude: 'Claude Code', copilot: 'Copilot', codex: 'Codex', cursor: 'Cursor' };
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 /** A Spend address: its window, its source, and the calendar's month when it isn't the current one. */
@@ -163,7 +163,7 @@ function deck(vm: SpendHeadVM, projectDays: number, perPr?: CostPerPr | null): S
 export function renderSpendHead(vm: SpendHeadVM, projectDays: number, perPr?: CostPerPr | null): SafeHtml {
   const scope = vm.scope === 'all' ? null : html` · ${SOURCE_NAMES[vm.scope]}`;
   return html`<div class="mast spend-mast">
-  <p class="meta">${rangeLabel(vm.from, vm.to, vm.today.slice(0, 4))}${scope} <span class="est">estimated</span></p>
+  <p class="meta">${rangeLabel(vm.from, vm.to, vm.today.slice(0, 4))}${scope} <span class="est">${vm.scope === 'codex' ? 'API-equivalent estimate' : 'estimated'}</span></p>
   <h1>${headline(vm)}</h1>
   <p class="deck">${deck(vm, projectDays, perPr)}</p>
 </div>`;

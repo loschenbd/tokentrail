@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { SCHEMA_STATEMENTS } from './schema.js';
 import { healLocalRepoIdentities } from './repo-heal.js';
-import { repriceUsageEvents } from './reprice.js';
+import { repriceCodexEvents, repriceUsageEvents } from './reprice.js';
 import { ROLLUP_MARK_STATEMENTS } from './rollup-marks.js';
 import { backfillLimitWeeks } from '../services/limit-readings.js';
 
@@ -83,6 +83,9 @@ export function runMigrations(db: Database.Database): void {
     // Copilot isn't in use.
     db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_events_copilot
       ON usage_events (timestamp) WHERE source = 'copilot'`);
+    // The same for Codex.
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_usage_events_codex
+      ON usage_events (timestamp) WHERE source = 'codex'`);
     // The usual band (dashboard/data/day-trail.ts) sums eight days' costs by
     // hour on every Today poll. With the cost beside the timestamp, those
     // reads come from the index alone and never visit the calls' rows, which
@@ -177,7 +180,7 @@ export function runMigrations(db: Database.Database): void {
   // Reprice stored events when the rate book (config/pricing.ts plus the
   // model_rates table) changes. A fingerprint lookup on every other startup.
   try {
-    const repriced = repriceUsageEvents(db);
+    const repriced = repriceUsageEvents(db) + repriceCodexEvents(db);
     if (repriced > 0) {
       console.log(`Repriced ${repriced} events at the current rate card.`);
     }

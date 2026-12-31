@@ -68,6 +68,7 @@ export async function runDemo(opts: DemoOptions = {}): Promise<void> {
   process.env.TOKENTRAIL_CONFIG = join(dir, 'config.json');
   process.env.TOKENTRAIL_SETTINGS_DIR = join(dir, 'settings');
   process.env.CLAUDE_CONFIG_DIR = join(dir, 'claude');
+  process.env.CODEX_HOME = join(dir, 'codex');
   delete process.env.GITHUB_TOKEN;
   delete process.env.NOTION_TOKEN;
 
@@ -152,6 +153,7 @@ async function runFirstRunDemo(dir: string, live: string, state: FirstRunDemo): 
   process.env.TOKENTRAIL_CONFIG = join(dir, 'config.json');
   process.env.TOKENTRAIL_SETTINGS_DIR = join(dir, 'settings');
   process.env.CLAUDE_CONFIG_DIR = join(dir, 'claude');
+  process.env.CODEX_HOME = join(dir, 'codex');
   delete process.env.GITHUB_TOKEN;
   delete process.env.NOTION_TOKEN;
   const { closeDb, getDb } = await import('../db/db.js');

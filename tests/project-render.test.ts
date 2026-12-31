@@ -33,9 +33,9 @@ function baseVm(over: Partial<ProjectDetailVM> = {}): ProjectDetailVM {
       { featureKey: 'saved-searches', featureName: 'Saved searches', totalUsd: 235, sessionCount: 3, lastActive: '2026-06-21', status: 'closed', daily: [] },
     ],
     sessions: [
-      { sessionId: 'aaaa1111-0000', title: 'Cache map tiles for offline use', date: '2026-06-20', cost: 120, copilot: false },
-      { sessionId: 'bbbb2222-0000', title: null, date: '2026-06-22', cost: 40, copilot: false },
-      { sessionId: 'cccc3333-0000', title: null, date: '2026-06-23', cost: 2, copilot: true },
+      { sessionId: 'aaaa1111-0000', title: 'Cache map tiles for offline use', date: '2026-06-20', cost: 120, tool: null },
+      { sessionId: 'bbbb2222-0000', title: null, date: '2026-06-22', cost: 40, tool: null },
+      { sessionId: 'cccc3333-0000', title: null, date: '2026-06-23', cost: 2, tool: 'copilot' },
     ],
     commits: [
       { kind: 'pr', at: '2026-06-21T10:00:00Z', pr: { repo: 'fernwood/atlas', prNumber: 412, title: 'Saved searches', url: 'https://github.com/fernwood/atlas/pull/412' }, sha: 'f00dfeed1234', commits: 4 },
@@ -230,7 +230,7 @@ describe('project page: the folder', () => {
     });
 
     test('the first ten, then a fold to the rest and back', () => {
-      const sessions = Array.from({ length: 13 }, (_, i) => ({ sessionId: `s${String(i).padStart(2, '0')}-0000`, title: `Session ${i}`, date: '2026-06-20', cost: 100 - i, copilot: false }));
+      const sessions = Array.from({ length: 13 }, (_, i) => ({ sessionId: `s${String(i).padStart(2, '0')}-0000`, title: `Session ${i}`, date: '2026-06-20', cost: 100 - i, tool: null }));
       const html = page({ sessions }, { tab: 'sessions' });
       assert.equal((html.match(/<tr><td>/g) ?? []).length, SHEET_ROWS);
       assert.match(html, /<div class="b-fold"><span>3 more sessions, \$267<\/span><a href="\?days=30&amp;tab=sessions&amp;all=1#detail">Show all 13<\/a><\/div>/);

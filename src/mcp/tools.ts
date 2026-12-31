@@ -45,7 +45,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     title: 'Spend summary',
     description:
       'Estimated AI coding spend for today (days=1, the default) or the last N days: the total, by source ' +
-      '(Claude Code, GitHub Copilot, Cursor), by project, and by day. Figures are estimates at API list prices.',
+      '(Claude Code, GitHub Copilot, Codex, Cursor), by project, and by day. Figures are estimates at API list prices.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -148,7 +148,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
 ];
 
 const INSTRUCTIONS =
-  'Tokentrail reads a local ledger of Claude Code (and GitHub Copilot / Cursor) usage priced at API list rates. ' +
+  'Tokentrail reads a local ledger of Claude Code (and GitHub Copilot / Codex / Cursor) usage priced at API list rates. ' +
   'Every dollar figure is an estimate, not a bill; on a Claude subscription the estimate is not what the user pays. ' +
   'Names are pseudonyms unless a tool is called with names: true. The ledger is as fresh as its last ingest ' +
   '(see lastEventAt in spend_summary).';
@@ -288,7 +288,7 @@ function spendSummary(ctx: ToolContext, namer: Namer, hidden: string[], args: Re
   const ledgerUsd = rows.reduce((a, r) => a + r.cost, 0);
   const bySource = byUsd(sources).map(([source, t]) => ({
     source,
-    label: source === 'claude' ? 'Claude Code' : source === 'copilot' ? 'GitHub Copilot' : source,
+    label: source === 'claude' ? 'Claude Code' : source === 'copilot' ? 'GitHub Copilot' : source === 'codex' ? 'Codex' : source,
     usd: usd(t.usd),
     sessions: t.sessions.size,
   }));
@@ -327,7 +327,7 @@ function spendSummary(ctx: ToolContext, namer: Namer, hidden: string[], args: Re
     totalUsd: usd(ledgerUsd + cursorUsd),
     bySource,
     byProject,
-    projectsCover: 'Claude Code and GitHub Copilot usage; Cursor spend is account-wide.',
+    projectsCover: 'Claude Code, GitHub Copilot and Codex usage; Cursor spend is account-wide.',
     ...(days > 1 ? { byDay } : {}),
     lastEventAt,
   };

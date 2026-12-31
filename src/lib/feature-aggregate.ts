@@ -23,12 +23,13 @@ export type FeatureBucket = {
 
 // Which harnesses map to which usage_events.source values. Claude Code writes
 // both 'jsonl' (log tail) and 'hook' (session-end hook); Copilot writes
-// 'copilot'. Cursor is NOT in usage_events (separate metered tables) and is
+// 'copilot' and Codex 'codex'. Cursor is NOT in usage_events (separate metered tables) and is
 // handled by the scoped-rollup layer, not here.
-export type UsageSource = 'claude' | 'copilot';
+export type UsageSource = 'claude' | 'copilot' | 'codex';
 export const SOURCE_VALUES: Record<UsageSource, string[]> = {
   claude: ['jsonl', 'hook'],
   copilot: ['copilot'],
+  codex: ['codex'],
 };
 
 // The attribution inputs of a usage_events row, as aggregateFeatureBuckets

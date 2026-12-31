@@ -18,7 +18,7 @@ import {
 // CSV, so spend can sit beside cloud bills in FinOps tools.
 //
 // Columns follow FOCUS 1.5 (focus.finops.org). One row per local day ×
-// service (Claude Code, GitHub Copilot) × model × feature. Every cost column
+// service (Claude Code, GitHub Copilot, Codex) × model × feature. Every cost column
 // carries the same API-equivalent estimate: nothing here is a billed amount.
 // Tokentrail-specific columns use the spec's x_ prefix for custom columns.
 
@@ -74,6 +74,7 @@ type Service = { key: string; name: string; provider: string };
 function serviceFor(source: string): Service {
   if (source === 'jsonl' || source === 'hook') return { key: 'claude', name: 'Claude Code', provider: 'Anthropic' };
   if (source === 'copilot') return { key: 'copilot', name: 'GitHub Copilot', provider: 'GitHub' };
+  if (source === 'codex') return { key: 'codex', name: 'Codex', provider: 'OpenAI' };
   return { key: source, name: source, provider: source };
 }
 

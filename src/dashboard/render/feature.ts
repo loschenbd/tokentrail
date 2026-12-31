@@ -1,3 +1,4 @@
+import { TOOL_NAMES, untitledReason } from '../lib/other-tools.js';
 import type { FeatureDetailVM } from '../data/feature.js';
 import { COST_PER_PR_CAVEAT, type CostPerPr } from '../data/pr-receipts.js';
 import type { RailFindings } from '../data/today-rail.js';
@@ -362,7 +363,7 @@ function sessionsSheet(vm: FeatureDetailVM, opts: FeatureView): SafeHtml {
     const meta = [escapeText(monthDay(s.date)), commitsPart, prsPart, escapeText(s.sessionId.slice(0, 8))].filter(Boolean).join(' · ');
     const title = s.title
       ? html`${s.title.slice(0, 140)}`
-      : raw(s.copilot ? notRecorded('Copilot sessions come in without a title.', 'Copilot session') : notRecorded('Claude Code wrote no title for this session.', '(no title)'));
+      : raw(s.tool ? notRecorded(untitledReason(s.tool), `${TOOL_NAMES[s.tool]} session`) : notRecorded('Claude Code wrote no title for this session.', '(no title)'));
     const cost = `$${s.cost.toFixed(s.cost < 1 ? 2 : 0)}`;
     return html`<div class="fp-ses-row" id="${`session-${s.sessionId}`}" data-expand-target="${detailsId}">
   <div class="fp-ses-main"><span class="fp-ses-caret">▶</span><span class="fp-ses-title">${title}</span></div>

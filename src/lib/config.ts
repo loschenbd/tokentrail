@@ -37,7 +37,7 @@ export type FeatureOverride = {
   featureName: string;
 };
 
-export type SourceBudgets = { claude: number | null; copilot: number | null; cursor: number | null };
+export type SourceBudgets = { claude: number | null; copilot: number | null; codex: number | null; cursor: number | null };
 
 export type TokentrailConfig = {
   /** Extra branch names treated as mainline (added to default main/master/develop/staging). */
@@ -69,6 +69,8 @@ export type TokentrailConfig = {
   cursorCloudSpend: boolean | null;
   /** Override path to Copilot CLI's ~/.copilot/session-store.db. Null = default (honors $COPILOT_HOME). */
   copilotStorePath: string | null;
+  /** Override path to Codex's home folder. Null = default (honors $CODEX_HOME, else ~/.codex). */
+  codexHome: string | null;
   /** Monthly spend budget in USD for burn-rate/forecast. Null = no budget set (feature off). */
   monthlyBudgetUsd: number | null;
   /** Day-of-month (1-28) the budget cycle resets. Default 1. Clamped to 1-28 to avoid short-month drift. */
@@ -94,9 +96,10 @@ const EMPTY_CONFIG: TokentrailConfig = {
   cursorSessionCookie: null,
   cursorCloudSpend: null,
   copilotStorePath: null,
+  codexHome: null,
   monthlyBudgetUsd: null,
   budgetCycleStartDay: 1,
-  sourceBudgets: { claude: null, copilot: null, cursor: null },
+  sourceBudgets: { claude: null, copilot: null, codex: null, cursor: null },
   plans: DEFAULT_PLANS,
   claudePlan: null,
   prSurvivalDays: 14,
@@ -157,7 +160,7 @@ function positiveOrNull(v: unknown): number | null {
 
 function normalizeSourceBudgets(v: unknown): SourceBudgets {
   const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
-  return { claude: positiveOrNull(o.claude), copilot: positiveOrNull(o.copilot), cursor: positiveOrNull(o.cursor) };
+  return { claude: positiveOrNull(o.claude), copilot: positiveOrNull(o.copilot), codex: positiveOrNull(o.codex), cursor: positiveOrNull(o.cursor) };
 }
 
 function normalize(raw: unknown, source: string): TokentrailConfig {
@@ -176,6 +179,7 @@ function normalize(raw: unknown, source: string): TokentrailConfig {
     cursorSessionCookie: typeof obj.cursorSessionCookie === 'string' ? obj.cursorSessionCookie : null,
     cursorCloudSpend: typeof obj.cursorCloudSpend === 'boolean' ? obj.cursorCloudSpend : null,
     copilotStorePath: typeof obj.copilotStorePath === 'string' ? obj.copilotStorePath : null,
+    codexHome: typeof obj.codexHome === 'string' ? obj.codexHome : null,
     monthlyBudgetUsd:
       typeof obj.monthlyBudgetUsd === 'number' && obj.monthlyBudgetUsd > 0
         ? obj.monthlyBudgetUsd
@@ -314,7 +318,7 @@ export function saveBudgetConfig(patch: BudgetPatch): { path: string } {
   if (patch.sourceBudgets) {
     const existing = (typeof current.sourceBudgets === 'object' && current.sourceBudgets !== null
       ? current.sourceBudgets : {}) as Record<string, unknown>;
-    for (const k of ['claude', 'copilot', 'cursor'] as const) {
+    for (const k of ['claude', 'copilot', 'codex', 'cursor'] as const) {
       if (k in patch.sourceBudgets) existing[k] = patch.sourceBudgets[k] ?? null;
     }
     current.sourceBudgets = existing;

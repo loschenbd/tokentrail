@@ -191,6 +191,7 @@ export function sandboxEnv(dir: string): Record<string, string> {
     TOKENTRAIL_CONFIG: join(dir, 'config.json'),
     TOKENTRAIL_SETTINGS_DIR: join(dir, 'settings'),
     CLAUDE_CONFIG_DIR: join(home, '.claude'),
+    CODEX_HOME: join(home, '.codex'),
     TOKENTRAIL_OFFLINE: '1',
   };
 }

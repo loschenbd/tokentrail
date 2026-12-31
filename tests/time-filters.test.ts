@@ -118,7 +118,7 @@ describe('time filters count the calls of each local day, as before', () => {
       seed(db, { ts: midnight(end), usd: 8, source: 'copilot' });
       const b = buildBudget(db, {
         budgetUsd: 100, cycleStartDay: day, today,
-        sourceBudgets: { claude: 50, copilot: 50, cursor: null },
+        sourceBudgets: { claude: 50, copilot: 50, codex: null, cursor: null },
       })!;
       assert.equal(b.cycleStart, start);
       assert.equal(b.spentUsd, 6, tz);

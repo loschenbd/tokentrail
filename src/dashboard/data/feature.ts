@@ -1,3 +1,4 @@
+import type { OtherTool } from '../lib/other-tools.js';
 import type DatabaseType from 'better-sqlite3';
 import {
   assignCommitsToPrs,
@@ -84,9 +85,9 @@ export type FeatureDetailVM = {
     commits: Array<{ sha: string; subject: string; repo: string | null }>;
     prs: Array<{ repo: string; prNumber: number; title: string; url: string; state: string }>;
     gitState: SessionGitState;
-    // Copilot ingest records no title, so its rows say so rather than
+    // Copilot and Codex ingest record no title, so its rows say so rather than
     // blaming Claude Code.
-    copilot?: boolean;
+    tool?: OtherTool | null;
   }>;
 };
 
@@ -176,7 +177,7 @@ export function buildFeatureDetail(
     title: s.title,
     date: s.date,
     cost: round2(s.cost),
-    copilot: s.copilot,
+    tool: s.tool,
     commits: commitStmt.all(s.sessionId) as FeatureDetailVM['sessions'][number]['commits'],
     prs: prStmt.all(s.sessionId) as FeatureDetailVM['sessions'][number]['prs'],
   }));

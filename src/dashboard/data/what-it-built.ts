@@ -152,7 +152,7 @@ export function buildWhatItBuilt(
               e.session_id, e.timestamp, e.estimated_cost_usd AS usd, e.model,
               e.input_tokens, e.output_tokens, e.cache_write_tokens, e.cache_write_1h_tokens,
               e.cache_read_tokens, e.speed, e.inference_geo, e.web_search_requests,
-              e.refusal_category, e.iterations_json
+              e.refusal_category, e.iterations_json, e.source
          ${SIGNAL_JOINS}
         WHERE e.timestamp >= ? AND e.timestamp < ? AND ${visible} ${bySource}
         ORDER BY e.timestamp, e.id`

@@ -99,7 +99,7 @@ export function budgetLines(b: BudgetReport): string[] {
       out.push(`    ${s.label.padEnd(12)} ${renderBar(s.pctUsed, s.projectedPct)} ${cliUsd(s.spentUsd)} of ${cliUsd(s.budgetUsd)}${heading}`);
     }
   }
-  out.push('  (estimated · Claude + Copilot + Cursor)');
+  out.push('  (estimated · Claude + Copilot + Codex + Cursor)');
   return out;
 }
 

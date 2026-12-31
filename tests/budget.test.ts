@@ -205,7 +205,7 @@ describe('buildBudget per-source', () => {
     seedCursorDay(db, '2026-08-02', 5);
     const r = buildBudget(db, {
       budgetUsd: 200, cycleStartDay: 1, today: '2026-08-10',
-      sourceBudgets: { claude: 150, copilot: null, cursor: 20 },
+      sourceBudgets: { claude: 150, copilot: null, codex: null, cursor: 20 },
     })!;
     assert.equal(r.spentUsd, 55);                 // global blends all three
     const keys = r.sources.map((s) => s.key);
@@ -220,14 +220,14 @@ describe('buildBudget per-source', () => {
   test('null when neither global nor any source cap is set', () => {
     const db = freshDb();
     assert.equal(buildBudget(db, { budgetUsd: null, cycleStartDay: 1,
-      sourceBudgets: { claude: null, copilot: null, cursor: null } }), null);
+      sourceBudgets: { claude: null, copilot: null, codex: null, cursor: null } }), null);
   });
 
   test('source cap with no global budget still returns a report', () => {
     const db = freshDb();
     seedEvent(db, 'a', '2026-08-02', 40);
     const r = buildBudget(db, { budgetUsd: null, cycleStartDay: 1, today: '2026-08-10',
-      sourceBudgets: { claude: 150, copilot: null, cursor: null } });
+      sourceBudgets: { claude: 150, copilot: null, codex: null, cursor: null } });
     assert.ok(r);
     assert.equal(r!.budgetUsd, 0);          // no global → 0 (UI hides global bar)
     assert.equal(r!.sources.length, 1);
@@ -240,7 +240,7 @@ describe('buildBudget per-source', () => {
     seedAt(db, 'cp1', new Date('2026-08-14T12:00:00').toISOString(), 30, 'copilot');
     seedAt(db, 'cp2', new Date('2026-08-15T12:00:00').toISOString(), 30, 'copilot');
     const r = buildBudget(db, { budgetUsd: 1000, cycleStartDay: 1, today: '2026-08-15',
-      sourceBudgets: { claude: 400, copilot: 100, cursor: null } })!;
+      sourceBudgets: { claude: 400, copilot: 100, codex: null, cursor: null } })!;
     const claude = r.sources.find((s) => s.key === 'claude')!;
     const copilot = r.sources.find((s) => s.key === 'copilot')!;
     assert.equal(claude.projectionReliable, true);
@@ -261,7 +261,7 @@ describe('buildBudget per-source', () => {
 describe('buildBudget counts local days', () => {
   const budget = (db: Database.Database) => buildBudget(db, {
     budgetUsd: 600, cycleStartDay: 1, today: '2026-12-05',
-    sourceBudgets: { claude: null, copilot: 50, cursor: null },
+    sourceBudgets: { claude: null, copilot: 50, codex: null, cursor: null },
   })!;
 
   test('east of UTC: the first local morning is in, the last local night out', () => {

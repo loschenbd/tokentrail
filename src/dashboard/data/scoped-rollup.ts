@@ -5,7 +5,7 @@ import { aggregateFeatureBuckets, type UsageSource } from '../../lib/feature-agg
 // A harness scope for the overview. 'all' is the blended default (reads the
 // real feature_rollups); the others render a source-scoped overview.
 export type SourceScope = 'all' | UsageSource | 'cursor';
-export const SOURCE_SCOPES: SourceScope[] = ['all', 'claude', 'copilot', 'cursor'];
+export const SOURCE_SCOPES: SourceScope[] = ['all', 'claude', 'copilot', 'codex', 'cursor'];
 
 export function isSourceScope(v: unknown): v is SourceScope {
   return typeof v === 'string' && (SOURCE_SCOPES as string[]).includes(v);
@@ -16,11 +16,12 @@ export const SCOPE_LABELS: Record<SourceScope, string> = {
   all: 'All sources',
   claude: 'Claude Code',
   copilot: 'GitHub Copilot',
+  codex: 'Codex',
   cursor: 'Cursor',
 };
 
 // Which scopes actually have data, so the picker only offers real sources.
-// 'all' is always present. Claude/Copilot key off usage_events.source; Cursor
+// 'all' is always present. Claude/Copilot/Codex key off usage_events.source; Cursor
 // off its daily-cost table. Mirrors the native app's "only show sources with
 // activity" rule.
 export function presentScopes(db: DatabaseType.Database): SourceScope[] {
@@ -34,6 +35,7 @@ export function presentScopes(db: DatabaseType.Database): SourceScope[] {
   };
   if (hasSource(['jsonl', 'hook'])) scopes.push('claude');
   if (hasSource(['copilot'])) scopes.push('copilot');
+  if (hasSource(['codex'])) scopes.push('codex');
   const hasCursor = db
     .prepare(`SELECT 1 FROM cursor_daily_cost WHERE usd > 0 LIMIT 1`)
     .get();
@@ -93,7 +95,7 @@ export function materializeScopedRollup(db: DatabaseType.Database, scope: Source
   return SCOPED_TABLE;
 }
 
-// Claude / Copilot: reuse the exact same (date, feature) aggregation the rollup
+// Claude / Copilot / Codex: reuse the exact same (date, feature) aggregation the rollup
 // writer uses, scoped to the harness's usage_events.source values, so a
 // source-scoped overview attributes spend identically to the blended one.
 function populateUsageSource(

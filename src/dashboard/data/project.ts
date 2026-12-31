@@ -1,3 +1,4 @@
+import type { OtherTool } from '../lib/other-tools.js';
 import type DatabaseType from 'better-sqlite3';
 import { buildBranchGraph, STALE_DAYS, type BranchGraphVM } from './branches.js';
 import { canonicalProjectColors } from './overview.js';
@@ -77,7 +78,7 @@ export type ProjectDetailVM = {
     title: string | null;
     date: string | null;
     cost: number;
-    copilot: boolean;
+    tool: OtherTool | null;
   }>;
   // The latest work its sessions committed, each piece once (see commitList).
   commits: CommitLine[];
@@ -466,7 +467,7 @@ export function buildProjectDetail(
     title: s.title,
     date: s.date ?? earliestDateBySession.get(s.sessionId) ?? null,
     cost: round2(s.cost),
-    copilot: s.copilot,
+    tool: s.tool,
   }));
 
   const avgUsdPerDay = round2(head.totalUsd / days);

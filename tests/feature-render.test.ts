@@ -203,7 +203,7 @@ describe('feature page: the folder', () => {
   });
 
   test('an untitled Copilot session says Copilot, not that Claude Code skipped a title', () => {
-    const html = renderFeature(baseVm({ sessions: [session(0, { sessionId: '1234abcd-ffff', title: null, copilot: true })] }), { tab: 'sessions' });
+    const html = renderFeature(baseVm({ sessions: [session(0, { sessionId: '1234abcd-ffff', title: null, tool: 'copilot' })] }), { tab: 'sessions' });
     assert.match(html, /Copilot session/);
     assert.doesNotMatch(html, /Claude Code wrote no title/);
     assert.match(renderFeature(baseVm({ sessions: [session(0, { title: null })] }), { tab: 'sessions' }), /Claude Code wrote no title/);

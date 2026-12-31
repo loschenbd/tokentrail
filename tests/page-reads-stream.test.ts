@@ -90,8 +90,9 @@ function ledger(): DatabaseType.Database {
 /** Throws "This database connection is busy" while a walk is left open. */
 const writes = (db: DatabaseType.Database) => db.prepare(`CREATE TEMP TABLE IF NOT EXISTS probe (a)`).run();
 
-const today = () => {
-  const d = new Date();
+/** The local day `ms` falls on. Until 3 a.m. the ledger's calls are yesterday's. */
+const dayOf = (ms: number) => {
+  const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 };
@@ -99,7 +100,7 @@ const today = () => {
 describe('pages that fold every call read them one at a time', () => {
   test("Spend's breakdown walks the window's calls with iterate, never all", () => {
     const { db, uses } = recorded(ledger());
-    const built = buildWhatItBuilt(db, { from: today(), to: today() });
+    const built = buildWhatItBuilt(db, { from: dayOf(T0), to: dayOf(Date.now()) });
     assert.equal(built.totalUsd, 7, 'the walk saw every call');
     const walks = callWalks(uses);
     assert.equal(walks.length, 1, 'one walk of the window');

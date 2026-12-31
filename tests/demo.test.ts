@@ -131,7 +131,11 @@ describe('the demo ledger covers the edge states', () => {
   test('one fresh change for the menu bar to notify about: a feature that grew three hours ago', () => {
     seedDemoFindingStates(db, NOW);
     const hiddenKeys = hiddenFeatureKeys(db, [DEMO_HIDDEN_PATTERN]);
-    const alerts = findingAlerts(db, { hiddenKeys, muted: [], now: NOW });
+    // Minutes after midnight, the demo's sessions "today" reach back into
+    // yesterday, which then has a spike of its own to notify about.
+    const justAfterMidnight = NOW.getHours() === 0 && NOW.getMinutes() < 30;
+    const alerts = findingAlerts(db, { hiddenKeys, muted: [], now: NOW })
+      .filter((a) => !(justAfterMidnight && a.event === 'new' && a.body.startsWith('A spending spike')));
     assert.deepEqual(alerts.map((a) => [a.event, a.severity, a.title, a.body]), [
       ['raised', 'high', 'A finding grew', 'A fast-burning feature is now high severity.'],
     ]);
@@ -186,9 +190,15 @@ describe('the demo ledger covers the edge states', () => {
     assert.deepEqual(sidebar.agents.map((a) => a.label), ['Explore']);
   });
 
-  test('running now: warm, reported, lapsed behind a subagent, a 1-hour cache, and a hidden project left out', () => {
-    const now = NOW.getTime();
-    const list = buildRunning(db, { now, hidden: [DEMO_HIDDEN_PATTERN], baseUrl: '', reports: demoCacheReports(db, now) });
+  test('running now: warm, reported, lapsed behind a subagent, a 1-hour cache, and a hidden project left out', (t) => {
+    // A fixed afternoon: minutes after midnight, today's sessions are too short
+    // for a cache to have lapsed.
+    const now = FIXED.getTime();
+    const d = new Database(':memory:');
+    t.after(() => d.close());
+    runMigrations(d);
+    seedDemoLedger(d, { now: FIXED });
+    const list = buildRunning(d, { now, hidden: [DEMO_HIDDEN_PATTERN], baseUrl: '', reports: demoCacheReports(d, now) });
     const by = (title: string) => list.find((s) => s.title === title);
     const warm = by('Tighten the offline tile eviction')!;
     assert.equal(warm.cache.basis, 'inferred');

@@ -419,6 +419,10 @@ describe('the breakdown on the demo ledger', () => {
     return page.slice(start, page.indexOf('</section>', start));
   };
 
+  // A sum of parts each rounded to the cent can part from the total, rounded
+  // once, by half a cent a part and half a cent more (as in spend-range.test.ts).
+  const roundingOver = (parts: number) => Math.max(0.02, (parts + 1) * 0.005) + 1e-9;
+
   test('the breakdown adds up to the masthead, in every window and source', () => {
     const windows: SpendWindow[] = [{ kind: 'days', days: 7 }, { kind: 'days', days: 30 }, { kind: 'month' }, { kind: 'days', days: 365 }];
     for (const scope of ['all', 'claude', 'copilot'] as const) {
@@ -428,13 +432,16 @@ describe('the breakdown on the demo ledger', () => {
         const head = buildSpendHead(db, { window, now, rollupTable, scope });
         const b = buildSpendBreakdown(db, { window, from: r.from, to: r.to, scope, rollupTable, now }).built!;
         const what = `${scope} ${JSON.stringify(window)}`;
-        assert.ok(head.totalUsd > 0, `${what}: the demo spends in it`);
-        assert.ok(Math.abs(b.totalUsd - head.totalUsd) <= 0.02, `${what}: breakdown ${b.totalUsd} vs masthead ${head.totalUsd}`);
+        // Copilot's last demo calls are days old, so a new month has none yet.
+        if (scope !== 'copilot' || window.kind !== 'month') assert.ok(head.totalUsd > 0, `${what}: the demo spends in it`);
+        const { rows } = db.prepare(`SELECT COUNT(*) AS rows FROM ${rollupTable} WHERE date >= ? AND date <= ?`).get(r.from, r.to) as { rows: number };
+        assert.ok(Math.abs(b.totalUsd - head.totalUsd) <= roundingOver(rows), `${what}: breakdown ${b.totalUsd} vs masthead ${head.totalUsd}, over ${rows} rows`);
         const byProject = b.projects.reduce((a, p) => a + p.usd, 0);
-        assert.ok(Math.abs(byProject - b.totalUsd) <= 0.02, `${what}: projects ${byProject} vs ${b.totalUsd}`);
+        assert.ok(Math.abs(byProject - b.totalUsd) <= roundingOver(b.projects.length), `${what}: projects ${byProject} vs ${b.totalUsd}`);
         for (const p of b.projects) {
-          const days = Object.values(p.byDay).reduce((a, x) => a + x, 0);
-          assert.ok(Math.abs(days - p.usd) <= 0.02, `${what}: ${p.name}'s days ${days} vs ${p.usd}`);
+          const perDay = Object.values(p.byDay);
+          const days = perDay.reduce((a, x) => a + x, 0);
+          assert.ok(Math.abs(days - p.usd) <= roundingOver(perDay.length), `${what}: ${p.name}'s days ${days} vs ${p.usd}`);
           assert.ok(Object.keys(p.byDay).every((d) => d >= r.from && d <= r.to), `${what}: ${p.name} spends inside the window`);
         }
       }

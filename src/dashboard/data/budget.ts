@@ -1,3 +1,4 @@
+import { cursorByDay } from './cursor-spend.js';
 import type DatabaseType from 'better-sqlite3';
 import { SOURCE_VALUES } from '../../lib/feature-aggregate.js';
 import type { SourceBudgets } from '../../lib/config.js';
@@ -79,9 +80,9 @@ type Series = { daily: Map<string, number>; firstDate: string | null };
 // Spend on each local day from `from` up to `to` (exclusive), and the first
 // day the source holds any, for one source or all of them. Calls are sorted
 // into the local day they were made on, like every other day in the app
-// (rollups, the calendar, Today); Cursor's figures come by day already. The
+// (rollups, the calendar, Today), Cursor's quarter hours too. The
 // sources map to spend the same way as the per-harness overview
-// (SOURCE_VALUES for usage_events; cursor_daily_cost for Cursor).
+// (SOURCE_VALUES for usage_events; cursor-spend.ts for Cursor).
 function spendSeries(db: DatabaseType.Database, key: BudgetSourceKey | 'all', from: string, to: string): Series {
   const daily = new Map<string, number>();
   const add = (d: string, u: number) => daily.set(d, (daily.get(d) ?? 0) + u);
@@ -102,11 +103,11 @@ function spendSeries(db: DatabaseType.Database, key: BudgetSourceKey | 'all', fr
     if (first) firsts.push(first);
   }
   if (key === 'cursor' || key === 'all') {
-    const rows = db.prepare(`SELECT date AS d, SUM(usd) AS u FROM cursor_daily_cost WHERE date >= ? AND date < ? GROUP BY date`)
-      .all(from, to) as { d: string; u: number }[];
-    for (const r of rows) add(r.d, r.u);
+    for (const r of cursorByDay(db, from, to)) add(r.d, r.u);
     const first = (db.prepare(`SELECT MIN(date) AS d FROM cursor_daily_cost WHERE usd > 0`).get() as { d: string | null }).d;
     if (first) firsts.push(first);
+    const slot = (db.prepare(`SELECT date(MIN(at), 'localtime') AS d FROM cursor_slot_cost WHERE usd > 0`).get() as { d: string | null }).d;
+    if (slot) firsts.push(slot);
   }
   return { daily, firstDate: firsts.length ? firsts.sort()[0]! : null };
 }

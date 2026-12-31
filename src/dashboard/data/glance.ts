@@ -1,4 +1,6 @@
-import type { DayTrail } from './day-trail.js';
+import { thin, toolAdds, type DayTrail } from './day-trail.js';
+import type { ToolKey } from '../client/payload-types.js';
+import { TOOL_LABELS } from '../lib/tools.js';
 import type { LimitRow, LimitsPageVM } from './limits-page.js';
 import type { RailFindings } from './today-rail.js';
 import { money } from '../ui/day-trail-svg.js';
@@ -7,6 +9,8 @@ import { pastUsualDay, projectionAdds } from '../render/today-head.js';
 import { paceVs, readText } from '../render/limits.js';
 import { dayTime, resetDay, resets } from '../render/gauge.js';
 import { findingFigure } from '../render/finding-row.js';
+
+export { thin };
 
 // The menu-bar glance (review §2.12): one question per row. What did today
 // cost and where is it heading, how close is a limit, is a cache about to
@@ -45,7 +49,21 @@ export type Glance = {
     band: { p25: number[]; p75: number[] } | null;
     /** Where today ends if the rest goes the usual way; null when that adds nothing. */
     projection: number | null;
+    /** The range today is likely to end in, drawn as a fan; null without a projection. */
+    fan: { low: number; high: number } | null;
   };
+  /** Each tool with spend today, most first: its row and its line. Empty when
+   *  only one has any, which the total already says. */
+  tools: Array<{
+    key: ToolKey;
+    label: string;
+    usd: number;
+    /** Its share of today, 0–100. */
+    share: number;
+    line: Array<[number, number]>;
+    /** Where it's likely to end today; null when that adds under 5 cents. */
+    projection: { usd: number; low: number; high: number } | null;
+  }>;
   /** The weekly limit and the 5-hour window; the budget when no limits are read. */
   gauges: GlanceGauge[];
   /** "Limits as of 09:05; the last read failed", when they're stale. */
@@ -60,9 +78,6 @@ export type Glance = {
     aside: string;
   } | null;
 };
-
-/** How often the sparkline samples today's running total, in hours. */
-const LINE_STEP_H = 0.25;
 
 export function buildGlance(input: {
   trail: DayTrail;
@@ -91,6 +106,7 @@ export function buildGlance(input: {
     });
   }
   const top = findings.items[0];
+  const spent = trail.tools.filter((t) => t.totalUsd > 0);
   return {
     todayUsd: trail.totalUsd,
     sentence: glanceSentence(trail),
@@ -99,7 +115,16 @@ export function buildGlance(input: {
       line: thin(trail.line, trail.nowH),
       band: trail.band ? { p25: trail.band.p25, p75: trail.band.p75 } : null,
       projection: projectionAdds(trail) ? trail.projection!.usd : null,
+      fan: projectionAdds(trail) ? { low: trail.projection!.low, high: trail.projection!.high } : null,
     },
+    tools: spent.length < 2 ? [] : spent.map((t) => ({
+      key: t.key,
+      label: TOOL_LABELS[t.key],
+      usd: t.totalUsd,
+      share: trail.totalUsd > 0 ? Math.round((t.totalUsd / trail.totalUsd) * 1000) / 10 : 0,
+      line: thin(t.line, trail.nowH),
+      projection: toolAdds(t) ? t.projection : null,
+    })),
     gauges,
     limitsNote: vm.read?.stale && gauges.some((g) => g.key !== 'budget') ? readText(vm) : null,
     finding: top && top.href
@@ -141,22 +166,3 @@ function limitGauge(r: LimitRow, label: string, now: Date): GlanceGauge {
       : null,
   };
 }
-
-/** The running total each quarter hour from midnight, then now: at most 97
- *  points whatever the day held, so the payload stays small. */
-export function thin(line: ReadonlyArray<readonly [number, number]>, nowH: number): Array<[number, number]> {
-  const at = (h: number) => {
-    let v = 0;
-    for (const [x, y] of line) {
-      if (x > h) break;
-      v = y;
-    }
-    return v;
-  };
-  const out: Array<[number, number]> = [];
-  for (let h = 0; h < nowH; h += LINE_STEP_H) out.push([h, round2(at(h))]);
-  out.push([Math.round(nowH * 1000) / 1000, round2(at(nowH))]);
-  return out;
-}
-
-const round2 = (n: number) => Math.round(n * 100) / 100;

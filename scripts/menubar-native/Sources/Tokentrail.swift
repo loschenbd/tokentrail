@@ -112,6 +112,9 @@ struct Glance: Decodable {
     let trail: GlanceTrail
     // The weekly limit and the 5-hour window; the budget when no limits are read.
     let gauges: [GlanceGauge]
+    // Each tool with spend today, most first. Empty when only one has any; nil
+    // from a daemon before it.
+    let tools: [GlanceTool]?
     // "Limits as of 09:05; the last read failed", when they're stale.
     let limitsNote: String?
     let finding: GlanceFinding?
@@ -125,6 +128,30 @@ struct GlanceTrail: Decodable {
     let band: GlanceBand?
     // Where today ends if the rest goes the usual way; nil when that adds nothing.
     let projection: Double?
+    // The range today is likely to end in; nil without a projection.
+    let fan: GlanceRange?
+}
+
+struct GlanceRange: Decodable {
+    let low: Double
+    let high: Double
+}
+
+struct GlanceTool: Decodable, Identifiable {
+    let key: String
+    let label: String
+    let usd: Double
+    // Its share of today, 0...100.
+    let share: Double
+    let line: [[Double]]
+    let projection: Projection?
+    var id: String { key }
+
+    struct Projection: Decodable {
+        let usd: Double
+        let low: Double
+        let high: Double
+    }
 }
 
 struct GlanceBand: Decodable {
@@ -800,6 +827,12 @@ enum Spark {
         return max(1, line, band, t.projection ?? 0)
     }
 
+    // With tools, the band is left off and the fans take its place.
+    static func top(_ t: GlanceTrail, tools: [GlanceTool]) -> Double {
+        let line = t.line.compactMap { $0.count == 2 ? $0[1] : nil }.max() ?? 0
+        return max(1, line, t.fan?.high ?? 0, tools.compactMap { $0.projection?.high }.max() ?? 0)
+    }
+
     static func point(h: Double, usd: Double, top: Double, size: CGSize) -> CGPoint {
         let w = size.width - 2 * inset
         let ht = size.height - 2 * inset
@@ -874,6 +907,8 @@ struct Palette {
     var warnInk: Color { pick("#87601c", "#d8b06a") }
     var track: Color { dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08) }
     var band: Color { accent.opacity(dark ? 0.24 : 0.17) }
+    // Each tool's own colour (tokens.ts TOOLS); ink for one this app doesn't know.
+    func tool(_ key: String) -> Color { ToolMark.hex(key, dark: dark).map { Color(hex: $0) } ?? ink }
     var sageWash: Color { accent.opacity(dark ? 0.2 : 0.13) }
 }
 
@@ -940,6 +975,96 @@ struct Sparkline: View {
     }
 }
 
+// The same day by tool: one line for each in its company's colour, one in sage
+// for them all, and a fan from each out to where it's likely to end. No usual
+// band: it describes every tool together. The rows below say the figures.
+struct ToolSparkline: View {
+    let trail: GlanceTrail
+    let tools: [GlanceTool]
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let p = Palette(scheme)
+        Canvas { ctx, size in
+            let top = Spark.top(trail, tools: tools)
+            func pt(_ h: Double, _ v: Double) -> CGPoint { Spark.point(h: h, usd: v, top: top, size: size) }
+            struct Series { let color: Color; let line: [[Double]]; let end: Double?; let low: Double; let high: Double }
+            let all = Series(color: p.accent, line: trail.line, end: trail.projection, low: trail.fan?.low ?? 0, high: trail.fan?.high ?? 0)
+            let series = [all] + tools.map {
+                Series(color: p.tool($0.key), line: $0.line, end: $0.projection?.usd, low: $0.projection?.low ?? 0, high: $0.projection?.high ?? 0)
+            }
+            let ends = series.map { s in s.line.last.flatMap { $0.count == 2 ? pt($0[0], $0[1]) : nil } }
+            // Every fan before any line, so none covers one.
+            for (s, end) in zip(series, ends) {
+                guard let end, s.end != nil, s.high > s.low else { continue }
+                var fan = Path()
+                fan.addLines([end, pt(24, s.high), pt(24, s.low)])
+                fan.closeSubpath()
+                ctx.fill(fan, with: .color(s.color.opacity(p.dark ? 0.22 : 0.18)))
+            }
+            for (s, end) in zip(series, ends).reversed() {
+                guard let end else { continue }
+                if let to = s.end {
+                    var run = Path()
+                    run.move(to: end)
+                    run.addLine(to: pt(24, to))
+                    ctx.stroke(run, with: .color(s.color), style: StrokeStyle(lineWidth: 1.2, dash: [3, 4]))
+                }
+                var line = Path()
+                line.addLines(s.line.compactMap { $0.count == 2 ? pt($0[0], $0[1]) : nil })
+                ctx.stroke(line, with: .color(s.color), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                ctx.fill(Path(ellipseIn: CGRect(x: end.x - 3, y: end.y - 3, width: 6, height: 6)), with: .color(s.color))
+            }
+        }
+        .frame(height: 84)
+        .accessibilityHidden(true)
+    }
+}
+
+// Each tool's mark and colours, as the dashboard has them
+// (src/dashboard/lib/tools.ts and tokens.ts; tests/tool-icons.test.ts holds
+// the two to each other). AppKit reads SVG itself, so the marks stay as they
+// are there. The marks belong to their companies.
+enum ToolMark {
+    static func hex(_ key: String, dark: Bool) -> String? {
+        switch key {
+        case "claude": return "#D97757"
+        case "codex": return dark ? "#7A9DFF" : "#3941FF"
+        case "cursor": return dark ? "#F7F7F4" : "#14120B"
+        case "copilot": return dark ? "#B870FF" : "#8534F3"
+        default: return nil
+        }
+    }
+
+    private static let paths: [String: String] = [
+        "claude": "M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 0 1 -.104 -.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z",
+        "codex": "M9.064 3.344a4.578 4.578 0 0 1 2.285 -.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09 .09 0 0 0 .043 0 4.55 4.55 0 0 1 3.046 .275l.047.022.116.057a4.581 4.581 0 0 1 2.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 0 1 -.134 1.223 .123 .123 0 0 0 .03 .115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 0 1 -2.201 1.388 .123 .123 0 0 0 -.081 .076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107 .107 0 0 0 -.105 -.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 0 1 -1.945 -.466 4.544 4.544 0 0 1 -1.61 -1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 0 1 -.37 -.961 4.582 4.582 0 0 1 -.014 -2.298 .124 .124 0 0 0 .006 -.056 .085 .085 0 0 0 -.027 -.048 4.467 4.467 0 0 1 -1.034 -1.651 3.896 3.896 0 0 1 -.251 -1.192 5.189 5.189 0 0 1 .141 -1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098 .098 0 0 0 .065 -.066 4.51 4.51 0 0 1 .829 -1.615 4.535 4.535 0 0 1 1.837 -1.388zm3.482 10.565a.637 .637 0 0 0 0 1.272h3.636a.637 .637 0 1 0 0 -1.272h-3.636zM8.462 9.23a.637 .637 0 0 0 -1.106 .631l1.272 2.224-1.266 2.136a.636 .636 0 1 0 1.095 .649l1.454-2.455a.636 .636 0 0 0 .005 -.64L8.462 9.23z",
+        "cursor": "M22.106 5.68L12.5.135a.998 .998 0 0 0 -.998 0L1.893 5.68a.84 .84 0 0 0 -.419 .726v11.186c0 .3.16.577.42.727l9.607 5.547a.999 .999 0 0 0 .998 0l9.608-5.547a.84 .84 0 0 0 .42 -.727V6.407a.84 .84 0 0 0 -.42 -.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59 .59 0 0 0 -.295 -.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z",
+        "copilot": "M19.245 5.364c1.322 1.36 1.877 3.216 2.11 5.817.622 0 1.2.135 1.592.654l.73.964c.21.278.323.61.323.955v2.62c0 .339-.173.669-.453.868C20.239 19.602 16.157 21.5 12 21.5c-4.6 0-9.205-2.583-11.547-4.258-.28-.2-.452-.53-.453-.868v-2.62c0-.345.113-.679.321-.956l.73-.963c.392-.517.974-.654 1.593-.654l.029-.297c.25-2.446.81-4.213 2.082-5.52 2.461-2.54 5.71-2.851 7.146-2.864h.198c1.436.013 4.685.323 7.146 2.864zm-7.244 4.328c-.284 0-.613.016-.962.05-.123.447-.305.85-.57 1.108-1.05 1.023-2.316 1.18-2.994 1.18-.638 0-1.306-.13-1.851-.464-.516.165-1.012.403-1.044.996a65.882 65.882 0 0 0 -.063 2.884l-.002.48c-.002.563-.005 1.126-.013 1.69.002.326.204.63.51.765 2.482 1.102 4.83 1.657 6.99 1.657 2.156 0 4.504-.555 6.985-1.657a.854 .854 0 0 0 .51 -.766c.03-1.682.006-3.372-.076-5.053-.031-.596-.528-.83-1.046-.996-.546.333-1.212.464-1.85.464-.677 0-1.942-.157-2.993-1.18-.266-.258-.447-.661-.57-1.108-.32-.032-.64-.049-.96-.05zm-2.525 4.013c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964 .964 0 0 1 -.976 -.95v-1.752c0-.525.437-.951.976-.951zm5 0c.539 0 .976.426.976.95v1.753c0 .525-.437.95-.976.95a.964 .964 0 0 1 -.976 -.95v-1.752c0-.525.437-.951.976-.951zM7.635 5.087c-1.05.102-1.935.438-2.385.906-.975 1.037-.765 3.668-.21 4.224.405.394 1.17.657 1.995.657h.09c.649-.013 1.785-.176 2.73-1.11.435-.41.705-1.433.675-2.47-.03-.834-.27-1.52-.63-1.813-.39-.336-1.275-.482-2.265-.394zm6.465.394c-.36.292-.6.98-.63 1.813-.03 1.037.24 2.06.675 2.47.968.957 2.136 1.104 2.776 1.11h.044c.825 0 1.59-.263 1.995-.657.555-.556.765-3.187-.21-4.224-.45-.468-1.335-.804-2.385-.906-.99-.088-1.875.058-2.265.394zM12 7.615c-.24 0-.525.015-.84.044.03.16.045.336.06.526l-.001.159a2.94 2.94 0 0 1 -.014 .25c.225-.022.425-.027.612-.028h.366c.187 0 .387.006.612.028-.015-.146-.015-.277-.015-.409.015-.19.03-.365.06-.526a9.29 9.29 0 0 0 -.84 -.044z",
+    ]
+
+    static func svg(_ key: String, dark: Bool) -> String? {
+        guard let d = paths[key], let color = hex(key, dark: dark) else { return nil }
+        let codex = key == "codex"
+        let grad = codex
+            ? "<defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"12\" x2=\"12\" y1=\"3\" y2=\"21\"><stop offset=\"0\" stop-color=\"#B1A7FF\"/><stop offset=\"0.5\" stop-color=\"#7A9DFF\"/><stop offset=\"1\" stop-color=\"#3941FF\"/></linearGradient></defs>"
+            : ""
+        let box = codex ? "2.2 2.2 19.6 19.6" : "0 0 24 24"
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"\(box)\">\(grad)<path fill-rule=\"evenodd\" fill=\"\(codex ? "url(#g)" : color)\" d=\"\(d)\"/></svg>"
+    }
+
+    // Read once for each mark and appearance, not on every draw.
+    private static var cache: [String: NSImage] = [:]
+    @MainActor
+    static func image(_ key: String, dark: Bool) -> NSImage? {
+        let id = "\(key)-\(dark)"
+        if let hit = cache[id] { return hit }
+        guard let s = svg(key, dark: dark), let img = NSImage(data: Data(s.utf8)) else { return nil }
+        cache[id] = img
+        return img
+    }
+}
+
 // A gauge as on Limits: the fill is what's used, the tick where a steady
 // pace would be now, the hatching where the forecast ends it. Warm when the
 // forecast passes the limit.
@@ -950,7 +1075,8 @@ struct GaugeBar: View {
     var body: some View {
         let p = Palette(scheme)
         let hot = (gauge.forecast ?? 0) > 100
-        let tint = hot ? p.warm : p.accent
+        // Ochre, not clay: clay is a shade from Claude's own orange.
+        let tint = hot ? p.warnInk : p.accent
         GeometryReader { geo in
             let w = geo.size.width
             let x = { (v: Double) in w * CGFloat(min(100, max(0, v)) / 100) }
@@ -1060,6 +1186,7 @@ struct PanelView: View {
                 }
                 head(t)
                 if let g = t.glance {
+                    if let tools = g.tools, !tools.isEmpty { toolRows(tools); Divider() }
                     if !g.gauges.isEmpty { gauges(g) }
                 }
                 if let r = t.running, !r.isEmpty { Divider(); runningNow(r) }
@@ -1099,13 +1226,53 @@ struct PanelView: View {
                 Text(g.sentence)
                     .font(.system(size: 13)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Sparkline(trail: g.trail).padding(.top, 4)
+                if let tools = g.tools, !tools.isEmpty {
+                    ToolSparkline(trail: g.trail, tools: tools).padding(.top, 4)
+                } else {
+                    Sparkline(trail: g.trail).padding(.top, 4)
+                }
+            }
+        }
+    }
+
+    // "✳ Claude Code ▬▬▬▬░░ $19": today by tool, the bar its share of today.
+    private func toolRows(_ tools: [GlanceTool]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(tools) { t in
+                HStack(spacing: 8) {
+                    Group {
+                        if let img = ToolMark.image(t.key, dark: palette.dark) {
+                            Image(nsImage: img).resizable().interpolation(.high)
+                        } else {
+                            Circle().fill(palette.tool(t.key)).padding(3)
+                        }
+                    }
+                    .frame(width: 15, height: 15)
+                    .accessibilityHidden(true)
+                    Text(t.label).font(.system(size: 12.5)).frame(width: 78, alignment: .leading)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(palette.track)
+                            Capsule().fill(palette.tool(t.key))
+                                .frame(width: max(4, geo.size.width * CGFloat(min(100, max(0, t.share)) / 100)))
+                        }
+                    }
+                    .frame(height: 6)
+                    .accessibilityHidden(true)
+                    Text(Fmt.money(t.usd)).font(.system(size: 12.5, weight: .medium)).monospacedDigit()
+                        .frame(minWidth: 46, alignment: .trailing)
+                }
+                .accessibilityElement(children: .combine)
             }
         }
     }
 
     private func gauges(_ g: Glance) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Beside other tools, say whose limits these are.
+            if g.tools?.isEmpty == false, g.gauges.contains(where: { $0.key != "budget" }) {
+                Text("Claude limits").font(.system(size: 14, weight: .medium, design: .serif)).foregroundStyle(.secondary)
+            }
             ForEach(g.gauges) { gauge in gaugeRow(gauge) }
             if let note = g.limitsNote {
                 Text(note).font(.system(size: 11)).foregroundStyle(.tertiary)
@@ -1155,7 +1322,7 @@ struct PanelView: View {
     // with each fetch.
     private func runningNow(_ list: [RunningSession]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            sectionHead("Running now", aside: "\(list.count) live")
+            sectionHead("Running now", aside: "Claude Code · \(list.count) live")
             if store.panelOpen {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in runningRows(list, now: ctx.date) }
             } else {
@@ -1631,13 +1798,13 @@ enum Main {
         check(CacheLine.fraction(left: 900, ttl: "5m") == 1 && CacheLine.fraction(left: -5, ttl: "5m") == 0, "clamped")
 
         // The sparkline's frame: midnight at the bottom left, the day's top at the right.
-        let trail = GlanceTrail(nowH: 12, line: [[0, 0], [12, 50]], band: GlanceBand(p25: Array(repeating: 10, count: 25), p75: Array(repeating: 80, count: 25)), projection: 120)
+        let trail = GlanceTrail(nowH: 12, line: [[0, 0], [12, 50]], band: GlanceBand(p25: Array(repeating: 10, count: 25), p75: Array(repeating: 80, count: 25)), projection: 120, fan: nil)
         check(Spark.top(trail) == 120, "the top is the highest of line, band and projection")
         let size = CGSize(width: 308, height: 54)
         check(Spark.point(h: 0, usd: 0, top: 120, size: size) == CGPoint(x: 4, y: 50), "midnight, nothing spent: bottom left, inset")
         check(Spark.point(h: 24, usd: 120, top: 120, size: size) == CGPoint(x: 304, y: 4), "the end of the day at the top: top right")
         check(Spark.point(h: 30, usd: -5, top: 120, size: size) == CGPoint(x: 304, y: 50), "clamped to the frame")
-        check(Spark.top(GlanceTrail(nowH: 1, line: [[0, 0]], band: nil, projection: nil)) == 1, "an empty day still has a frame")
+        check(Spark.top(GlanceTrail(nowH: 1, line: [[0, 0]], band: nil, projection: nil, fan: nil)) == 1, "an empty day still has a frame")
 
         // The payload decodes; an older daemon's (no glance) still does.
         let json = """
@@ -1653,6 +1820,14 @@ enum Main {
         check(decoded?.glance?.gauges.map(\.key) == ["weekly", "session"], "the glance decodes")
         check(decoded?.glance?.gauges.first?.vsPace?.over == true && decoded?.glance?.gauges.last?.pace == nil, "its gauges, pace or none")
         check(decoded?.glance?.finding?.figure == nil && decoded?.glance?.finding?.path == "/session/x", "the finding, unpriced")
+        check(decoded?.glance?.tools == nil && decoded?.glance?.trail.fan == nil, "a glance from before tools still decodes")
+        let split = try? JSONDecoder().decode(Glance.self, from: Data(#"{"todayUsd":31,"sentence":"","limitsNote":null,"finding":null,"gauges":[],"trail":{"nowH":12,"line":[[0,0],[12,31]],"band":null,"projection":36,"fan":{"low":33,"high":40}},"tools":[{"key":"claude","label":"Claude Code","usd":25,"share":80.6,"line":[[0,0],[12,25]],"projection":{"usd":29,"low":26,"high":33}},{"key":"cursor","label":"Cursor","usd":6,"share":19.4,"line":[[0,0],[12,6]],"projection":null}]}"#.utf8))
+        check(split?.tools?.map(\.key) == ["claude", "cursor"] && split?.tools?.last?.projection == nil, "today by tool decodes, forecast or none")
+        check(split.map { Spark.top($0.trail, tools: $0.tools ?? []) } == 40, "the frame holds the highest fan")
+        for key in ["claude", "codex", "cursor", "copilot"] {
+            check(ToolMark.svg(key, dark: false).flatMap { NSImage(data: Data($0.utf8)) }?.isValid == true, "\(key)'s mark draws")
+        }
+        check(ToolMark.svg("other", dark: false) == nil, "a tool this app doesn't know gets a dot")
         check(decoded?.limits?.weekly?.pct == 84, "the weekly limit for the title")
         let older = try? JSONDecoder().decode(TodayResponse.self, from: Data(#"{"todayUsd":12.5,"limits":null,"budget":null}"#.utf8))
         check(older != nil && older?.glance == nil && older?.running == nil, "an older daemon's answer still decodes")

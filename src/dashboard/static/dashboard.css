@@ -1000,6 +1000,43 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   .figs:has(> .fig:nth-child(5)) > .fig:nth-child(3n+1) { border-left: 0; padding-left: 0; }
 }
 
+/* Today: what each tool cost, beside Claude's plan limits. */
+.today-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-l); margin: 0 0 var(--space-l); }
+.today-top.alone { grid-template-columns: minmax(0, 1fr); }
+.today-top .card { margin: 0; }
+.today-top .label { margin-top: 0; }
+.tool-spend table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.tool-spend th, .tool-spend td { padding: 0 10px; text-align: right; font-weight: 400; }
+.tool-spend thead th { padding-bottom: 6px; white-space: nowrap; font-size: var(--size-meta); color: var(--color-ink-muted); }
+.tool-spend tbody th { padding-left: 0; text-align: left; color: var(--color-ink); white-space: nowrap; }
+.tool-spend tbody td { height: 44px; color: var(--color-ink-muted); }
+.tool-spend td:last-child, .tool-spend th:last-child { padding-right: 0; }
+.tool-spend tbody tr { border-top: 1px solid var(--color-hairline); }
+.tool-spend .now { font-family: var(--font-serif); font-size: 20px; color: var(--color-ink); }
+.tool-spend .shr { width: 34%; }
+.tool-spend .shr i { display: block; height: 6px; border-radius: 3px; }
+.tool-spend .tot { border-top: 1.5px solid var(--color-ink-subtle); }
+.tool-spend .tot th, .tool-spend .tot td { font-weight: 500; color: var(--color-ink); }
+.tool-pick { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
+.tool-icon { flex: none; display: block; }
+.all-key { width: 14px; height: 3px; margin: 0 2px; border-radius: 2px; background: var(--color-accent); }
+.tool-spend tr[data-tool-row]:has(button:enabled) { cursor: pointer; }
+.tool-spend tr[data-tool-row] button:enabled { cursor: pointer; }
+.tool-spend tr[data-tool-row]:has(button:enabled):hover { background: var(--color-hover-bg); }
+.tool-spend tr[data-tool-row].on { background: var(--color-hover-bg-mid); }
+.tool-note { margin: 10px 0 0; font-size: var(--size-meta); color: var(--color-ink-muted); }
+.tool-note + .tool-note { margin-top: 2px; }
+.tool-note .up, .lim .up { color: var(--color-warm-deep); }
+.tool-note .down, .lim .ok { color: var(--color-sage-ink); }
+.lim + .lim { margin-top: 16px; }
+.lim-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.lim-h b { font-family: var(--font-serif); font-weight: 500; font-size: 20px; font-variant-numeric: tabular-nums; }
+.lim p { margin: 0; font-size: var(--size-meta); color: var(--color-ink-muted); }
+
+@media (max-width: 940px) {
+  .today-top { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* A gauge: a fill for use so far, a tick where a steady pace would be now,
    and (for a budget) a hatched stretch out to the forecast. */
 .gauge { position: relative; height: 6px; border-radius: 3px; background: var(--color-fill-track); }
@@ -1009,12 +1046,13 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 .gauge-chart { padding: 9px 0; margin: -1px 0 -3px; }
 .gauge-chart[data-chart]:focus-visible { outline-offset: -3px; }
 .gauge i { position: absolute; inset: 0 auto 0 0; width: var(--p); border-radius: 3px; background: var(--color-accent); }
-.gauge.hot i { background: var(--color-warm); }
+.gauge.hot i { background: var(--color-warn-ink); }
 .gauge s {
   position: absolute; inset: 0 auto 0 var(--p); width: calc(var(--f) - var(--p)); border-radius: 0 3px 3px 0;
   background: repeating-linear-gradient(135deg, var(--color-accent) 0 2px, transparent 2px 5px); opacity: .55;
 }
-.gauge.hot s { background: repeating-linear-gradient(135deg, var(--color-warm) 0 2px, transparent 2px 5px); }
+/* Ochre, not clay: clay is a shade from Claude's own orange. */
+.gauge.hot s { background: repeating-linear-gradient(135deg, var(--color-warn-ink) 0 2px, transparent 2px 5px); }
 .gauge u { position: absolute; top: -4px; bottom: -4px; left: var(--pace); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--color-ink); opacity: .55; }
 
 .trail-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
@@ -1055,6 +1093,28 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
 .lg-pr { font-family: var(--font-serif); color: var(--color-accent); }
 .lg-rb { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--color-warm); }
 .trail-card #hour-view .strip { margin-top: 4px; }
+/* The trail by tool: a line and a fan each, in the tool's colour (inline). */
+.tt-line { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.tt-fan { opacity: .16; }
+.tt-proj { stroke-width: 1.6; stroke-dasharray: 4 5; }
+.tt-flat { stroke-width: 1; opacity: .35; }
+.tt-lead { fill: none; stroke-width: 1; opacity: .7; }
+.tt-key { stroke: var(--color-accent); stroke-width: 3; stroke-linecap: round; }
+.tt-dot { stroke: var(--color-card-bg); stroke-width: 2; }
+/* One tool on its own: the day's chart in that tool's colour. */
+.day-trail.solo .dt-line, .day-trail.solo .dt-proj { stroke: var(--tool); opacity: 1; }
+.day-trail.solo .dt-dot, .day-trail.solo .dt-band, .day-trail.solo .dt-fan { fill: var(--tool); }
+.day-trail.solo .dt-band { fill-opacity: .1; }
+.day-trail.solo .dt-fan { opacity: .2; }
+.day-trail.solo .dt-usual { fill: var(--color-ink); }
+.lg-fan, .lg-usual { width: 16px; height: 10px; border-radius: 2px; background: var(--color-ink-muted); opacity: .3; }
+.legend[data-for="solo"] .lg-fan { background: var(--tool); }
+.legend[data-for="solo"] .lg-usual { background: var(--tool); opacity: .12; }
+.trail-all {
+  margin-left: auto; min-height: 30px; padding: 5px 4px; border: 0; background: none; cursor: pointer; font: inherit; font-size: var(--size-meta);
+  color: var(--color-sage-ink); text-decoration: underline; text-decoration-color: var(--color-rule-accent); text-underline-offset: 3px;
+}
+.trail-all[hidden] { display: none; }
 .trail-table { margin-top: 10px; font-size: var(--size-meta); }
 .trail-table summary { cursor: pointer; color: var(--color-ink-muted); }
 .trail-table table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
@@ -1070,6 +1130,10 @@ canvas.chart-dimmed { opacity: 0.55; transition: opacity 80ms ease-out; }
   .fig { padding: 2px 12px; }
   .fig:nth-child(odd) { border-left: 0; padding-left: 0; }
   .fig b { font-size: 26px; line-height: 32px; }
+  .today-top { grid-template-columns: minmax(0, 1fr); gap: var(--space-m); }
+  .tool-spend .shr { display: none; }
+  .tool-spend th, .tool-spend td { padding: 0 5px; }
+  .tool-spend .now { font-size: 18px; }
 
   /* Compact, non-sticky top bar: brand left, all controls inline on one row. */
   .header {
@@ -1505,7 +1569,7 @@ a.rail-aside { color: var(--color-sage-ink); }
    left of the cache. The slot is display: contents so an empty one adds no
    gap; dashboard.js refills it each minute and ticks the bars each second. */
 .running-slot { display: contents; }
-.rn-est { font-family: var(--font-sans); font-size: var(--size-small); font-weight: 400; }
+.rn-est { display: block; margin-top: 2px; font-family: var(--font-sans); font-size: var(--size-small); font-weight: 400; }
 .rn-list { list-style: none; margin: 0; padding: 0; }
 .rn-row { padding: 12px 0; border-top: 1px solid var(--color-hairline); }
 .rn-row:first-child { border-top: 0; padding-top: 2px; }

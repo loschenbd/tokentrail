@@ -187,6 +187,17 @@ export const CALENDAR = {
   },
 } as const;
 
+// Each AI tool in its own company's colour, the same in the table, the trail
+// and the menu bar. Claude's is its mark's; Codex's are two stops of its
+// mark's gradient; Cursor's are the two on cursor.com/brand; Copilot's are
+// from brand.github.com. A tool is never told by colour alone: its mark or
+// its name is always beside it. That matters most for Codex and Copilot,
+// whose blue and purple are close under colour-blind vision.
+export const TOOLS = {
+  light: { claude: '#D97757', codex: '#3941FF', cursor: '#14120B', copilot: '#8534F3' },
+  dark:  { claude: '#D97757', codex: '#7A9DFF', cursor: '#F7F7F4', copilot: '#B870FF' },
+} as const;
+
 // The three widths every layout reflows at, so pages change shape together.
 // phone: the tab bar moves to the foot and blocks stack. squeeze: the header
 // tightens and two columns become one. wide: Spend's paired cards stack.
@@ -209,6 +220,7 @@ function colorVars(source: Record<string, string>, mode: 'light' | 'dark'): stri
     ...series.map((hex, i) => `    --series-${i + 1}: ${hex};`),
     `    --series-other: ${mode === 'light' ? SERIES.otherLight : SERIES.otherDark};`,
     ...Object.entries(OUTCOME[mode]).map(([k, v]) => `    ${cssVarName(k).replace('--color-', '--outcome-')}: ${v};`),
+    ...Object.entries(TOOLS[mode]).map(([k, v]) => `    --tool-${k}: ${v};`),
     ...CALENDAR[mode].steps.map((hex, i) => `    --cal-${i + 1}: ${hex};\n    --cal-ink-${i + 1}: ${CALENDAR[mode].ink[i]};`),
   ].join('\n');
 }

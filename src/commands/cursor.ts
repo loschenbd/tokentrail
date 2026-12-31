@@ -299,6 +299,18 @@ export async function runCursorUsage(
     });
     tx(Object.entries(metered.byDay));
 
+    // The same dollars by quarter hour, for Today's trail. Never pruned: a
+    // usual weekday is read from past cycles.
+    if (metered.bySlot) {
+      const upsertSlot = db.prepare(`
+        INSERT INTO cursor_slot_cost (at, usd, updated_at)
+        VALUES (@at, @usd, @now)
+        ON CONFLICT(at) DO UPDATE SET usd = excluded.usd, updated_at = excluded.updated_at
+      `);
+      const slots = Object.entries(metered.bySlot);
+      db.transaction(() => { for (const [at, usd] of slots) upsertSlot.run({ at, usd, now }); })();
+    }
+
     // Prune rows from prior billing cycles. cursor_daily_cost is a
     // current-cycle-only rollup (spec §4): bucketMeteredByDay stops at the
     // current cycle start, so rows written in a past cycle are never

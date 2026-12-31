@@ -17,7 +17,7 @@ export type CursorUtilization = {
   planUsed: number | null; planLimit: number | null; planPctUsed: number | null;
   ondemandEnabled: boolean | null; ondemandUsed: number | null;
 };
-export type CursorMetered = { usd: number; byDay: Record<string, number>; eventsScanned: number; eventsTotal: number; truncated: boolean };
+export type CursorMetered = { usd: number; byDay: Record<string, number>; /** Dollars by quarter hour, keyed by its ISO start. */ bySlot?: Record<string, number>; eventsScanned: number; eventsTotal: number; truncated: boolean };
 
 function stateDbPath(): string {
   const override = getConfig().cursorStateDbPath;
@@ -134,12 +134,33 @@ export function bucketMeteredByDay(
   return { byDay, reachedCycleStart: reached };
 }
 
+const SLOT_MS = 15 * 60_000;
+
+// Cents by quarter hour, added into `into`, for events at/after cycleStartMs.
+// The same stop rule as bucketMeteredByDay. Cents, not dollars: a slot can
+// straddle two pages, and rounding each page's share would drift.
+export function addSlotCents(events: unknown[], cycleStartMs: number, into: Map<string, number>): void {
+  for (const e of events) {
+    if (typeof e !== 'object' || e === null) continue;
+    const o = e as Record<string, any>;
+    const ts = Number(o.timestamp);
+    if (!Number.isFinite(ts)) continue;
+    if (ts < cycleStartMs) break;
+    const c = Number(o.chargedCents);
+    if (!Number.isFinite(c)) continue;
+    const at = new Date(Math.floor(ts / SLOT_MS) * SLOT_MS).toISOString();
+    into.set(at, (into.get(at) ?? 0) + c);
+  }
+}
+
 export async function fetchMeteredUsd(
   cookie: string, cycleStartMs: number, fetchImpl: typeof fetch = fetch
 ): Promise<CursorMetered | null> {
   let usd = 0, scanned = 0, total = 0, truncated = false;
   let prevFirstTs: string | null = null;
   const byDayCents: Record<string, number> = {};
+  const slotCents = new Map<string, number>();
+  const finalizeBySlot = () => Object.fromEntries([...slotCents].map(([at, c]) => [at, c / 100]));
   const finalizeByDay = (): Record<string, number> => {
     const out: Record<string, number> = {};
     for (const [d, c] of Object.entries(byDayCents)) out[d] = Math.round(c) / 100;
@@ -153,7 +174,7 @@ export async function fetchMeteredUsd(
           'Content-Type': 'application/json' },
         body: JSON.stringify({ page }),
       });
-      if (!res.ok) { console.warn(`Cursor: usage-events ${res.status}.`); return page === 1 ? null : { usd: round2(usd), byDay: finalizeByDay(), eventsScanned: scanned, eventsTotal: total, truncated: true }; }
+      if (!res.ok) { console.warn(`Cursor: usage-events ${res.status}.`); return page === 1 ? null : { usd: round2(usd), byDay: finalizeByDay(), bySlot: finalizeBySlot(), eventsScanned: scanned, eventsTotal: total, truncated: true }; }
       const body = (await res.json()) as Record<string, any>;
       total = Number(body.totalUsageEventsCount) || total;
       const events: unknown[] = Array.isArray(body.usageEventsDisplay) ? body.usageEventsDisplay : [];
@@ -167,16 +188,17 @@ export async function fetchMeteredUsd(
       usd += r.usd; scanned += r.scanned;
       const b = bucketMeteredByDay(events, cycleStartMs);
       for (const [d, u] of Object.entries(b.byDay)) byDayCents[d] = (byDayCents[d] ?? 0) + Math.round(u * 100);
-      if (r.reachedCycleStart) return { usd: round2(usd), byDay: finalizeByDay(), eventsScanned: scanned, eventsTotal: total, truncated: false };
+      addSlotCents(events, cycleStartMs, slotCents);
+      if (r.reachedCycleStart) return { usd: round2(usd), byDay: finalizeByDay(), bySlot: finalizeBySlot(), eventsScanned: scanned, eventsTotal: total, truncated: false };
       // Otherwise keep paginating — a genuinely-last real page is caught by
       // the empty-page check above on the next iteration. Don't guess "last
       // page" from a short page: pagination page sizes aren't guaranteed.
       if (page === MAX_PAGES) truncated = true;
     }
-    return { usd: round2(usd), byDay: finalizeByDay(), eventsScanned: scanned, eventsTotal: total, truncated };
+    return { usd: round2(usd), byDay: finalizeByDay(), bySlot: finalizeBySlot(), eventsScanned: scanned, eventsTotal: total, truncated };
   } catch (err) {
     console.warn(`Cursor: usage-events failed (${(err as Error).message}).`);
-    return scanned > 0 ? { usd: round2(usd), byDay: finalizeByDay(), eventsScanned: scanned, eventsTotal: total, truncated: true } : null;
+    return scanned > 0 ? { usd: round2(usd), byDay: finalizeByDay(), bySlot: finalizeBySlot(), eventsScanned: scanned, eventsTotal: total, truncated: true } : null;
   }
 }
 

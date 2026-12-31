@@ -112,7 +112,9 @@ function happened(p: DayTrailPayload, a: number, b: number): string | undefined 
   return parts.length ? parts.join('. ') : undefined;
 }
 
-export function dayTrailSvg(p: DayTrailPayload, width: number): string {
+/** `least` is the smallest usual day and the smallest rise worth drawing, in
+ *  dollars: $1 for the whole day, cents for one tool on its own. */
+export function dayTrailSvg(p: DayTrailPayload, width: number, least = 1): string {
   const W = Math.max(300, Math.round(width));
   const small = W < 520;
   const H = small ? 230 : 270;
@@ -132,7 +134,7 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   const x0 = Number.isFinite(first) ? Math.max(0, Math.min(6, Math.floor(first) - 1)) : 6;
   const x1 = 24;
 
-  const top = Math.max(p.totalUsd, p.projection?.high ?? 0, p.band?.p75[24] ?? 0, 1);
+  const top = Math.max(p.totalUsd, p.projection?.high ?? 0, p.band?.p75[24] ?? 0, least);
   const step = niceStep(top / 3);
   const yMax = Math.ceil((top * 1.04) / step) * step;
   const X = (h: number) => L + ((Math.max(x0, h) - x0) / (x1 - x0)) * (W - L - R);
@@ -150,9 +152,9 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   }
 
   // The usual band, and where it ends. A weekday that usually spends under
-  // $1 all day has no band worth drawing: a flat line along $0.
+  // `least` all day has no band worth drawing: a flat line along $0.
   const rightLabels: Array<{ y: number; lines: Array<[string, string]> }> = [];
-  if (p.band && p.band.p75[24]! >= 1) {
+  if (p.band && p.band.p75[24]! >= least) {
     const hrs: number[] = [];
     for (let h = Math.floor(x0); h <= 24; h++) hrs.push(h);
     // Each edge a smooth curve through its hours: along the top, then back
@@ -168,8 +170,8 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
 
   const nowX = X(p.nowH);
   const nowY = Y(p.totalUsd);
-  // The projection, when the rest of a usual day adds at least a dollar.
-  const projected = !!p.projection && p.nowH < 24 && p.projection.usd - p.totalUsd >= 1;
+  // The projection, when the rest of a usual day adds at least that much.
+  const projected = !!p.projection && p.nowH < 24 && p.projection.usd - p.totalUsd >= least;
   if (projected) {
     const pr = p.projection!;
     out.push(`<polygon class="dt-fan" points="${f(nowX)},${f(nowY)} ${f(X(24))},${f(Y(pr.high))} ${f(X(24))},${f(Y(pr.low))}"/>`);
@@ -308,7 +310,7 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
   // The crosshair: each half-hour sample and now, saying the running total,
   // the usual range by then and what happened since the last point; then,
   // when the projection is drawn, its line on to midnight.
-  const showBand = !!p.band && p.band.p75[24]! >= 1;
+  const showBand = !!p.band && p.band.p75[24]! >= least;
   const usualBy = (h: number): [string, string] => {
     const at = (a: number[]) => {
       const i = Math.min(23, Math.floor(h));
@@ -316,7 +318,7 @@ export function dayTrailSvg(p: DayTrailPayload, width: number): string {
     };
     const lo = at(p.band!.p25);
     const hi = at(p.band!.p75);
-    return [hi < 0.5 ? '$0' : `${money(lo)}–${money(hi)}`, 'usual by then'];
+    return [hi < least / 2 ? '$0' : `${money(lo)}–${money(hi)}`, 'usual by then'];
   };
   const pts: ChartCross['pts'] = [];
   const hours = [...sampled, p.nowH];
@@ -359,7 +361,7 @@ export function money(n: number, cents = false): string {
 }
 
 /** The running total at hour h: the last point of the line at or before it. */
-function runningAt(line: ReadonlyArray<readonly [number, number]>, h: number): number {
+export function runningAt(line: ReadonlyArray<readonly [number, number]>, h: number): number {
   let v = 0;
   for (const [x, y] of line) {
     if (x > h + 1e-9) break;

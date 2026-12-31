@@ -37,7 +37,7 @@ function trail(over: Partial<DayTrail> = {}): DayTrail {
     band: { days: 8, p25: ramp(60), median: ramp(220), p75: ramp(140) },
     usualByNow: { low: 16.67, high: 38.89 },
     projection: { usd: 310, low: 250, high: 400 },
-    merges: [], rebuilds: [],
+    merges: [], rebuilds: [], tools: [],
     ...over,
   };
 }

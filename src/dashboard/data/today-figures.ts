@@ -1,4 +1,7 @@
 import type DatabaseType from 'better-sqlite3';
+import type { ToolKey } from '../client/payload-types.js';
+import { TOOL_KEYS } from '../lib/tools.js';
+import { cursorUsd } from './cursor-spend.js';
 import { eventsVisiblePredicate, hiddenFeatureKeys } from '../lib/hidden-projects.js';
 import type { BudgetReport, BudgetStatus } from './budget.js';
 import type { ClaudeLimits, LimitWindow } from '../../services/claude-limits.js';
@@ -20,6 +23,8 @@ export type Gauge = {
 };
 
 export type TodayFigures = {
+  /** Each tool with spend this week or this month (or budget cycle), in the order they're listed everywhere. */
+  tools: Array<{ key: ToolKey; weekUsd: number; monthUsd: number }>;
   week: { usd: number; lastWeekUsd: number; weekday: string };
   month: {
     label: string;          // "December", or "This cycle" for a budget that doesn't start on the 1st
@@ -41,10 +46,18 @@ export function buildTodayFigures(
   const now = opts.now ?? new Date();
   const hidden = opts.hidden ?? [];
   const visible = eventsVisiblePredicate(hidden, hiddenFeatureKeys(db, hidden));
-  const sum = (from: Date, to: Date): number =>
-    round2((db
-      .prepare(`SELECT COALESCE(SUM(estimated_cost_usd), 0) AS usd FROM usage_events WHERE timestamp >= ? AND timestamp < ? AND ${visible}`)
-      .get(from.toISOString(), to.toISOString()) as { usd: number }).usd);
+  const calls = (from: Date, to: Date, where: string): number =>
+    (db
+      .prepare(`SELECT COALESCE(SUM(estimated_cost_usd), 0) AS usd FROM usage_events WHERE timestamp >= ? AND timestamp < ? AND ${where}`)
+      .get(from.toISOString(), to.toISOString()) as { usd: number }).usd;
+  const sum = (from: Date, to: Date): number => round2(calls(from, to, visible) + cursorUsd(db, from, to));
+  // Codex's and Copilot's are spelled out, so their own indexes answer
+  // (sources.ts); Claude Code's is what's left of the calls.
+  const byTool = (from: Date, to: Date, where: string): Record<ToolKey, number> => {
+    const codex = calls(from, to, `source = 'codex' AND ${where}`);
+    const copilot = calls(from, to, `source = 'copilot' AND ${where}`);
+    return { claude: Math.max(0, calls(from, to, where) - codex - copilot), codex, copilot, cursor: cursorUsd(db, from, to) };
+  };
 
   // Weeks start on Monday. Last week is read to the same moment.
   const mondayOffset = (now.getDay() + 6) % 7;
@@ -59,6 +72,7 @@ export function buildTodayFigures(
   const monthLabel = now.toLocaleDateString('en-US', { month: 'long' });
   const b = opts.budget ?? null;
   let month: TodayFigures['month'];
+  let monthTools: Record<ToolKey, number>;
   if (b && b.budgetUsd > 0) {
     // The budget's own cycle and spend, so this agrees with Settings and the menu bar.
     month = {
@@ -67,6 +81,8 @@ export function buildTodayFigures(
       budget: budgetFigure(b, now),
       lastMonth: null,
     };
+    // A budget counts hidden projects too, so its tools do: they add up to it.
+    monthTools = byTool(new Date(`${b.cycleStart}T00:00:00`), new Date(`${b.cycleEnd}T00:00:00`), '1=1');
   } else {
     const prevStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const prevEnd = monthStart;
@@ -77,6 +93,7 @@ export function buildTodayFigures(
       budget: null,
       lastMonth: { label: prevStart.toLocaleDateString('en-US', { month: 'long' }), usd: sum(prevStart, sameMoment) },
     };
+    monthTools = byTool(monthStart, now, visible);
   }
 
   const limits = opts.limits ?? null;
@@ -85,7 +102,12 @@ export function buildTodayFigures(
     : null;
   const session = limits?.session ? { gauge: limitGauge(limits.session, WINDOW_MS.session, now), resetsAt: limits.session.resetsAt } : null;
 
-  return { week, month, weekly, session };
+  const weekTools = byTool(weekStart, now, visible);
+  const tools = TOOL_KEYS
+    .map((key) => ({ key, weekUsd: round2(weekTools[key]), monthUsd: round2(monthTools[key]) }))
+    .filter((t) => t.weekUsd > 0 || t.monthUsd > 0);
+
+  return { tools, week, month, weekly, session };
 }
 
 /** A budget (overall or one source's) as a gauge: spend so far, a steady pace through the cycle, and the forecast. */

@@ -46,6 +46,18 @@ export type TrailRebuildMark = {
 };
 
 /** Today's trail (#day-trail-data): drawn by ui/day-trail-svg on the server and again in the browser. */
+export type ToolKey = 'claude' | 'codex' | 'cursor' | 'copilot';
+
+/** One tool's line on Today's trail. */
+export type ToolTrailPayload = {
+  key: ToolKey;
+  totalUsd: number;
+  /** Its running total each quarter hour from midnight, then now. */
+  line: Array<[number, number]>;
+  band: DayTrailPayload['band'];
+  projection: DayTrailPayload['projection'];
+};
+
 export type DayTrailPayload = {
   nowH: number;
   totalUsd: number;
@@ -54,6 +66,8 @@ export type DayTrailPayload = {
   projection: { usd: number; low: number; high: number } | null;
   merges: TrailMerge[];
   rebuilds: TrailRebuildMark[];
+  /** The tools with spend today, or a usual day of their own. */
+  tools?: ToolTrailPayload[];
   /** The chart's takeaway, for screen readers. */
   label: string;
 };

@@ -941,6 +941,8 @@ counts and account-wide cloud utilization.
 Unlike token-based features (Claude Code), **Cursor spend is account-wide and not
 attributable per feature** — only per session day. Cursor metrics live in their own
 tables and do not roll up into the `Total Cost USD` column (which is Claude-only).
+Today and the menu bar do count it: with cloud spend on, today's total, the week
+and the month include Cursor, kept by the quarter hour so Today can draw its trail.
 
 ### Configuration
 
@@ -1181,11 +1183,15 @@ it opens that instead. Flags:
 The dashboard has four sections, in the header on a computer and in a bar
 along the foot of the screen on a phone:
 
-- **Today** (`/`) says how the day is going in a sentence, then gives
-  today, this week, the month so far (against your budget, if you set one)
-  and, on a Claude plan, its limits.
-  Below: the day's trail (its running total, or hour by hour), what the
-  day's spend built, and its sessions. Beside them: the sessions
+- **Today** (`/`) says how the day is going in a sentence, then gives what
+  each tool (Claude Code, Codex, Cursor, Copilot) cost today, this week and
+  this month, the month against your budget if you set one, and, on a
+  Claude plan, its limits.
+  Below: the day's trail, what the day's spend built, and its sessions.
+  With two tools or more in the day, the trail has a line for each, shaded
+  out to where it's likely to end; choose a tool in the table to see it
+  alone. It can also show the total, or go hour by hour. A tool new to
+  the ledger gets no shading until it has a few weeks of history. Beside them: the sessions
   [running now](#running-now), the findings worth a look, and what shipped
   today with what each PR cost.
 - **Spend** (`/spend`) covers a window: 7, 30, 90 or 365 days ending today,
@@ -1574,7 +1580,9 @@ it for a glance:
 - Today's figure, a sentence on where the day is heading against a usual
   same weekday, and a sparkline of today's running total over that usual
   day's middle half, dashed out to where today ends if the rest of it goes
-  the usual way.
+  the usual way. On a day with two tools or more, the sparkline has a line
+  for each, shaded out to where it's likely to end, and each tool's cost is
+  listed under it.
 - On a Claude subscription, your weekly and 5-hour limits as gauges, read
   from Claude Code's own login. The tick is where a steady pace would be
   now; the hatching runs to where this week's pace ends the week. If it

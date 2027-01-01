@@ -11,6 +11,7 @@ import type { RunningSession } from '../src/dashboard/data/running.js';
 import type { MeterAudit, MeterWeek } from '../src/services/meter-audit.js';
 import { hourTip, renderHourBars } from '../src/dashboard/render/today.js';
 import { renderFigures } from '../src/dashboard/render/today-head.js';
+import { budgetTip } from '../src/dashboard/render/gauge.js';
 import { kindsSheet, modelsSheet, outcomeMini, renderWhatItBuilt, type BuiltView } from '../src/dashboard/render/what-it-built.js';
 import { renderRunning } from '../src/dashboard/render/running.js';
 import { sheetOf } from './fixtures/sheets.js';
@@ -102,11 +103,12 @@ describe('By hour', () => {
 function trail(): DayTrail {
   return {
     date: '2026-12-10', weekday: 'Thursday', nowH: 14.5, totalUsd: 120, line: [[0, 0], [14.5, 120]],
-    band: null, usualByNow: null, projection: null, merges: [], rebuilds: [],
+    band: null, usualByNow: null, projection: null, merges: [], rebuilds: [], tools: [],
   };
 }
 function figures(over: Partial<TodayFigures> = {}): TodayFigures {
   return {
+    tools: [{ key: 'claude', weekUsd: 400, monthUsd: 497 }],
     week: { usd: 400, lastWeekUsd: 320, weekday: 'Thursday' },
     month: { label: 'December', usd: 497, lastMonth: null, budget: { usd: 600, forecast: { usd: 1401, lowUsd: 1180, highUsd: 1620 }, resetsOn: '2027-01-01', gauge: { pct: 82.8, pace: 32, forecast: 233.5 } } },
     weekly: { gauge: { pct: 84, pace: 77, forecast: null }, resetsAt: new Date(2026, 11, 13, 5, 0).toISOString(), stale: true, fetchedAt: new Date(2026, 11, 10, 14, 0).toISOString() },
@@ -118,8 +120,8 @@ function figures(over: Partial<TodayFigures> = {}): TodayFigures {
 describe('the gauges', () => {
   test('each gauge is a chart of one mark, named for a screen reader as before', () => {
     const f = String(renderFigures(trail(), figures(), NOW));
-    allTipped(f, 'gauge', 3);
-    assert.equal(f.match(/class="gauge-chart" data-chart role="group"/g)?.length, 3);
+    allTipped(f, 'gauge', 2);
+    assert.equal(f.match(/class="gauge-chart" data-chart role="group"/g)?.length, 2);
     assert.match(f, /<div class="gauge-chart" data-chart role="group" aria-label="84% of the weekly limit used; a steady pace would be at 77%"><div class="gauge" style="--p:84%;--pace:77%" aria-hidden="true" data-tip="/);
     noTitles(f, 'gauge', 'gauge-chart');
   });
@@ -140,7 +142,8 @@ describe('the gauges', () => {
   });
 
   test('a budget says the spend against it, the pace, the forecast in the hatching, and its reset', () => {
-    const budget = tipsOf(String(renderFigures(trail(), figures(), NOW)), 'gauge')[2]!;
+    // The Limits page's gauge; Today says the same in a line under its table.
+    const budget = budgetTip('December budget', 497, figures().month.budget!);
     assert.equal(budget.h, 'December budget');
     // The forecast rounded as the figure below the gauge and Spend round it.
     assert.deepEqual(budget.rows!.map((r) => r[0]), ['$497', '32%', '≈ $1,400']);
@@ -148,9 +151,7 @@ describe('the gauges', () => {
     assert.match(budget.rows![1]![1], /tick/);
     assert.match(budget.rows![2]![1], /likely \$1,200–1,600: the hatching$/);
     assert.match(budget.note!, /^Resets Fri 1 Jan\. On pace to pass the budget\./);
-    const early = tipsOf(String(renderFigures(trail(), figures({
-      month: { label: 'This cycle', usd: 50, lastMonth: null, budget: { usd: 600, forecast: null, resetsOn: '2026-12-15', gauge: { pct: 8.3, pace: null, forecast: null } } },
-    }), NOW)), 'gauge')[2]!;
+    const early = budgetTip('This cycle’s budget', 50, { usd: 600, forecast: null, resetsOn: '2026-12-15', gauge: { pct: 8.3, pace: null, forecast: null } });
     assert.equal(early.h, 'This cycle’s budget');
     assert.equal(early.rows!.length, 1);
     assert.doesNotMatch(early.note!, /pass the budget/);

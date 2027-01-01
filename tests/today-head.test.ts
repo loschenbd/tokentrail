@@ -17,12 +17,14 @@ function trail(over: Partial<DayTrail> = {}): DayTrail {
     usualByNow: { low: 36.67, high: 85.56 },
     projection: { usd: 180, low: 150, high: 230 },
     merges: [], rebuilds: [],
+    tools: [{ key: 'claude', totalUsd: 120, line: [[0, 0], [9, 40], [13, 120]], band: null, projection: null }],
     ...over,
   };
 }
 
 function figures(over: Partial<TodayFigures> = {}): TodayFigures {
   return {
+    tools: [{ key: 'claude', weekUsd: 400, monthUsd: 900 }],
     week: { usd: 400, lastWeekUsd: 320, weekday: 'Thursday' },
     month: { label: 'December', usd: 900, budget: null, lastMonth: { label: 'November', usd: 1000 } },
     weekly: null,
@@ -92,13 +94,13 @@ describe('the masthead sentence', () => {
 });
 
 describe('the figures', () => {
-  test('today against usual, the week against last week by the same day', () => {
+  test('today, the week and the month, each against the last by the same day', () => {
     const f = String(renderFigures(trail(), figures(), NOW));
-    assert.match(f, /<span class="k">Today<\/span><b class="num">\$120<\/b><em>usual by now: \$37–\$86<\/em>/);
-    assert.match(f, /<span class="k">This week<\/span><b class="num">\$400<\/b><em><span class="up">\+25%<\/span> on last week by Thursday<\/em>/);
-    assert.match(f, /<span class="k">December<\/span><b class="num">\$900<\/b><em><span class="down">−10%<\/span> on November by the 10th<\/em>/);
-    assert.doesNotMatch(f, /Weekly limit|5-hour window|gauge/);
-    assert.match(String(renderFigures(trail({ usualByNow: null }), figures(), NOW)), /<em>no usual day yet<\/em>/);
+    assert.match(f, /<th scope="col">Today<\/th><th scope="col">This week<\/th><th scope="col">December<\/th>/);
+    assert.match(f, /<td class="now">\$120<\/td><td>\$400<\/td><td>\$900<\/td>/);
+    assert.match(f, /This week: <span class="up">\+25%<\/span> on last week by Thursday\./);
+    assert.match(f, /December: <span class="down">−10%<\/span> on November by the 10th\./);
+    assert.doesNotMatch(f, /Claude limits|5-hour window|gauge/);
   });
 
   test('a plan limit: use against a steady pace, and when it resets', () => {
@@ -106,25 +108,33 @@ describe('the figures', () => {
       weekly: { gauge: { pct: 84, pace: 77, forecast: null }, resetsAt: new Date(2026, 11, 13, 5, 0).toISOString(), stale: true, fetchedAt: new Date(2026, 11, 10, 14, 0).toISOString() },
       session: { gauge: { pct: 38, pace: 52, forecast: null }, resetsAt: new Date(2026, 11, 10, 17, 6).toISOString() },
     }), NOW));
-    assert.match(f, /Weekly limit<\/span><b class="num">84<small>%<\/small><\/b><div class="gauge-chart" data-chart role="group" aria-label="84% of the weekly limit used; a steady pace would be at 77%"><div class="gauge" style="--p:84%;--pace:77%" aria-hidden="true" data-tip="[^"]+"><i><\/i><u><\/u><\/div><\/div>/);
-    assert.match(f, /<span class="up">7 points over pace<\/span> · resets Sun 05:00 · as of 14:00<\/em>/);
-    assert.match(f, /5-hour window<\/span><b class="num">38<small>%<\/small><\/b><div class="gauge-chart"[^>]*><div class="gauge" style="--p:38%;--pace:52%"[^>]*><i><\/i><u><\/u><\/div><\/div><em>resets at 17:06<\/em>/);
+    assert.match(f, /<h2 id="limits-h" class="label">Claude limits<\/h2>/);
+    assert.match(f, /This week<\/span><b>84% used<\/b><\/div><div class="gauge-chart" data-chart role="group" aria-label="84% of the weekly limit used; a steady pace would be at 77%"><div class="gauge" style="--p:84%;--pace:77%" aria-hidden="true" data-tip="[^"]+"><i><\/i><u><\/u><\/div><\/div>/);
+    assert.match(f, /<span class="up">7 points over pace<\/span> · resets Sun 05:00 · as of 14:00<\/p>/);
+    assert.match(f, /5-hour window<\/span><b>38% used<\/b><\/div><div class="gauge-chart"[^>]*><div class="gauge" style="--p:38%;--pace:52%"[^>]*><i><\/i><u><\/u><\/div><\/div><p>resets at 17:06<\/p>/);
   });
 
-  test('a budget: spend against it, a steady pace, and the forecast hatched past it', () => {
-    const f = String(renderFigures(trail(), figures({
-      month: { label: 'December', usd: 497, lastMonth: null, budget: { usd: 600, forecast: { usd: 938.4, lowUsd: 785.1, highUsd: 1091.7 }, resetsOn: '2027-01-01', gauge: { pct: 82.8, pace: 32, forecast: 156.4 } } },
-    }), NOW));
-    assert.match(f, /<b class="num">\$497<small> of \$600<\/small><\/b><div class="gauge-chart"[^>]*><div class="gauge hot" style="--p:82\.8%;--pace:32%;--f:100%"/);
+  test('a budget: spend against it, or how far past it, and the forecast', () => {
+    const month = (usd: number): TodayFigures['month'] => ({
+      label: 'December', usd, lastMonth: null,
+      budget: { usd: 600, forecast: { usd: 938.4, lowUsd: 785.1, highUsd: 1091.7 }, resetsOn: '2027-01-01', gauge: { pct: (usd / 600) * 100, pace: 32, forecast: 156.4 } },
+    });
     // Rounded like Spend's forecast, so the two pages name the same figure.
-    assert.match(f, /<i><\/i><s><\/s><u><\/u><\/div><\/div><em>heading for about \$940, likely \$790–1,100<\/em>/);
+    assert.match(String(renderFigures(trail(), figures({ month: month(497) }), NOW)),
+      /December has used \$497 of its \$600 budget, heading for about \$940, likely \$790–1,100\./);
+    assert.match(String(renderFigures(trail(), figures({ month: month(820) }), NOW)),
+      /<span class="up">December is \$220 over its \$600 budget<\/span>, heading for about \$940, likely \$790–1,100\./);
+    // The last day: a range that rounds to one figure isn't given.
+    const last = month(820);
+    last.budget!.forecast = { usd: 822, lowUsd: 821, highUsd: 823 };
+    assert.match(String(renderFigures(trail(), figures({ month: last }), NOW)), /heading for about \$820\.</);
   });
 
   test('a budget without enough history to forecast says so', () => {
     const f = String(renderFigures(trail(), figures({
       month: { label: 'December', usd: 120, lastMonth: null, budget: { usd: 600, forecast: null, resetsOn: '2027-01-01', gauge: { pct: 20, pace: 32, forecast: null } } },
     }), NOW));
-    assert.match(f, /<em>not enough history yet to forecast<\/em>/);
+    assert.match(f, /December has used \$120 of its \$600 budget\. Not enough history yet to forecast\./);
     assert.doesNotMatch(f, /too early/);
   });
 });

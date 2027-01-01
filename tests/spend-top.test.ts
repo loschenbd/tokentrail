@@ -596,7 +596,8 @@ describe('GET /spend', () => {
   test('Today, the menu bar and Spend name one forecast for the month, hidden projects in', async () => {
     const budget = buildBudget(db, { budgetUsd: 600, cycleStartDay: 1 })!;
     assert.ok(budget.projectionReliable, 'the demo has eight weeks of history');
-    const said = `heading for about ${near(budget.projectedUsd)}, likely ${nearRange(budget.projectedLowUsd!, budget.projectedHighUsd!)}`;
+    const [low, high] = [budget.projectedLowUsd!, budget.projectedHighUsd!];
+    const said = `heading for about ${near(budget.projectedUsd)}${near(low) === near(high) ? '.' : `, likely ${nearRange(low, high)}.`}`;
     assert.ok((await get('/')).includes(said), `Today: ${said}`);
     // The menu bar draws its budget bar from /api/today.
     const api = JSON.parse(await get('/api/today')) as { budget: { projectedUsd: number; projectedLowUsd: number; projectedHighUsd: number } };

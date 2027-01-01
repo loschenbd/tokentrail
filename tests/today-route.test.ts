@@ -58,7 +58,7 @@ describe('GET / (Today)', () => {
     const res = await app.inject({ url: '/' });
     assert.equal(res.statusCode, 200);
     const page = res.body;
-    const order = ['<div class="mast">', '<section class="figs"', '<section class="card trail-card"', '<section class="built" id="built"'];
+    const order = ['<div class="mast">', '<section class="card tool-spend"', '<section class="card trail-card"', '<section class="built" id="built"'];
     const at = order.map((s) => page.indexOf(s));
     assert.ok(at.every((i) => i > 0), `missing: ${order.filter((_, i) => at[i]! < 0).join(', ')}`);
     assert.deepEqual([...at].sort((a, b) => a - b), at, 'in that order');
@@ -102,9 +102,10 @@ describe('GET / (Today)', () => {
 
   test('the figures carry the budget and both plan limits', async () => {
     const page = (await app.inject({ url: '/' })).body;
-    for (const k of ['Today', 'This week', 'Weekly limit', '5-hour window']) assert.match(page, new RegExp(`<span class="k">${k}</span>`));
-    assert.match(page, /<small> of \$600<\/small>/);
-    assert.equal((page.match(/<div class="gauge[ "]/g) ?? []).length, 3);
+    for (const k of ['Today', 'This week']) assert.match(page, new RegExp(`<th scope="col">${k}</th>`));
+    for (const k of ['This week', '5-hour window']) assert.match(page, new RegExp(`<div class="lim-h"><span>${k}</span>`));
+    assert.match(page, /its \$600 budget/);
+    assert.equal((page.match(/<div class="gauge[ "]/g) ?? []).length, 2);
   });
 
   test('loads its script, and no longer draws the old strip or hero', async () => {
@@ -120,8 +121,8 @@ describe('GET / (Today)', () => {
     try {
       const res = await bare.inject({ url: '/' });
       assert.equal(res.statusCode, 200);
-      assert.doesNotMatch(res.body, /Weekly limit|5-hour window/);
-      assert.match(res.body, /<span class="k">This week<\/span>/);
+      assert.doesNotMatch(res.body, /Claude limits|5-hour window/);
+      assert.match(res.body, /<th scope="col">This week<\/th>/);
     } finally {
       await bare.close();
     }

@@ -85,7 +85,7 @@ export function renderRunning(list: RunningSession[], now: number = Date.now()):
     </li>`;
   });
   return `<section class="card glass running-card" id="running-card" aria-labelledby="running-h">
-    <div class="rail-h"><h2 class="label" id="running-h">Running now <span class="muted rn-est">· estimated</span></h2><span class="pill live">${list.length} live</span></div>
+    <div class="rail-h"><h2 class="label" id="running-h">Running now <span class="muted rn-est">Claude Code, estimated</span></h2><span class="pill live">${list.length} live</span></div>
     <ul class="rn-list">${rows.join('')}</ul>
   </section>`;
 }

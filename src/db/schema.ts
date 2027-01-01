@@ -377,6 +377,16 @@ export const SCHEMA_STATEMENTS: ReadonlyArray<string> = [
     updated_at  TEXT NOT NULL
   )`,
 
+  // Cursor's metered dollars by quarter hour, for Today's trail: at is the
+  // quarter's start as an ISO timestamp. A quarter hour because every time
+  // zone's midnight falls on one. Unlike cursor_daily_cost, rows outlive
+  // their billing cycle, so a usual Thursday can be read from past ones.
+  `CREATE TABLE IF NOT EXISTS cursor_slot_cost (
+    at          TEXT PRIMARY KEY,
+    usd         REAL NOT NULL DEFAULT 0,
+    updated_at  TEXT NOT NULL
+  )`,
+
   // Watermark for GitHub Copilot ingest. last_row_id is the highest
   // assistant_usage_events.id (a global AUTOINCREMENT in Copilot's
   // ~/.copilot/session-store.db) we've ingested; the next run reads only
